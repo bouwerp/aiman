@@ -79,7 +79,7 @@ func TestAWSPermissionSetApplyWritesTheDelegation(t *testing.T) {
 		}
 	})
 
-	t.Run("delegation-profile names the entry and reruns update it", func(t *testing.T) {
+	t.Run("delegation-profile names the entry and reruns keep its renewal fields", func(t *testing.T) {
 		installFakeAWS(t, "")
 		cfg := writeLaptopConfig(t)
 		args := []string{"permission-set-apply", "--profile", "acme-admin", "--regions", "eu-west-1", "--remote", "devbox", "--delegation-profile", "acme"}
@@ -96,8 +96,8 @@ func TestAWSPermissionSetApplyWritesTheDelegation(t *testing.T) {
 		for _, d := range saved.Remotes[0].AllDelegations() {
 			if d.Profile == "acme" {
 				count++
-				if strings.Join(d.Regions, ",") != "eu-west-1,af-south-1" || d.SourceProfile != "acme-admin" {
-					t.Errorf("entry = %+v, want the second run's regions and the admin profile as source", d)
+				if strings.Join(d.Regions, ",") != "eu-west-1" || d.SourceProfile != "acme-admin" {
+					t.Errorf("entry = %+v, want the first run's regions and source kept: a rerun writes only the SSO facts", d)
 				}
 			}
 		}

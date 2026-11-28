@@ -49,11 +49,34 @@ func TestUpsertAWSDelegationUpdatesByProfile(t *testing.T) {
 		t.Fatalf("AWSDelegations = %d entries, want the existing one updated, not a duplicate", len(r.AWSDelegations))
 	}
 	got := r.AWSDelegations[0]
-	if got.SourceProfile != "beta-admin" || got.SSOAccountID != "222222222222" || len(got.Regions) != 2 || got.SSOStartURL != d.SSOStartURL {
-		t.Errorf("entry = %+v, want the new source profile, regions and SSO facts", got)
+	if got.SSOAccountID != "222222222222" || got.SSORegion != "eu-west-1" || got.SSORoleName != "aiman-delegated" || got.SSOStartURL != d.SSOStartURL {
+		t.Errorf("entry = %+v, want the new SSO facts", got)
+	}
+	if got.SourceProfile != "beta" || len(got.Regions) != 1 || got.Regions[0] != "eu-west-1" {
+		t.Errorf("entry = %+v, want source_profile and regions kept so laptop renewal keeps working", got)
 	}
 	if got.DurationSeconds != 7200 || got.SessionPolicy == "" {
 		t.Errorf("entry = %+v, want duration_seconds and session_policy kept", got)
+	}
+}
+
+func TestUpsertAWSDelegationKeepsRenewalFieldsOfAnExistingEntry(t *testing.T) {
+	cfg := upsertFixture()
+	cfg.Remotes[0].AWSDelegations[0].RoleName = "custom-role"
+	cfg.Remotes[0].AWSDelegations[0].AccountID = "999999999999"
+	d := AWSDelegation{Profile: "beta", SourceProfile: "mgmt-admin", SyncCredentials: false, Regions: []string{"us-east-1"},
+		RoleName: "other", AccountID: "111111111111",
+		SSOStartURL: "https://d-456.awsapps.com/start", SSORegion: "us-east-1", SSOAccountID: "222222222222", SSORoleName: "aiman-delegated"}
+	if err := cfg.UpsertAWSDelegation("devbox", d); err != nil {
+		t.Fatalf("UpsertAWSDelegation: %v", err)
+	}
+	got := cfg.Remotes[0].AWSDelegations[0]
+	if got.SourceProfile != "beta" || !got.SyncCredentials || got.RoleName != "custom-role" || got.AccountID != "999999999999" ||
+		len(got.Regions) != 1 || got.Regions[0] != "eu-west-1" {
+		t.Errorf("entry = %+v, want source_profile, sync_credentials, role_name, account_id and regions unchanged", got)
+	}
+	if got.SSOStartURL != d.SSOStartURL || got.SSOAccountID != "222222222222" {
+		t.Errorf("entry = %+v, want the SSO facts written", got)
 	}
 }
 
