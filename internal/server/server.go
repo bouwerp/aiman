@@ -515,7 +515,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchFeed(ctx, req)
 	case "overview.run", "overview.get", "overview.list":
 		return s.dispatchOverview(ctx, req)
-	case "aws.status", "aws.login_start", "aws.login_status", "aws.log":
+	case "aws.status", "aws.login_start", "aws.login_status", "aws.log", "aws.login_code", "aws.logout":
 		return s.dispatchAWS(ctx, req)
 	case "agents.status", "agents.update", "agents.move_prefix", "agents.models":
 		return s.dispatchAgents(ctx, req)

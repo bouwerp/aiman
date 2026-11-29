@@ -73,6 +73,15 @@ const (
 	// CodeAWSRateLimited refuses aws.login_start over the pending-login or
 	// start-rate limit.
 	CodeAWSRateLimited = "aws_rate_limited"
+	// CodeAWSNoConsole refuses a console sign-in for a delegation with no
+	// console facts.
+	CodeAWSNoConsole = "aws_no_console"
+	// CodeAWSCLIOld refuses a console sign-in while the host's AWS CLI is
+	// missing or too old for it.
+	CodeAWSCLIOld = "aws_cli_old"
+	// CodeAWSConsoleIdentity refuses a console sign-in whose identity does not
+	// match the delegation.
+	CodeAWSConsoleIdentity = "aws_console_identity"
 	// CodeServerBusy refuses a request that found no free slot within 50ms.
 	// Error.Data is a RetryAfterData.
 	CodeServerBusy = "server_busy"
