@@ -1,0 +1,11 @@
+# aws login --remote, AWS CLI v2 (>= 2.32.0), first sign-in of a login profile
+# that already has its region (so no region prompt) and no login_session (so no
+# overwrite prompt). Sources and directives: see aws-login-remote-reauth.transcript.
+
+print "Browser will not be automatically opened.\nPlease visit the following URL:\n\n"
+print "https://us-east-2.signin.aws.amazon.com/v1/authorize?response_type=code&client_id=arn%3Aaws%3Asignin%3A%3A%3Adevtools%2Fcross-device&state=6f2b1c4e-8d3a-4f5e-9b7a-2c1d0e9f8a7b&code_challenge_method=SHA-256&scope=openid&redirect_uri=https%3A%2F%2Fus-east-2.signin.aws.amazon.com%2Fv1%2Fsessions%2Fconfirmation&code_challenge=qJgOOfaIJd0Isk9Ld3raVdLTLmg8iMxdvbFHBPmBxp4\n"
+input "\nEnter the authorization code displayed in your browser: " code
+expect code "c3RhdGU9NmYyYjFjNGUtOGQzYS00ZjVlLTliN2EtMmMxZDBlOWY4YTdiJmNvZGU9QVFJREJBVUdCd2dKQ2dzTURRNFBFQkVTRXhRVkZoY1lHUm9iSEIwZUh5QQ==" "\nError loading or redeeming a login authorization code: Failed to retrieve an authorization code. \n" 255
+print "\nUpdated profile aiman-console-dev to use arn:aws:iam::420259807815:user/aiman-signin credentials.\n"
+print "Use \"--profile aiman-console-dev\" to use the new credentials, such as \"aws sts get-caller-identity --profile aiman-console-dev\"\n"
+exit 0

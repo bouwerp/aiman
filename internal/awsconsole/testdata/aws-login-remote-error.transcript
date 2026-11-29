@@ -1,0 +1,8 @@
+# aws login --remote ending before it prints a URL: the login profile already
+# holds another kind of credentials (awscli/customizations/login/login.py
+# ensure_profile_does_not_have_existing_credentials raises ConfigurationError,
+# which the CLI prints and exits non-zero on). The engine sees an exit with no URL.
+# Directives: see aws-login-remote-reauth.transcript.
+
+print "\nProfile 'aiman-console-dev' is already configured with Access Key credentials.\n\nYou may run 'aws login --profile new-profile-name' to create a new profile with the specified name. Otherwise you must first manually remove the existing credentials from 'aiman-console-dev'.\n\n"
+exit 253
