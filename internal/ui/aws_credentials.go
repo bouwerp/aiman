@@ -87,6 +87,8 @@ type AWSCredentialsModel struct {
 	ssoSeq    int
 	// methodAskKey is the row key whose SSO-or-console question is open.
 	methodAskKey string
+	// setupLines are the steps shown after the CloudShell setup started.
+	setupLines []string
 }
 
 // Busy reports whether credential work is still running: a renewal in flight or a status
@@ -706,6 +708,9 @@ func (m AWSCredentialsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case awsCodeSentMsg:
 		return m.updateCodeSent(msg)
 
+	case awsSetupMsg:
+		return m.updateSetup(msg), nil
+
 	case tea.PasteMsg:
 		if l := m.askingCode(); l != nil {
 			return m.pasteCode(l, msg.Content), nil
@@ -1118,10 +1123,14 @@ func (m AWSCredentialsModel) viewString() string {
 		b.WriteString("\n")
 	}
 	if m.askingMethod() {
-		b.WriteString("  Sign in with: s SSO  •  c console credentials  •  esc cancel\n\n")
+		b.WriteString("  Sign in with: s SSO  •  c console credentials  •  u set up sign-in user  •  esc cancel\n\n")
 	}
 	if m.message != "" {
-		b.WriteString("  " + m.message + "\n\n")
+		b.WriteString("  " + m.message + "\n")
+		for _, l := range m.setupLines {
+			b.WriteString(l + "\n")
+		}
+		b.WriteString("\n")
 	}
 	if m.renaming {
 		b.WriteString("  New remote profile: " + m.renameInput.View() + "\n")
