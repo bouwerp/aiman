@@ -85,6 +85,8 @@ type AWSCredentialsModel struct {
 	// stopped or replaced login is ignored.
 	ssoLogins map[string]*awsSSOLogin
 	ssoSeq    int
+	// methodAskKey is the row key whose SSO-or-console question is open.
+	methodAskKey string
 }
 
 // Busy reports whether credential work is still running: a renewal in flight or a status
@@ -701,6 +703,15 @@ func (m AWSCredentialsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg:
 		return m.updateSSO(msg)
 
+	case awsCodeSentMsg:
+		return m.updateCodeSent(msg)
+
+	case tea.PasteMsg:
+		if l := m.askingCode(); l != nil {
+			return m.pasteCode(l, msg.Content), nil
+		}
+		return m, nil
+
 	case awsCredRenewResultMsg:
 		delete(m.renewing, msg.key)
 		if msg.err != nil {
@@ -797,6 +808,12 @@ func (m AWSCredentialsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		m.message = ""
+		if l := m.askingCode(); l != nil {
+			return m.updateCodeInput(l, msg)
+		}
+		if m.askingMethod() {
+			return m.updateMethodAsk(msg)
+		}
 		if m.renaming {
 			return m.updateRenameEditor(msg)
 		}
@@ -861,7 +878,7 @@ func (m AWSCredentialsModel) handleCredentialTableKey(msg tea.KeyMsg) (tea.Model
 		}
 	case "L":
 		if !m.focusLocal {
-			return m.startSSOLogin()
+			return m.startLogin()
 		}
 	case "tab":
 		if len(m.localNames) > 0 {
@@ -1100,6 +1117,9 @@ func (m AWSCredentialsModel) viewString() string {
 		}
 		b.WriteString("\n")
 	}
+	if m.askingMethod() {
+		b.WriteString("  Sign in with: s SSO  •  c console credentials  •  esc cancel\n\n")
+	}
 	if m.message != "" {
 		b.WriteString("  " + m.message + "\n\n")
 	}
@@ -1132,7 +1152,7 @@ func (m AWSCredentialsModel) viewString() string {
 		}
 	}
 
-	b.WriteString(helpStyle.Render("  r renew selected  •  shift+R refresh ALL  •  L sign in to AWS SSO on the host (esc stops watching)  •  e rename selected profile  •  t lifetime of selected profile  •  d delete (remote + settings)  •  space toggle local  •  tab lists  •  c rescan local and remote  •  ESC back") + "\n")
+	b.WriteString(helpStyle.Render("  r renew selected  •  shift+R refresh ALL  •  L sign in to AWS on the host (SSO or console) (esc stops watching)  •  e rename selected profile  •  t lifetime of selected profile  •  d delete (remote + settings)  •  space toggle local  •  tab lists  •  c rescan local and remote  •  ESC back") + "\n")
 	b.WriteString(helpStyle.Render("  \"~\" marks an expiry estimated from the credentials file's age (pushed before aiman recorded expiry) — refresh to replace it with the exact time.") + "\n")
 
 	return b.String()

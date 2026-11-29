@@ -11,25 +11,51 @@ func Key(issueKey, branch string) string {
 	return strings.ReplaceAll(strings.TrimSpace(branch), "/", "-")
 }
 
-// CountTriage counts the rows of the table under "## Decisions" by their
-// Triage column. The table header is "| Objection | Severity | Triage |
-// Reason |"; other tables and other sections are ignored.
+// CountTriage counts the Decisions table of a design page. Two forms:
+//
+//   - "| Objection | Severity | Triage | Reason |": each row counts by its
+//     Triage cell (accept, reject, defer).
+//   - "| # | Decision | From |": each row is a taken decision and counts as
+//     accepted. A "Rejected:" or "Deferred:" line in the section adds one per
+//     item, items separated by "·" or ";".
+//
+// Other tables and other sections are ignored.
 func CountTriage(md string) (accepted, rejected, deferred int) {
 	inDecisions := false
 	col := -1
+	decisionTable := false
 	for _, line := range strings.Split(md, "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "## ") {
 			inDecisions = strings.EqualFold(strings.TrimSpace(t[3:]), "Decisions")
-			col = -1
+			col, decisionTable = -1, false
 			continue
 		}
-		if !inDecisions || !strings.HasPrefix(t, "|") {
+		if !inDecisions {
+			continue
+		}
+		if n, ok := listCount(t, "Rejected:"); ok {
+			rejected += n
+			continue
+		}
+		if n, ok := listCount(t, "Deferred:"); ok {
+			deferred += n
+			continue
+		}
+		if !strings.HasPrefix(t, "|") {
 			continue
 		}
 		cells := splitRow(t)
-		if col < 0 {
-			col = triageColumn(cells)
+		if col < 0 && !decisionTable {
+			if col = triageColumn(cells); col < 0 {
+				decisionTable = isDecisionHeader(cells)
+			}
+			continue
+		}
+		if decisionTable {
+			if !isSeparator(cells) {
+				accepted++
+			}
 			continue
 		}
 		if col >= len(cells) {
@@ -45,6 +71,35 @@ func CountTriage(md string) (accepted, rejected, deferred int) {
 		}
 	}
 	return accepted, rejected, deferred
+}
+
+// isDecisionHeader is true for the "| # | Decision | From |" header.
+func isDecisionHeader(cells []string) bool {
+	return len(cells) >= 2 && cells[0] == "#" && strings.EqualFold(cells[1], "Decision")
+}
+
+// isSeparator is true for the "|---|---|" row under a header.
+func isSeparator(cells []string) bool {
+	for _, c := range cells {
+		if strings.Trim(c, "-: ") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// listCount counts the items of a "<prefix> a · b; c" line.
+func listCount(line, prefix string) (int, bool) {
+	if !strings.HasPrefix(line, prefix) {
+		return 0, false
+	}
+	n := 0
+	for _, item := range strings.FieldsFunc(line[len(prefix):], func(r rune) bool { return r == '·' || r == ';' }) {
+		if strings.TrimSpace(item) != "" {
+			n++
+		}
+	}
+	return n, true
 }
 
 func splitRow(line string) []string {

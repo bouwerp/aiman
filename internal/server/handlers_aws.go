@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bouwerp/aiman/internal/awscli"
+	"github.com/bouwerp/aiman/internal/awsconsole"
 	"github.com/bouwerp/aiman/internal/awslogin"
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/infra/awsdelegation"
@@ -48,11 +50,29 @@ type AWSLogin interface {
 	Status(id string) (awslogin.Login, bool)
 }
 
+// AWSConsole is the console sign-in engine (internal/awsconsole) serve's aws.*
+// handlers drive. *awsconsole.Manager implements it.
+type AWSConsole interface {
+	Start(ctx context.Context, d awsconsole.Delegation) (awsconsole.Login, error)
+	SubmitCode(id, code string) (awsconsole.Login, error)
+	Status(id string) (awsconsole.Login, bool)
+	Logout(ctx context.Context, profile string) error
+	Sessions() []awsconsole.Session
+}
+
+// Sign-in methods.
+const (
+	awsMethodSSO     = "sso"
+	awsMethodConsole = "console"
+)
+
 // awsState is what SetAWS wires. A nil state means the methods answer unavailable.
 type awsState struct {
 	delegations     []config.ServeAWSDelegation
 	credentialsPath string
 	login           AWSLogin
+	console         AWSConsole
+	cli             func() awscli.Info
 	watchEvery      time.Duration
 
 	// watching holds the login ids with a finish watcher, so a start that gets
@@ -90,6 +110,10 @@ type awsProfileStatus struct {
 	ExpiresAt    string `json:"expires_at,omitempty"`
 	ExpiryApprox bool   `json:"expiry_approx,omitempty"`
 	SSOReady     bool   `json:"sso_ready"`
+	// ConsoleReady is true when the delegation has an account id and the host's
+	// AWS CLI can sign in with console credentials.
+	ConsoleReady         bool   `json:"console_ready"`
+	ConsoleSessionEndsAt string `json:"console_session_ends_at,omitempty"`
 	// modTime is set only on a delegated profile with a section on the host, the
 	// rows a check may judge.
 	modTime time.Time
@@ -100,11 +124,13 @@ type awsProfileStatus struct {
 type awsLoginView struct {
 	LoginID                 string `json:"login_id"`
 	Profile                 string `json:"profile"`
+	Method                  string `json:"method,omitempty"`
 	State                   string `json:"state"`
 	Failure                 string `json:"failure,omitempty"`
 	ExpiresAt               string `json:"expires_at,omitempty"`
 	UserCode                string `json:"user_code,omitempty"`
 	VerificationURIComplete string `json:"verification_uri_complete,omitempty"`
+	VerificationURI         string `json:"verification_uri,omitempty"`
 	ExpiresIn               int    `json:"expires_in,omitempty"`
 }
 
@@ -123,6 +149,33 @@ func (s *Server) SetAWS(cfg config.ServeAWSConfig, credentialsPath string, login
 	}
 }
 
+// SetAWSConsole wires the console sign-in engine and the host AWS CLI's state.
+// Call it after SetAWS; without SetAWS it does nothing.
+func (s *Server) SetAWSConsole(c AWSConsole, cli func() awscli.Info) {
+	if s.aws == nil {
+		return
+	}
+	s.aws.console = c
+	s.aws.cli = cli
+}
+
+// RecordAWSConsoleEvent writes the engine's mint and end events to the ledger.
+// The rows hold the profile and a time or reason, never a code, URL or ARN.
+func (s *Server) RecordAWSConsoleEvent(e awsconsole.Event) {
+	switch e.Kind {
+	case awsconsole.EventMinted:
+		s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSConsoleMinted, map[string]any{
+			"profile":    e.Profile,
+			"expires_at": e.ExpiresAt.UTC().Format(time.RFC3339),
+		})
+	case awsconsole.EventEnded:
+		s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSConsoleEnded, map[string]any{
+			"profile": e.Profile,
+			"reason":  e.Reason,
+		})
+	}
+}
+
 // dispatchAWS routes the phone's AWS sign-in methods.
 func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 	switch req.Method {
@@ -132,6 +185,10 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSLoginStart(ctx, req)
 	case "aws.log":
 		return s.handleAWSLog(ctx, req)
+	case "aws.login_code":
+		return s.handleAWSLoginCode(ctx, req)
+	case "aws.logout":
+		return s.handleAWSLogout(ctx, req)
 	default:
 		return s.handleAWSLoginStatus(req)
 	}
@@ -162,7 +219,33 @@ func (s *Server) handleAWSStatus(ctx context.Context, req Request) Response {
 	if p.Check {
 		s.applyAWSChecks(ctx, rows)
 	}
-	return Response{ID: req.ID, Result: map[string]any{"type": "aws_status", "profiles": rows}}
+	result := map[string]any{"type": "aws_status", "profiles": rows}
+	if a.cli != nil {
+		info := a.cli()
+		a.overlayConsole(rows, info)
+		result["cli"] = map[string]any{"version": info.Version, "path": info.Path, "state": info.State}
+	}
+	return Response{ID: req.ID, Result: result}
+}
+
+// overlayConsole fills each delegated row's console fields.
+func (a *awsState) overlayConsole(rows []awsProfileStatus, info awscli.Info) {
+	ends := map[string]time.Time{}
+	if a.console != nil {
+		for _, sess := range a.console.Sessions() {
+			ends[sess.Profile] = sess.EndsAt
+		}
+	}
+	for i := range rows {
+		d, ok := a.delegation(rows[i].Profile)
+		if !ok {
+			continue
+		}
+		rows[i].ConsoleReady = a.console != nil && d.AccountID != "" && info.State == awscli.StateOK
+		if at, ok := ends[rows[i].Profile]; ok {
+			rows[i].ConsoleSessionEndsAt = at.UTC().Format(time.RFC3339)
+		}
+	}
 }
 
 func (s *Server) handleAWSLoginStart(ctx context.Context, req Request) Response {
@@ -175,6 +258,7 @@ func (s *Server) handleAWSLoginStart(ctx context.Context, req Request) Response 
 	}
 	var p struct {
 		Profile string `json:"profile"`
+		Method  string `json:"method"`
 	}
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return errResp(req.ID, CodeInvalidParams, "invalid params")
@@ -182,6 +266,21 @@ func (s *Server) handleAWSLoginStart(ctx context.Context, req Request) Response 
 	d, ok := a.delegation(p.Profile)
 	if !ok {
 		return errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host")
+	}
+	switch p.Method {
+	case "", awsMethodSSO:
+		return s.startAWSSSO(ctx, req, d)
+	case awsMethodConsole:
+		return s.startAWSConsole(ctx, req, d)
+	default:
+		return errResp(req.ID, CodeInvalidParams, "method must be sso or console")
+	}
+}
+
+func (s *Server) startAWSSSO(ctx context.Context, req Request, d config.ServeAWSDelegation) Response {
+	a := s.aws
+	if a.consoleOwns(d.Profile) {
+		return errResp(req.ID, CodeInvalidParams, "profile has a console session; sign out of it before an SSO sign-in")
 	}
 	if !awsSSOReady(d) {
 		return errResp(req.ID, CodeAWSNoSSO, "profile has no Identity Center settings")
@@ -204,12 +303,132 @@ func (s *Server) handleAWSLoginStart(ctx context.Context, req Request) Response 
 		log.Printf("aws.login_start %s: %v", d.Profile, err)
 		return errResp(req.ID, CodeUnavailable, "AWS sign-in could not start; see the serve log")
 	}
-	s.recordAWSLoginStart(login)
+	s.recordAWSLoginStart(login.ID, login.Profile, awsMethodSSO, login.State, func(id string) (string, string, string, bool) {
+		l, ok := a.login.Status(id)
+		return l.Profile, l.State, l.Failure, ok
+	})
 	view := awsLoginStatusView(login)
 	view.UserCode = login.UserCode
 	view.VerificationURIComplete = login.VerificationURIComplete
 	view.ExpiresIn = login.ExpiresIn
 	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": view}}
+}
+
+func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.ServeAWSDelegation) Response {
+	a := s.aws
+	if d.AccountID == "" {
+		return errResp(req.ID, CodeAWSNoConsole, "profile has no account_id for a console sign-in")
+	}
+	if a.console == nil {
+		return errResp(req.ID, CodeUnavailable, "aws: console sign-in is not available on this host")
+	}
+	if a.cli == nil || a.cli().State != awscli.StateOK {
+		return errResp(req.ID, CodeAWSCLIOld, "the host's AWS CLI is missing, installing or older than "+awscli.MinVersion)
+	}
+	startCtx, cancel := context.WithTimeout(ctx, AWSLoginStartTimeout)
+	defer cancel()
+	login, err := a.console.Start(startCtx, awsconsole.Delegation{
+		Profile:       d.Profile,
+		AccountID:     d.AccountID,
+		RoleName:      d.RoleName,
+		Regions:       d.Regions,
+		SessionPolicy: d.SessionPolicy,
+		ConsoleRegion: d.ConsoleRegion,
+	})
+	switch {
+	case errors.Is(err, awsconsole.ErrNoConsole):
+		return errResp(req.ID, CodeAWSNoConsole, "profile has no account_id for a console sign-in")
+	case err != nil:
+		log.Printf("aws.login_start %s (console): %v", d.Profile, err)
+		return errResp(req.ID, CodeUnavailable, "AWS sign-in could not start; see the serve log")
+	}
+	s.recordAWSLoginStart(login.ID, login.Profile, awsMethodConsole, login.State, func(id string) (string, string, string, bool) {
+		l, ok := a.console.Status(id)
+		return l.Profile, l.State, l.Failure, ok
+	})
+	view := awsConsoleView(login)
+	view.VerificationURI = login.VerificationURI
+	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": view}}
+}
+
+// handleAWSLoginCode hands the operator's sign-in code to the console engine.
+// It never logs or records params, and the answer never holds the code.
+func (s *Server) handleAWSLoginCode(ctx context.Context, req Request) Response {
+	if s.isSessionCall(ctx, req) {
+		return errResp(req.ID, CodeNeedsOperator, "only the operator may submit an AWS sign-in code")
+	}
+	a := s.aws
+	if a == nil {
+		return awsUnavailable(req)
+	}
+	var p struct {
+		LoginID string `json:"login_id"`
+		Code    string `json:"code"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		return errResp(req.ID, CodeInvalidParams, "invalid params")
+	}
+	if p.LoginID == "" || p.Code == "" {
+		return errResp(req.ID, CodeInvalidParams, "login_id and code are required")
+	}
+	if a.console == nil {
+		return errResp(req.ID, CodeUnavailable, "aws: console sign-in is not available on this host")
+	}
+	login, err := a.console.SubmitCode(p.LoginID, p.Code)
+	switch {
+	case errors.Is(err, awsconsole.ErrNotFound):
+		return errResp(req.ID, CodeNotFound, "login not found")
+	case errors.Is(err, awsconsole.ErrNotAwaitingCode):
+		return errResp(req.ID, CodeInvalidParams, "login is not waiting for a code")
+	case errors.Is(err, awsconsole.ErrBadCode):
+		return errResp(req.ID, CodeInvalidParams, "code must be one line")
+	case err != nil:
+		log.Printf("aws.login_code: submit failed")
+		return errResp(req.ID, CodeUnavailable, "AWS sign-in code could not be submitted; see the serve log")
+	}
+	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": awsConsoleView(login)}}
+}
+
+// handleAWSLogout ends a profile's console session and logs the CLI out.
+func (s *Server) handleAWSLogout(ctx context.Context, req Request) Response {
+	if s.isSessionCall(ctx, req) {
+		return errResp(req.ID, CodeNeedsOperator, "only the operator may sign out of AWS")
+	}
+	a := s.aws
+	if a == nil {
+		return awsUnavailable(req)
+	}
+	var p struct {
+		Profile string `json:"profile"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		return errResp(req.ID, CodeInvalidParams, "invalid params")
+	}
+	if _, ok := a.delegation(p.Profile); !ok {
+		return errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host")
+	}
+	if a.console == nil {
+		return errResp(req.ID, CodeUnavailable, "aws: console sign-in is not available on this host")
+	}
+	if err := a.console.Logout(ctx, p.Profile); err != nil {
+		log.Printf("aws.logout %s: %v", p.Profile, err)
+		return errResp(req.ID, CodeUnavailable, "AWS sign-out failed; see the serve log")
+	}
+	return Response{ID: req.ID, Result: map[string]any{"type": "aws_logout", "profile": p.Profile}}
+}
+
+// consoleOwns reports whether a console session holds the profile's host
+// credentials: one owner per profile.
+func (a *awsState) consoleOwns(profile string) bool {
+	if a.console == nil {
+		return false
+	}
+	for _, sess := range a.console.Sessions() {
+		if sess.Profile == profile {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleAWSLoginStatus(req Request) Response {
@@ -226,17 +445,30 @@ func (s *Server) handleAWSLoginStatus(req Request) Response {
 	if p.LoginID == "" {
 		return errResp(req.ID, CodeInvalidParams, "login_id is required")
 	}
-	login, ok := a.login.Status(p.LoginID)
-	if !ok {
-		return errResp(req.ID, CodeNotFound, "login not found")
+	if login, ok := a.login.Status(p.LoginID); ok {
+		return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": awsLoginStatusView(login)}}
 	}
-	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": awsLoginStatusView(login)}}
+	if a.console != nil {
+		if login, ok := a.console.Status(p.LoginID); ok {
+			return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": awsConsoleView(login)}}
+		}
+	}
+	return errResp(req.ID, CodeNotFound, "login not found")
 }
 
 // awsLoginStatusView is safe for a session caller: it never holds the user code
 // or the approval URL.
 func awsLoginStatusView(l awslogin.Login) awsLoginView {
-	v := awsLoginView{LoginID: l.ID, Profile: l.Profile, State: l.State, Failure: l.Failure}
+	v := awsLoginView{LoginID: l.ID, Profile: l.Profile, Method: awsMethodSSO, State: l.State, Failure: l.Failure}
+	if !l.ExpiresAt.IsZero() {
+		v.ExpiresAt = l.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return v
+}
+
+// awsConsoleView is the status form of a console login: no code, no URL.
+func awsConsoleView(l awsconsole.Login) awsLoginView {
+	v := awsLoginView{LoginID: l.ID, Profile: l.Profile, Method: awsMethodConsole, State: l.State, Failure: l.Failure}
 	if !l.ExpiresAt.IsZero() {
 		v.ExpiresAt = l.ExpiresAt.UTC().Format(time.RFC3339)
 	}
@@ -410,15 +642,18 @@ func (a *awsState) storeCheck(row awsProfileStatus, status string) {
 	a.checks[row.Profile] = awsCheckResult{status: status, at: time.Now(), modTime: row.modTime}
 }
 
+// awsLoginPoll reads one login's profile, state and failure from its engine.
+type awsLoginPoll func(id string) (profile, state, failure string, ok bool)
+
 // recordAWSLoginStart writes aws.login_started and watches for the login's end.
 // A login the engine handed back again is already recorded and watched. The
 // ledger holds no login id: a session caller could poll a login with it.
-func (s *Server) recordAWSLoginStart(login awslogin.Login) {
+func (s *Server) recordAWSLoginStart(id, profile, method, state string, poll awsLoginPoll) {
 	a := s.aws
 	a.watchMu.Lock()
-	_, dup := a.watching[login.ID]
+	_, dup := a.watching[id]
 	if !dup {
-		a.watching[login.ID] = struct{}{}
+		a.watching[id] = struct{}{}
 		if !a.stopped {
 			a.watchers.Add(1)
 		}
@@ -429,13 +664,14 @@ func (s *Server) recordAWSLoginStart(login awslogin.Login) {
 		return
 	}
 	s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSLoginStarted, map[string]any{
-		"profile": login.Profile,
-		"state":   login.State,
+		"profile": profile,
+		"method":  method,
+		"state":   state,
 	})
 	if stopped {
 		return
 	}
-	go s.watchAWSLogin(login.ID)
+	go s.watchAWSLogin(id, method, poll)
 }
 
 // CloseAWSLogin stops every login watcher and waits for them to return, so a
@@ -458,7 +694,7 @@ func (s *Server) CloseAWSLogin() {
 // watchAWSLogin polls the engine, which has no finish callback, and records the
 // end state once. A serve that exits first ends the login with no finished row.
 // A stop from CloseAWSLogin returns without writing.
-func (s *Server) watchAWSLogin(id string) {
+func (s *Server) watchAWSLogin(id, method string, poll awsLoginPoll) {
 	a := s.aws
 	defer a.watchers.Done()
 	defer func() {
@@ -479,11 +715,11 @@ func (s *Server) watchAWSLogin(id string) {
 			return
 		case <-tick.C:
 		}
-		login, ok := a.login.Status(id)
+		profile, state, failure, ok := poll(id)
 		if !ok {
 			return
 		}
-		if !awsLoginEnded(login.State) {
+		if !awsLoginEnded(state) {
 			continue
 		}
 		// A stop that raced the tick or the read wins: the engine may be
@@ -493,9 +729,12 @@ func (s *Server) watchAWSLogin(id string) {
 			return
 		default:
 		}
-		payload := map[string]any{"profile": login.Profile, "state": login.State}
-		if login.Failure != "" {
-			payload["failure"] = login.Failure
+		payload := map[string]any{"profile": profile, "state": state}
+		if method != awsMethodSSO {
+			payload["method"] = method
+		}
+		if failure != "" {
+			payload["failure"] = failure
 		}
 		s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSLoginFinished, payload)
 		return

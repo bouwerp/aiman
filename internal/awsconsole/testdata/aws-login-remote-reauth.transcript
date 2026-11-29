@@ -1,0 +1,51 @@
+# aws login --remote, AWS CLI v2 (>= 2.32.0), re-signing in an existing login
+# profile whose region differs from the account's home region.
+#
+# Every string below is copied from aws/aws-cli branch v2:
+#   awscli/customizations/sso/utils.py      PrintOnlyHandler.__call__ (userCode is None for login)
+#   awscli/customizations/login/utils.py    CrossDeviceLoginTokenFetcher.fetch_token, _prompt,
+#                                           BaseLoginTokenFetcher._get_authorization_uri
+#   awscli/customizations/login/login.py    accept_change_to_existing_profile_if_needed,
+#                                           _should_use_home_region, _print_home_region_set, _run_main
+#   awscli/customizations/prompts.py        yes_no_choice (re-prompts until y/yes/n/no)
+#   awscli/botocore/data/signin/2023-01-01/endpoint-rule-set-1.json  https://{Region}.signin.aws.amazon.com
+#
+# The authorize URL is
+#   https://<region>.signin.aws.amazon.com/v1/authorize?response_type=code
+#     &client_id=arn%3Aaws%3Asignin%3A%3A%3Adevtools%2Fcross-device&state=<uuid4>
+#     &code_challenge_method=SHA-256&scope=openid
+#     &redirect_uri=https%3A%2F%2F<region>.signin.aws.amazon.com%2Fv1%2Fsessions%2Fconfirmation
+#     &code_challenge=<urlsafe b64 sha256, last char dropped>
+# The browser then shows the code to paste: base64 of "state=<uuid4>&code=<auth code>"
+# (parse_verification_code reads the keys "state" and "code"). A wrong code ends
+# the CLI with "Error loading or redeeming a login authorization code: ...".
+#
+# Prompts this transcript does not replay, which the engine must keep from
+# appearing:
+#   - "No AWS region has been configured. ..." + a prompt_toolkit "AWS Region"
+#     prompt when no region resolves: pass --region.
+#   - "\nNo region is set for profile <p>.\n" + a prompt_toolkit "AWS Region"
+#     prompt when the login profile has no region and stdin is a tty: write the
+#     profile's region before the login.
+#   - "\nConfigure AWS skills and the AWS MCP server for your AI coding agent(s)?
+#     [y/n/never]: " (awscli/customizations/agenttoolkit/hint.py) after a login
+#     that creates its profile on a host with a coding agent: set
+#     AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED=true in the child's environment.
+#
+# Directives (strings are Go-quoted):
+#   print "<text>"                    write text, no newline added
+#   input "<prompt>" <name>           compat_input: write prompt, read one line
+#   expect <name> "<value>" "<error>" <status>
+#                                     a different line prints error and exits status
+#   ask "<prompt>" <name>             yes_no_choice: write prompt, read until y/yes/n/no
+#   exit <status>
+
+print "Browser will not be automatically opened.\nPlease visit the following URL:\n\n"
+print "https://us-east-2.signin.aws.amazon.com/v1/authorize?response_type=code&client_id=arn%3Aaws%3Asignin%3A%3A%3Adevtools%2Fcross-device&state=6f2b1c4e-8d3a-4f5e-9b7a-2c1d0e9f8a7b&code_challenge_method=SHA-256&scope=openid&redirect_uri=https%3A%2F%2Fus-east-2.signin.aws.amazon.com%2Fv1%2Fsessions%2Fconfirmation&code_challenge=qJgOOfaIJd0Isk9Ld3raVdLTLmg8iMxdvbFHBPmBxp4\n"
+input "\nEnter the authorization code displayed in your browser: " code
+expect code "c3RhdGU9NmYyYjFjNGUtOGQzYS00ZjVlLTliN2EtMmMxZDBlOWY4YTdiJmNvZGU9QVFJREJBVUdCd2dKQ2dzTURRNFBFQkVTRXhRVkZoY1lHUm9iSEIwZUh5QQ==" "\nError loading or redeeming a login authorization code: Failed to retrieve an authorization code. \n" 255
+ask "\nProfile aiman-console-dev is already configured to use session arn:aws:iam::420259807815:user/aiman-signin-old. Do you want to overwrite it to use arn:aws:iam::420259807815:user/aiman-signin instead? (y/n): " overwrite
+ask "\nProfile aiman-console-dev is configured for region us-east-2, but the home region for this account is us-east-1. Regional services outside the home region are denied. Do you want to set the region to us-east-1? (y/n): " home_region
+print "\nUpdated profile aiman-console-dev to use arn:aws:iam::420259807815:user/aiman-signin credentials.\n"
+print "Use \"--profile aiman-console-dev\" to use the new credentials, such as \"aws sts get-caller-identity --profile aiman-console-dev\"\n"
+exit 0

@@ -650,7 +650,7 @@ Press `m` to access, in order:
 | **Memory candidates** | Accept, edit or drop notes proposed from handovers |
 | **AI Settings** | Enable the local model; Ollama host and model choice |
 | **Secrets** | Env-var secrets injected into new sessions |
-| **AWS Credentials** | Status, lifetime and renewal of delegated profiles; `L` signs in to AWS SSO on the host (serve's device flow); profile allowlist |
+| **AWS Credentials** | Status, lifetime and renewal of delegated profiles; `L` signs in on the host with AWS SSO (serve's device flow) or console credentials (any account; paste the code); profile allowlist |
 | **Session Snapshots** | Browse, search and preview archived sessions |
 | **Scheduled Prompts** | Cron-scheduled prompt injection into a set of sessions |
 | **Revive Worktree** | Find abandoned worktrees under a remote's repo root and resume the agent that worked there |

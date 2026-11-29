@@ -24,6 +24,7 @@ import (
 const awsUsage = "Usage: aiman aws permission-set-policy [--regions a,b] [--name NAME] [--account ID] [--steps]\n" +
 	"       aiman aws permission-set-apply --profile ADMIN_PROFILE [--account ID] [--regions a,b] [--name NAME] [--user USER]\n" +
 	"         [--sso-region REGION] [--start-url URL] [--remote NAME [--delegation-profile NAME]] [--dry-run] [--json]\n" +
+	"       aiman aws signin-user-apply --profile ADMIN_PROFILE [--account ID] [--name NAME] [--role ROLE] [--dry-run] [--json]\n" +
 	"       aiman aws log [--since SEQ] [--limit N] [--json]\n" +
 	"\n" +
 	"permission-set-apply creates the delegated permission set in IAM Identity Center with the\n" +
@@ -37,7 +38,12 @@ const awsUsage = "Usage: aiman aws permission-set-policy [--regions a,b] [--name
 	"An admin profile that is not an Identity Center session (plain IAM credentials) has its\n" +
 	"Identity Center region and instance discovered, and the access portal URL derived from the\n" +
 	"identity store id and verified against the OIDC endpoint. --sso-region skips the discovery\n" +
-	"and --start-url the derivation (it is still verified); both are only for such profiles.\n"
+	"and --start-url the derivation (it is still verified); both are only for such profiles.\n" +
+	"\n" +
+	"signin-user-apply creates the IAM user aiman-signin (no keys, password or MFA), attaches\n" +
+	"SignInLocalDevelopmentAccess, lets it assume the delegated role and adds it to that role's\n" +
+	"trust policy. It prints the console URL and the two steps left by hand: a console password\n" +
+	"and an MFA device.\n"
 
 // newAWSCLI builds the aws runner for permission-set-apply; tests replace it.
 var newAWSCLI = func(profile string) awsdelegation.AWSCLI { return awsdelegation.ExecAWSCLI{Profile: profile} }
@@ -135,6 +141,9 @@ func formatAWSLogLine(ev domain.SessionEvent) string {
 func runAWS(args []string, cfg *config.Config, out io.Writer) error {
 	if len(args) > 0 && args[0] == "permission-set-apply" {
 		return runPermissionSetApply(args[1:], cfg, out, os.Stderr)
+	}
+	if len(args) > 0 && args[0] == "signin-user-apply" {
+		return runSigninUserApply(args[1:], out, os.Stderr)
 	}
 	if len(args) == 0 || args[0] != "permission-set-policy" {
 		fmt.Fprint(os.Stderr, awsUsage)

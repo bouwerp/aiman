@@ -172,6 +172,8 @@ type ServeAWSDelegation struct {
 	SSORegion       string   `yaml:"sso_region,omitempty"`
 	SSOAccountID    string   `yaml:"sso_account_id,omitempty"`
 	SSORoleName     string   `yaml:"sso_role_name,omitempty"`
+	// ConsoleRegion is the region aws login --remote signs in to.
+	ConsoleRegion string `yaml:"console_region,omitempty"`
 }
 
 // AgentsConfig configures agent selection shared by coordinator sessions and
@@ -624,6 +626,7 @@ func (c *Config) serveAWSFor(host string) ServeAWSConfig {
 				SSORegion:       d.SSORegion,
 				SSOAccountID:    d.SSOAccountID,
 				SSORoleName:     d.SSORoleName,
+				ConsoleRegion:   d.ConsoleRegion,
 			})
 		}
 		break
@@ -924,6 +927,8 @@ type AWSDelegation struct {
 	// SSORoleName names the delegated permission set, never the operator's
 	// own portal role.
 	SSORoleName string `yaml:"sso_role_name,omitempty"`
+	// ConsoleRegion is the region aws login --remote signs in to.
+	ConsoleRegion string `yaml:"console_region,omitempty"`
 }
 
 // AllDelegations returns all AWSDelegation entries for the remote, combining

@@ -16,6 +16,8 @@ import (
 	"github.com/bouwerp/aiman/internal/agenthook"
 	"github.com/bouwerp/aiman/internal/agentupdate"
 	"github.com/bouwerp/aiman/internal/aimanskill"
+	"github.com/bouwerp/aiman/internal/awscli"
+	"github.com/bouwerp/aiman/internal/awsconsole"
 	"github.com/bouwerp/aiman/internal/awslogin"
 	"github.com/bouwerp/aiman/internal/ciwatch"
 	"github.com/bouwerp/aiman/internal/contextstore"
@@ -65,13 +67,7 @@ func wireAWSLogin(srv *server.Server, delegations []config.ServeAWSDelegation, h
 		return nil, nil
 	}
 	credentials := filepath.Join(home, ".aws", "credentials")
-	engine := awslogin.New(awslogin.Options{
-		Home: home,
-		Writer: awsCredentialsWriter{
-			path:     credentials,
-			lockPath: filepath.Join(home, config.DirName, "aws-credentials.lock"),
-		},
-	})
+	engine := awslogin.New(awslogin.Options{Home: home, Writer: awsCredentialsWriterFor(home)})
 	srv.SetAWS(config.ServeAWSConfig{Delegations: delegations}, credentials, engine)
 	// The watchers stop first so none reads the engine while it closes and
 	// writes a finished row for a login serve is abandoning.
@@ -79,6 +75,88 @@ func wireAWSLogin(srv *server.Server, delegations []config.ServeAWSDelegation, h
 		srv.CloseAWSLogin()
 		engine.Close()
 	}, engine
+}
+
+func awsCredentialsWriterFor(home string) awsCredentialsWriter {
+	return awsCredentialsWriter{
+		path:     filepath.Join(home, ".aws", "credentials"),
+		lockPath: filepath.Join(home, config.DirName, "aws-credentials.lock"),
+	}
+}
+
+// wireAWSConsole starts the console sign-in engine when a delegation names an
+// account and wireAWSLogin has set up the aws.* methods. It returns the call
+// that stops it, else nil. Call it after wireAWSLogin and close it after
+// that closer, so no watcher reads the engine while it closes.
+func wireAWSConsole(ctx context.Context, srv *server.Server, delegations []config.ServeAWSDelegation, home string, cli func() awscli.Info) func() {
+	if cli == nil || home == "" || !hasConsoleDelegation(delegations) {
+		return nil
+	}
+	console := awsconsole.New(awsconsole.Options{
+		Home:     home,
+		AWSPath:  func() string { return cli().Path },
+		Writer:   awsCredentialsWriterFor(home),
+		OnEvent:  srv.RecordAWSConsoleEvent,
+		Replaced: awsConsoleReplaced(filepath.Join(home, ".aws", "credentials")),
+	})
+	srv.SetAWSConsole(console, cli)
+	resumeCtx, cancel := context.WithCancel(ctx)
+	go resumeAWSConsole(resumeCtx, console, delegations, cli)
+	return func() {
+		cancel()
+		console.Close()
+	}
+}
+
+func hasConsoleDelegation(ds []config.ServeAWSDelegation) bool {
+	for _, d := range ds {
+		if d.AccountID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// awsConsoleReplaced reports a host profile that no longer holds what the
+// console engine minted: a laptop push wrote it.
+func awsConsoleReplaced(credentialsPath string) func(string, time.Time) bool {
+	return func(profile string, minted time.Time) bool {
+		sections, err := awsdelegation.ReadHostCredentialProfiles(credentialsPath)
+		if err != nil {
+			return false
+		}
+		for _, sec := range sections {
+			if sec.Name == profile {
+				return !sec.HasExpiry || !sec.ExpiresAt.Truncate(time.Second).Equal(minted.Truncate(time.Second))
+			}
+		}
+		return false
+	}
+}
+
+// resumeAWSConsole waits for the AWS CLI, then resumes the console sessions a
+// previous serve left.
+func resumeAWSConsole(ctx context.Context, m *awsconsole.Manager, ds []config.ServeAWSDelegation, cli func() awscli.Info) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	deadline := time.After(10 * time.Minute)
+	for cli().State != awscli.StateOK {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline:
+			return
+		case <-tick.C:
+		}
+	}
+	var out []awsconsole.Delegation
+	for _, d := range ds {
+		out = append(out, awsconsole.Delegation{
+			Profile: d.Profile, AccountID: d.AccountID, RoleName: d.RoleName, Regions: d.Regions,
+			SessionPolicy: d.SessionPolicy, ConsoleRegion: d.ConsoleRegion,
+		})
+	}
+	m.Resume(ctx, out)
 }
 
 func runServe() error {
@@ -223,7 +301,12 @@ func runServe() error {
 	limitsManager := limits.NewManager(limits.DefaultSources(limits.HostEnv()), time.Now)
 	defer limitsManager.Close()
 	srv.SetLimits(limitsManager)
+	awsCLI := wireAWSCLI(ctx, cfg.AWS.Delegations, home)
 	closeAWS, awsEngine := wireAWSLogin(srv, cfg.AWS.Delegations, home)
+	closeConsole := wireAWSConsole(ctx, srv, cfg.AWS.Delegations, home, awsCLI)
+	if closeConsole != nil {
+		defer closeConsole() // runs after closeAWS, which stops the watchers first
+	}
 	if closeAWS != nil {
 		defer closeAWS()
 	}
