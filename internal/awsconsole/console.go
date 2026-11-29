@@ -451,7 +451,7 @@ func ensureCache(home string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(dir, 0o700)
+	return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory needs the search bit; 0700 is owner only
 }
 
 func signInRegion(d Delegation) string {
@@ -474,7 +474,8 @@ func (m *Manager) spawn(l *login) error {
 	if err := ensureProfileRegion(configPath(m.opts.Home), l.loginProfile, region); err != nil {
 		return fmt.Errorf("login profile: %w", err)
 	}
-	cmd := exec.Command(m.opts.AWSPath(), "login", "--remote", "--profile", l.loginProfile,
+	// AWSPath is the aws binary serve installed or found; the arguments are fixed flags and a profile name serve built.
+	cmd := exec.Command(m.opts.AWSPath(), "login", "--remote", "--profile", l.loginProfile, //nolint:gosec // G204: binary and arguments are serve's own
 		"--region", region, "--no-cli-pager", "--color", "off", "--no-cli-auto-prompt")
 	cmd.Env = childEnv(m.opts.Home)
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: ptyCols, Rows: ptyRows})
@@ -802,7 +803,7 @@ func (m *Manager) emit(e Event) {
 func (m *Manager) runLogout(ctx context.Context, loginProfile string) error {
 	ctx, cancel := context.WithTimeout(ctx, logoutWait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.opts.AWSPath(), "logout", "--profile", loginProfile, "--no-cli-pager")
+	cmd := exec.CommandContext(ctx, m.opts.AWSPath(), "logout", "--profile", loginProfile, "--no-cli-pager") //nolint:gosec // G204: binary and arguments are serve's own
 	cmd.Env = childEnv(m.opts.Home)
 	if err := cmd.Run(); err != nil {
 		log.Printf("aws console: aws logout failed")

@@ -32,7 +32,7 @@ func (c CLI) run(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, identityWait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, append(args, "--output", "json", "--no-cli-pager")...)
+	cmd := exec.CommandContext(ctx, path, append(args, "--output", "json", "--no-cli-pager")...) //nolint:gosec // G204: serve's aws binary with serve-built arguments
 	cmd.Env = childEnv(c.Home)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -144,11 +144,11 @@ func ensureProfileRegion(path, profile, region string) error {
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.WriteString(strings.Join(lines, "\n")); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {

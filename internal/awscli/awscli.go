@@ -266,14 +266,16 @@ func writeEntry(root *os.Root, f *zip.File, name string, perm os.FileMode) error
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(rc, int64(f.UncompressedSize64)+1))
+	// The caller has already refused an archive whose entries sum past
+	// maxUnpacked, so the declared size fits an int64.
+	n, err := io.Copy(out, io.LimitReader(rc, int64(f.UncompressedSize64)+1)) //nolint:gosec // G115: bounded by maxUnpacked
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return err
 	}
-	if uint64(n) != f.UncompressedSize64 {
+	if n < 0 || uint64(n) != f.UncompressedSize64 { //nolint:gosec // G115: n is checked non-negative first
 		return fmt.Errorf("entry %q is not its declared size", name)
 	}
 	return nil

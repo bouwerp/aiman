@@ -51,6 +51,7 @@ func stubBrowser(t *testing.T) *[]string {
 	return &opened
 }
 
+//nolint:unparam // failure stays a parameter so a case can set it
 func loginJSON(state, failure string) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"type": "aws_login", "login": map[string]any{
 		"login_id": "l1", "profile": "lab", "state": state, "failure": failure,

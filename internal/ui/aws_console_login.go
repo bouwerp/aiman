@@ -181,8 +181,7 @@ func (m AWSCredentialsModel) updateCodeSent(msg awsCodeSentMsg) (AWSCredentialsM
 
 // consoleFailureText turns a console failure code into a sentence.
 func consoleFailureText(code string) string {
-	switch code {
-	case "aws_console_identity":
+	if code == "aws_console_identity" {
 		return "the code signed in as someone other than the dedicated IAM user for this account; only that IAM user may sign in"
 	}
 	return code
