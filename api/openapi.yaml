@@ -1937,7 +1937,7 @@ components:
         failure:
           type: string
           description: Set when state is failed.
-          enum: [sso_role_denied, write_failed, other]
+          enum: [sso_role_denied, write_failed, other, aws_console_identity, cli_failed, mint_failed]
         expires_at:
           type: string
           format: date-time
