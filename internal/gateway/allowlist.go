@@ -21,7 +21,7 @@ var (
 		"agents.status", "agents.models",
 		"overview.get", "overview.list",
 		"repo.list", "host.stats", "host.version", "host.daemons", "resources.get",
-		"aws.status", "aws.login_status", "aws.log",
+		"aws.status", "aws.login_status", "aws.log", "aws.setup_script",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
 	}

@@ -15,8 +15,22 @@ const (
 	// user start a console sign-in session for local development.
 	SignInLocalDevelopmentPolicyARN = "arn:aws:iam::aws:policy/SignInLocalDevelopmentAccess"
 
-	signinAssumePolicyName = "aiman-assume-delegated-role"
+	// SigninAssumePolicyName is the inline policy that lets the sign-in user
+	// assume the delegated role and nothing else.
+	SigninAssumePolicyName = "aiman-assume-delegated-role"
 )
+
+// SigninAssumePolicy is the inline policy document of the sign-in user: it may
+// assume the one delegated role. ApplySigninUser and the CloudShell setup
+// script share it, so the two paths write the same text.
+func SigninAssumePolicy(roleARN string) ([]byte, error) {
+	return json.Marshal(map[string]any{
+		"Version": "2012-10-17",
+		"Statement": []map[string]any{{
+			"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": roleARN,
+		}},
+	})
+}
 
 // SigninUserSpec selects the account, user and delegated role.
 type SigninUserSpec struct {
@@ -154,17 +168,12 @@ func ApplySigninUser(ctx context.Context, cli AWSCLI, spec SigninUserSpec) (Sign
 		}
 	}
 
-	doc, err := json.Marshal(map[string]any{
-		"Version": "2012-10-17",
-		"Statement": []map[string]any{{
-			"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": res.RoleARN,
-		}},
-	})
+	doc, err := SigninAssumePolicy(res.RoleARN)
 	if err != nil {
 		return res, err
 	}
 	if _, err := cli.Run(ctx, "iam", "put-user-policy", "--user-name", name,
-		"--policy-name", signinAssumePolicyName, "--policy-document", string(doc)); err != nil {
+		"--policy-name", SigninAssumePolicyName, "--policy-document", string(doc)); err != nil {
 		return res, err
 	}
 
