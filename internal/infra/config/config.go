@@ -174,6 +174,9 @@ type ServeAWSDelegation struct {
 	SSORoleName     string   `yaml:"sso_role_name,omitempty"`
 	// ConsoleRegion is the region aws login --remote signs in to.
 	ConsoleRegion string `yaml:"console_region,omitempty"`
+	// ConsoleUser names the IAM user console sign-in accepts; empty means
+	// aiman-signin.
+	ConsoleUser string `yaml:"console_user,omitempty"`
 }
 
 // AgentsConfig configures agent selection shared by coordinator sessions and
@@ -627,6 +630,7 @@ func (c *Config) serveAWSFor(host string) ServeAWSConfig {
 				SSOAccountID:    d.SSOAccountID,
 				SSORoleName:     d.SSORoleName,
 				ConsoleRegion:   d.ConsoleRegion,
+				ConsoleUser:     d.ConsoleUser,
 			})
 		}
 		break
@@ -929,6 +933,9 @@ type AWSDelegation struct {
 	SSORoleName string `yaml:"sso_role_name,omitempty"`
 	// ConsoleRegion is the region aws login --remote signs in to.
 	ConsoleRegion string `yaml:"console_region,omitempty"`
+	// ConsoleUser names the IAM user console sign-in accepts; empty means
+	// aiman-signin.
+	ConsoleUser string `yaml:"console_user,omitempty"`
 }
 
 // AllDelegations returns all AWSDelegation entries for the remote, combining

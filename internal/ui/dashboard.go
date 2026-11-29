@@ -3157,7 +3157,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickAWSCredTable()
 	case awsCredLoadedMsg, awsCredCheckResultMsg, awsCredRenewResultMsg,
 		awsCredBatchRenewResultMsg, awsCredRemoveResultMsg, awsCredRenameResultMsg,
-		awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg, awsCodeSentMsg:
+		awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg, awsCodeSentMsg, awsSetupMsg:
 		return m, m.applyAWSCredentialsMsg(msg)
 	case awsCredBulkRenewMsg:
 		return m.applyAWSCredBulkRenewMsg(msg, cmds)

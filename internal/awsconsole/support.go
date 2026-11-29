@@ -223,7 +223,8 @@ func (m *Manager) Resume(ctx context.Context, delegations []Delegation) {
 		ictx, cancel := context.WithTimeout(ctx, identityWait)
 		account, arn, err := m.opts.Identity(ictx, lp)
 		cancel()
-		if err != nil || account != d.AccountID || !strings.HasPrefix(arn, "arn:aws:iam::"+d.AccountID+":user/") {
+		if err != nil || !identityOK(*d, account, arn) {
+			m.logoutQuietly(lp)
 			continue
 		}
 		s := &session{d: *d, loginProfile: lp, endsAt: sv.EndsAt, expires: sv.ExpiresAt, stop: make(chan struct{})}

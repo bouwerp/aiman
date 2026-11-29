@@ -100,6 +100,7 @@ func wireAWSConsole(ctx context.Context, srv *server.Server, delegations []confi
 		Replaced: awsConsoleReplaced(filepath.Join(home, ".aws", "credentials")),
 	})
 	srv.SetAWSConsole(console, cli)
+	srv.SetAWSConsoleUserReader(awsConsoleUserReader(cli))
 	resumeCtx, cancel := context.WithCancel(ctx)
 	go resumeAWSConsole(resumeCtx, console, delegations, cli)
 	return func() {
@@ -153,7 +154,7 @@ func resumeAWSConsole(ctx context.Context, m *awsconsole.Manager, ds []config.Se
 	for _, d := range ds {
 		out = append(out, awsconsole.Delegation{
 			Profile: d.Profile, AccountID: d.AccountID, RoleName: d.RoleName, Regions: d.Regions,
-			SessionPolicy: d.SessionPolicy, ConsoleRegion: d.ConsoleRegion,
+			SessionPolicy: d.SessionPolicy, ConsoleRegion: d.ConsoleRegion, ConsoleUser: d.ConsoleUser,
 		})
 	}
 	m.Resume(ctx, out)
