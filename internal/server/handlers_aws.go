@@ -132,9 +132,20 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSLoginStart(ctx, req)
 	case "aws.log":
 		return s.handleAWSLog(ctx, req)
+	case "aws.login_code", "aws.logout":
+		return s.handleAWSConsoleStub(ctx, req)
 	default:
 		return s.handleAWSLoginStatus(req)
 	}
+}
+
+// handleAWSConsoleStub answers aws.login_code and aws.logout until the console
+// engine lands. It never reads or logs params, which may hold a sign-in code.
+func (s *Server) handleAWSConsoleStub(ctx context.Context, req Request) Response {
+	if s.isSessionCall(ctx, req) {
+		return errResp(req.ID, CodeNeedsOperator, req.Method+" needs the operator")
+	}
+	return errResp(req.ID, CodeUnavailable, "console login not built yet")
 }
 
 func awsUnavailable(req Request) Response {

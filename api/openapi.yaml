@@ -545,6 +545,9 @@ components:
             - session_scope
             - aws_no_sso
             - aws_rate_limited
+            - aws_no_console
+            - aws_cli_old
+            - aws_console_identity
             - ci_running
             - ci_dirty
             - ci_no_list
@@ -801,6 +804,8 @@ components:
             - aws.status
             - aws.login_start
             - aws.login_status
+            - aws.login_code
+            - aws.logout
             - aws.log
             - agents.status
             - agents.update
@@ -1225,7 +1230,14 @@ components:
           description: aws.login_start, required. The delegated AWS profile to sign in.
         login_id:
           type: string
-          description: aws.login_status, required. From the aws.login_start result.
+          description: aws.login_status and aws.login_code, required. From the aws.login_start result.
+        method:
+          type: string
+          enum: [sso, console]
+          description: aws.login_start, optional (default sso). console signs in to the AWS console.
+        code:
+          type: string
+          description: aws.login_code, required. The sign-in code; never logged or stored.
         device_id:
           type: string
         states:
@@ -1850,6 +1862,17 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AWSProfileStatus"
+        cli:
+          type: object
+          description: The host's AWS CLI.
+          properties:
+            version:
+              type: string
+            path:
+              type: string
+            state:
+              type: string
+              enum: [ok, installing, failed, missing]
     AWSProfileStatus:
       type: object
       required: [profile, status, sso_ready]
@@ -1874,6 +1897,13 @@ components:
             False when the profile has no delegation or its delegation lacks
             SSO facts. aws.login_start answers invalid_params for the first and
             aws_no_sso for the second.
+        console_ready:
+          type: boolean
+          description: The profile has the facts a console sign-in needs.
+        console_session_ends_at:
+          type: string
+          format: date-time
+          description: When the profile's console session ends; absent with none.
     AWSLoginResult:
       type: object
       description: >
@@ -1895,9 +1925,15 @@ components:
           type: string
         profile:
           type: string
+        method:
+          type: string
+          enum: [sso, console]
+        verification_uri:
+          type: string
+          description: Where to sign in for a console login. aws.login_start only.
         state:
           type: string
-          enum: [pending, approved, minting, done, denied, expired, failed]
+          enum: [pending, awaiting_code, verifying, approved, minting, done, denied, expired, failed]
         failure:
           type: string
           description: Set when state is failed.
@@ -1950,7 +1986,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [aws.login_started, aws.login_finished]
+          enum: [aws.login_started, aws.login_finished, aws.console_minted, aws.console_ended]
         payload:
           type: object
           description: '{profile, state} plus failure when the login failed.'

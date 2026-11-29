@@ -55,6 +55,8 @@ var (
 	// not here: they reach the agent's composer or its open dialog, not a shell.
 	// aws.login_start is here because approval is often one tap in a browser
 	// that already holds the portal session, so it can mint a host credential.
+	// aws.login_code and aws.logout are here because one submits a console
+	// sign-in code and the other ends a profile's console session.
 	// host.update, host.restart and gateway.restart_serve are here because they
 	// restart daemons. host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
@@ -63,7 +65,7 @@ var (
 		"session.create", "session.restart", "session.forget",
 		"review.post",
 		"agents.update", "agents.move_prefix",
-		"aws.login_start",
+		"aws.login_start", "aws.login_code", "aws.logout",
 		"overview.run",
 		"host.update", "host.restart", "host.logs",
 		"gateway.restart_serve",
