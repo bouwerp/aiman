@@ -224,6 +224,7 @@ func runServe() error {
 	defer limitsManager.Close()
 	srv.SetLimits(limitsManager)
 	closeAWS, awsEngine := wireAWSLogin(srv, cfg.AWS.Delegations, home)
+	_ = wireAWSCLI(ctx, cfg.AWS.Delegations, home) // P1b reads the Info for aws.status
 	if closeAWS != nil {
 		defer closeAWS()
 	}
