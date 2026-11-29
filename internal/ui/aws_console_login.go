@@ -79,6 +79,9 @@ func (m AWSCredentialsModel) updateMethodAsk(msg tea.KeyMsg) (AWSCredentialsMode
 	case "c":
 		m.methodAskKey = ""
 		return m.startConsoleLogin()
+	case "u":
+		m.methodAskKey = ""
+		return m.startSetup()
 	case "esc":
 		m.methodAskKey = ""
 	}
