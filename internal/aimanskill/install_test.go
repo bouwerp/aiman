@@ -313,7 +313,7 @@ func TestSkillStatesDesignFirst(t *testing.T) {
 		"aiman design publish", "aiman todo gate", "aiman todo approve-design --quote",
 		"session create --consult", "## Question", "## Scope", "## Objections", "## Verdict",
 		"`[high]`", "`approve`", "consult_needs_smart", "gate_needs_operator", "design_not_approved",
-		"| Objection | Severity | Triage | Reason |",
+		"| # | Decision | From |",
 		"| Piece | Owns files | Parallel group | Depends on | Complexity | Tier | Acceptance tests |",
 		"at most 4 children", "Never approve on a consult verdict", "as built", "## What changed", "## Files",
 	} {
@@ -326,9 +326,8 @@ func TestSkillStatesDesignFirst(t *testing.T) {
 func TestTemplateSectionsInReadingOrder(t *testing.T) {
 	last := -1
 	for _, h := range []string{
-		"## The problem", "## How it works today", "## Glossary", "## Proposed design",
-		"## A scenario, end to end", "## Alternatives considered", "## Open questions",
-		"## Decisions", "## Breakdown", "## What you should be able to explain after reading",
+		"## Problem", "## Today vs proposed", "## Flow", "## States", "## Contract",
+		"## Open questions", "## Decisions", "## Breakdown", "## Explain it back",
 	} {
 		i := strings.Index(Template, h)
 		if i <= last {
@@ -338,7 +337,7 @@ func TestTemplateSectionsInReadingOrder(t *testing.T) {
 	}
 	for _, want := range []string{
 		"classDef new fill:#d4f7d4", "classDef changed fill:#fde9b8", "classDef removed stroke-dasharray:4,fill:#f9d0d0",
-		"| Objection | Severity | Triage | Reason |",
+		"| # | Decision | From |",
 		"| Piece | Owns files | Parallel group | Depends on | Complexity | Tier | Acceptance tests |",
 	} {
 		if !strings.Contains(Template, want) {

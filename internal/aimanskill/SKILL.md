@@ -124,11 +124,11 @@ If your task file starts with a brief, you are a child: skip this section. Other
 - **Small**: one module, no contract changes. A design page with the domain delta and one diagram, one consult, the gate.
 - **Project**: new concepts, more than one module, or a changed contract. The full page, one consult covering the design and the breakdown, the gate.
 
-The page exists so the engineer understands the work: the problem, how the system works today, what changes and why. They must be able to explain it, review its PRs and maintain it without you. Write for an engineer who has not read the code. A design they approved but cannot explain is a failure.
+The page exists so the engineer can explain the work, review its PRs and maintain it without you. Write for an engineer who has not read the code.
 
 ### The page
 
-Copy `design-template.md` (beside this skill file) to `.aiman_design.md` in your working directory and fill its sections in order: the problem; how it works today (diagram, file links); glossary; proposed domain model, structure and behaviour with the delta legend (new, changed, removed); one scenario end to end; alternatives and why they lost; open questions; decisions; breakdown; three to five points the reader should be able to explain. Put the legend's `classDef` lines in every diagram.
+Pages are terse and diagram-led. Copy `design-template.md` (beside this skill file) to `.aiman_design.md` in your working directory and fill it in order. Lead each section with a diagram or table, give each a one-line caption, and keep every paragraph to two lines. Use the Mermaid type that fits: flowchart (today vs proposed), `sequenceDiagram` (flow, new steps in a green `rect`), `stateDiagram-v2` (lifecycles), `gantt` (lifetimes), a trust-boundary flowchart (credentials). Mark new, changed and removed with the legend `classDef` lines. Sections: Problem, Today vs proposed, Flow, States, Contract, Open questions (only when some remain), Decisions, Breakdown, Explain it back.
 
 ```bash
 aiman design publish .aiman_design.md
@@ -151,7 +151,7 @@ aiman session create --consult --for <todo-id> --brief-file .aiman_consult_brief
 
 The brief has exactly `## Question`, `## Scope` and `## Report must contain`. Ask what is wrong with the design and name what you most doubt. Under Scope, list the paths to read: `.aiman_design.md`, the task file, the code. The consult reads your worktree, not your transcript. The consult knows only its brief, so spell out the report under Report must contain: `.aiman_report.md` with `## Objections`, one bullet per objection starting `[high]`, `[medium]` or `[low]` with a suggested change, and `## Verdict` whose first word is `approve`, `revise` or `reject`. Create fails with `consult_needs_smart` when no smart-tier agent is installed; tell the operator.
 
-When the report is in, aiman closes the consult's to-do, keeps the report at `~/.aiman/consults/<id>.report.md` and sends you an `[aiman]` note with the verdict, the counts per severity and that path. Read the report there. Triage every objection into the page's Decisions table (`| Objection | Severity | Triage | Reason |`): `accept`, `reject` or `defer`, with the reason for a reject or defer. Republish. A page with no objections means the consult was wasted; ask a sharper question. A consult that ends, dies or runs past the handover timeout (10 minutes by default) without a report is retired and its to-do unlinked; aiman tells you it produced no report. Ask again with a new consult, or proceed without it.
+When the report is in, aiman closes the consult's to-do, keeps the report at `~/.aiman/consults/<id>.report.md` and sends you an `[aiman]` note with the verdict, the counts per severity and that path. Read the report there. Record every objection in the page's Decisions table (`| # | Decision | From |`, From is `consult high`, `consult medium`, `consult low` or `operator`); put each rejection on the `Rejected:` line with its reason. Republish. A page with no objections means the consult was wasted; ask a sharper question. A consult that ends, dies or runs past the handover timeout (10 minutes by default) without a report is retired and its to-do unlinked; aiman tells you it produced no report. Ask again with a new consult, or proceed without it.
 
 ### Approval
 
@@ -223,10 +223,10 @@ Run phases 1 to 5, coverage, the brief and the findings without pausing for the 
 
 Write `.aiman_review/reading-order.txt` (one `path:line` per line, the order to read) with the brief, and offer `aiman review debug` to the operator so they can step the staged worktree from the laptop.
 
-Publish the brief and the findings together, once, with `aiman design publish --key pr-<n>` (n is the PR number). The page holds, in order:
+Publish the brief and the findings together, once, with `aiman design publish --key pr-<n>` (n is the PR number). Keep it terse and diagram-led: tables and Mermaid first, one-line captions, no paragraph over two lines. The page holds, in order:
 
-1. **Why**: the problem the PR solves, in two or three sentences.
-2. **How**: the approach in a paragraph, with a small diagram when the change spans components.
+1. **Why**: the problem the PR solves, in one or two lines.
+2. **How**: a diagram of the approach (flowchart or `sequenceDiagram`), one-line caption.
 3. **Most critical fixes**: file:line links with one line each.
 4. **Most far-reaching changes**: changed contracts and their callers (the blast radius), with counts.
 5. **Reading order**: files or chunks in the order to read them, plus the coverage totals.
