@@ -102,6 +102,9 @@ type Delegation struct {
 	Profile, AccountID, RoleName string
 	Regions                      []string
 	SessionPolicy, ConsoleRegion string
+	// ConsoleUser is the only IAM user a sign-in may use; empty means
+	// awsdelegation.DefaultSigninUserName.
+	ConsoleUser string
 }
 
 // Login is one sign-in, safe to show: it never holds the code.
@@ -626,7 +629,7 @@ func (m *Manager) verifyAndMint(l *login) {
 	if m.ctx.Err() != nil {
 		return
 	}
-	if err != nil || account != l.d.AccountID || !strings.HasPrefix(arn, "arn:aws:iam::"+l.d.AccountID+":user/") {
+	if err != nil || !identityOK(l.d, account, arn) {
 		m.fail(l, FailureIdentity)
 		lctx, lcancel := context.WithTimeout(m.ctx, logoutWait)
 		_ = m.runLogout(lctx, l.loginProfile)
@@ -810,4 +813,30 @@ func (m *Manager) runLogout(ctx context.Context, loginProfile string) error {
 		return fmt.Errorf("%w: logout", ErrCLI)
 	}
 	return nil
+}
+
+// identityOK reports whether account and arn name the dedicated sign-in user
+// of d: arn:aws:iam::<account>:user/[path/]<name>. Any other IAM user, an admin
+// included, may not hold a host session.
+func identityOK(d Delegation, account, arn string) bool {
+	if account != d.AccountID {
+		return false
+	}
+	name := strings.TrimSpace(d.ConsoleUser)
+	if name == "" {
+		name = awsdelegation.DefaultSigninUserName
+	}
+	rest, ok := strings.CutPrefix(arn, "arn:aws:iam::"+d.AccountID+":user/")
+	if !ok || rest == "" {
+		return false
+	}
+	return rest[strings.LastIndex(rest, "/")+1:] == name
+}
+
+// logoutQuietly ends a login profile's CLI session; a failure is only logged
+// by runLogout.
+func (m *Manager) logoutQuietly(loginProfile string) {
+	ctx, cancel := context.WithTimeout(m.ctx, logoutWait)
+	defer cancel()
+	_ = m.runLogout(ctx, loginProfile)
 }

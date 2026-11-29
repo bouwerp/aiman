@@ -94,6 +94,7 @@ var rpcMethods = map[string]bool{
 	"aws.login_status": true,
 	"aws.login_code":   true,
 	"aws.logout":       true,
+	"aws.setup_script": true,
 }
 
 // rpcParams validates the method and params. It passes the bytes through

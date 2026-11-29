@@ -806,6 +806,7 @@ components:
             - aws.login_status
             - aws.login_code
             - aws.logout
+            - aws.setup_script
             - aws.log
             - agents.status
             - agents.update
@@ -1278,6 +1279,7 @@ components:
             - $ref: "#/components/schemas/AWSStatusResult"
             - $ref: "#/components/schemas/AWSLoginResult"
             - $ref: "#/components/schemas/AWSLogResult"
+            - $ref: "#/components/schemas/AWSSetupScriptResult"
             - $ref: "#/components/schemas/AgentsStatusResult"
             - $ref: "#/components/schemas/OverviewRunResult"
             - $ref: "#/components/schemas/OverviewRunsResult"
@@ -1904,6 +1906,14 @@ components:
           type: string
           format: date-time
           description: When the profile's console session ends; absent with none.
+        console_user:
+          type: string
+          enum: [missing, partial, ready, unknown]
+          description: >
+            State of the sign-in IAM user, only with aws.status check true and
+            only for a delegation with an account id; cached 5 minutes, cleared
+            by a console sign-in. unknown means IAM could not be read; clients
+            keep Console sign-in available then.
     AWSLoginResult:
       type: object
       description: >
@@ -1951,6 +1961,32 @@ components:
         expires_in:
           type: integer
           description: Seconds until the device code expires. aws.login_start only.
+    AWSSetupScriptResult:
+      type: object
+      description: >
+        aws.setup_script {profile}. A bash script to paste into AWS CloudShell,
+        where the operator is signed in as an admin: it creates the sign-in IAM
+        user, its policies and the delegated role's trust entry. Operator only
+        (needs_operator for a session caller); aws_no_console for a profile with
+        no account_id; invalid_params for an unknown profile. A device token
+        may call it: it holds no secret and changes nothing.
+      required: [type, profile, user_name, script, cloudshell_url, iam_url]
+      properties:
+        type:
+          type: string
+          const: aws_setup_script
+          enum: [aws_setup_script]
+        profile:
+          type: string
+        user_name:
+          type: string
+        script:
+          type: string
+        cloudshell_url:
+          type: string
+        iam_url:
+          type: string
+          description: The user's security credentials page, for the password and MFA.
     AWSLogResult:
       type: object
       description: >

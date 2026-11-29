@@ -72,6 +72,7 @@ type awsState struct {
 	credentialsPath string
 	login           AWSLogin
 	console         AWSConsole
+	users           *consoleUserCache
 	cli             func() awscli.Info
 	watchEvery      time.Duration
 
@@ -114,6 +115,9 @@ type awsProfileStatus struct {
 	// AWS CLI can sign in with console credentials.
 	ConsoleReady         bool   `json:"console_ready"`
 	ConsoleSessionEndsAt string `json:"console_session_ends_at,omitempty"`
+	// ConsoleUser is the sign-in IAM user's state (missing, partial, ready or
+	// unknown), set only under check: true on a delegation with an account id.
+	ConsoleUser string `json:"console_user,omitempty"`
 	// modTime is set only on a delegated profile with a section on the host, the
 	// rows a check may judge.
 	modTime time.Time
@@ -164,6 +168,9 @@ func (s *Server) SetAWSConsole(c AWSConsole, cli func() awscli.Info) {
 func (s *Server) RecordAWSConsoleEvent(e awsconsole.Event) {
 	switch e.Kind {
 	case awsconsole.EventMinted:
+		if s.aws != nil {
+			s.aws.users.forget(e.Profile)
+		}
 		s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSConsoleMinted, map[string]any{
 			"profile":    e.Profile,
 			"expires_at": e.ExpiresAt.UTC().Format(time.RFC3339),
@@ -189,6 +196,8 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSLoginCode(ctx, req)
 	case "aws.logout":
 		return s.handleAWSLogout(ctx, req)
+	case "aws.setup_script":
+		return s.handleAWSSetupScript(ctx, req)
 	default:
 		return s.handleAWSLoginStatus(req)
 	}
@@ -218,6 +227,7 @@ func (s *Server) handleAWSStatus(ctx context.Context, req Request) Response {
 	}
 	if p.Check {
 		s.applyAWSChecks(ctx, rows)
+		a.applyConsoleUsers(ctx, rows)
 	}
 	result := map[string]any{"type": "aws_status", "profiles": rows}
 	if a.cli != nil {
@@ -334,6 +344,7 @@ func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.Serv
 		Regions:       d.Regions,
 		SessionPolicy: d.SessionPolicy,
 		ConsoleRegion: d.ConsoleRegion,
+		ConsoleUser:   d.ConsoleUser,
 	})
 	switch {
 	case errors.Is(err, awsconsole.ErrNoConsole):
