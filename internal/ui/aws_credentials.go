@@ -80,6 +80,11 @@ type AWSCredentialsModel struct {
 	localNames      []string
 	localCursor     int
 	focusLocal      bool
+	// ssoLogins holds serve device sign-ins keyed by row key: running ones and
+	// the last outcome per row. ssoSeq numbers starts so a stale answer from a
+	// stopped or replaced login is ignored.
+	ssoLogins map[string]*awsSSOLogin
+	ssoSeq    int
 }
 
 // Busy reports whether credential work is still running: a renewal in flight or a status
@@ -87,7 +92,7 @@ type AWSCredentialsModel struct {
 // the program, so they keep running when the user leaves this page; Busy is how the
 // dashboard and this view know to keep showing progress.
 func (m AWSCredentialsModel) Busy() bool {
-	if len(m.renewing) > 0 || m.externalRefresh {
+	if len(m.renewing) > 0 || m.externalRefresh || m.ssoRunning() > 0 {
 		return true
 	}
 	for _, e := range m.entries {
@@ -105,8 +110,9 @@ func (m AWSCredentialsModel) Refreshing() bool {
 	return len(m.renewing) > 0 || m.externalRefresh
 }
 
-// inFlightCount returns how many rows are mid-renewal or mid-check.
-func (m AWSCredentialsModel) inFlightCount() (renewing, checking int) {
+// inFlightCount returns how many rows are mid-renewal or mid-check, and how
+// many serve sign-ins are running.
+func (m AWSCredentialsModel) inFlightCount() (renewing, checking, signingIn int) {
 	for _, e := range m.entries {
 		switch {
 		case m.renewing[e.key]:
@@ -115,7 +121,7 @@ func (m AWSCredentialsModel) inFlightCount() (renewing, checking int) {
 			checking++
 		}
 	}
-	return renewing, checking
+	return renewing, checking, m.ssoRunning()
 }
 
 // --- message types ---
@@ -173,6 +179,7 @@ func NewAWSCredentialsModel(cfg *config.Config, db interface{}) AWSCredentialsMo
 		cfg:           cfg,
 		db:            db,
 		renewing:      make(map[string]bool),
+		ssoLogins:     make(map[string]*awsSSOLogin),
 		renameInput:   input,
 		lifetimeInput: lifetime,
 	}
@@ -691,6 +698,9 @@ func (m AWSCredentialsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg:
+		return m.updateSSO(msg)
+
 	case awsCredRenewResultMsg:
 		delete(m.renewing, msg.key)
 		if msg.err != nil {
@@ -844,6 +854,15 @@ func (m AWSCredentialsModel) updateRenameEditor(msg tea.KeyMsg) (tea.Model, tea.
 // re-checking, renaming, removing, and editing a profile's lifetime.
 func (m AWSCredentialsModel) handleCredentialTableKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
+	case "esc":
+		// The dashboard hands esc here only while a sign-in polls.
+		if m.SSOPolling() {
+			return m.stopSSOPolling(), nil
+		}
+	case "L":
+		if !m.focusLocal {
+			return m.startSSOLogin()
+		}
 	case "tab":
 		if len(m.localNames) > 0 {
 			m.focusLocal = !m.focusLocal
@@ -980,8 +999,11 @@ func (m AWSCredentialsModel) viewString() string {
 	// Renewals and probes keep running when this page is closed, so say what is still
 	// outstanding — both for work started here and for a dashboard-wide refresh.
 	if m.Busy() {
-		renewing, checking := m.inFlightCount()
+		renewing, checking, signingIn := m.inFlightCount()
 		var parts []string
+		if signingIn > 0 {
+			parts = append(parts, fmt.Sprintf("%d AWS sign-in(s)", signingIn))
+		}
 		if renewing > 0 {
 			parts = append(parts, fmt.Sprintf("%d refresh(es)", renewing))
 		}
@@ -1072,6 +1094,12 @@ func (m AWSCredentialsModel) viewString() string {
 	}
 
 	b.WriteString("\n")
+	if lines := m.ssoLines(); len(lines) > 0 {
+		for _, l := range lines {
+			b.WriteString("  " + l + "\n")
+		}
+		b.WriteString("\n")
+	}
 	if m.message != "" {
 		b.WriteString("  " + m.message + "\n\n")
 	}
@@ -1104,7 +1132,7 @@ func (m AWSCredentialsModel) viewString() string {
 		}
 	}
 
-	b.WriteString(helpStyle.Render("  r renew selected  •  shift+R refresh ALL  •  e rename selected profile  •  t lifetime of selected profile  •  d delete (remote + settings)  •  space toggle local  •  tab lists  •  c rescan local and remote  •  ESC back") + "\n")
+	b.WriteString(helpStyle.Render("  r renew selected  •  shift+R refresh ALL  •  L sign in to AWS SSO on the host (esc stops watching)  •  e rename selected profile  •  t lifetime of selected profile  •  d delete (remote + settings)  •  space toggle local  •  tab lists  •  c rescan local and remote  •  ESC back") + "\n")
 	b.WriteString(helpStyle.Render("  \"~\" marks an expiry estimated from the credentials file's age (pushed before aiman recorded expiry) — refresh to replace it with the exact time.") + "\n")
 
 	return b.String()

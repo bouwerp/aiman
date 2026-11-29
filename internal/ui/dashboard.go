@@ -3156,25 +3156,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// by the credentials page so re-entering that page cannot stack up timers.
 		return m, tickAWSCredTable()
 	case awsCredLoadedMsg, awsCredCheckResultMsg, awsCredRenewResultMsg,
-		awsCredBatchRenewResultMsg, awsCredRemoveResultMsg, awsCredRenameResultMsg:
-		// Credential work runs as bubbletea commands, which keep running after the user
-		// leaves the credentials page. Route the results to that model whatever the
-		// current view, so a refresh started there always finishes (and is verified)
-		// instead of being dropped by the view-state dispatch below.
-		wasRefreshing := m.awsCredentials.Refreshing()
-		cmd := m.routeAWSCredentialsMsg(msg)
-		// The page shows its own result when it is open. When it is not, announce the
-		// end of a refresh wave — otherwise work the user started vanishes silently.
-		if wasRefreshing && !m.awsCredentials.Refreshing() && m.state != viewStateAWSCredentials {
-			toast := "🔑 AWS credential refresh finished"
-			isErr := false
-			if failures := m.awsCredentials.refreshFailures; failures > 0 {
-				toast = fmt.Sprintf("⚠️  AWS credential refresh finished with %d failure(s) — see Menu → AWS Credentials", failures)
-				isErr = true
-			}
-			return m, tea.Batch(cmd, m.showToast(toast, isErr, 8*time.Second), pollAWSCredExpiryCmd(m.cfg))
-		}
-		return m, cmd
+		awsCredBatchRenewResultMsg, awsCredRemoveResultMsg, awsCredRenameResultMsg,
+		awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg:
+		return m, m.applyAWSCredentialsMsg(msg)
 	case awsCredBulkRenewMsg:
 		return m.applyAWSCredBulkRenewMsg(msg, cmds)
 	case syncHealthMsg:
@@ -6310,6 +6294,35 @@ func (m *Model) handleScheduledPromptsUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// applyAWSCredentialsMsg routes one credential or sign-in result to the
+// credentials model and toasts the end of work started there when the page is
+// closed.
+func (m *Model) applyAWSCredentialsMsg(msg tea.Msg) tea.Cmd {
+	// Credential work runs as bubbletea commands, which keep running after the user
+	// leaves the credentials page. Route the results to that model whatever the
+	// current view, so a refresh started there always finishes (and is verified)
+	// instead of being dropped by the view-state dispatch in Update.
+	wasRefreshing := m.awsCredentials.Refreshing()
+	wasSigningIn := m.awsCredentials.SSOPolling()
+	cmd := m.routeAWSCredentialsMsg(msg)
+	if wasSigningIn && !m.awsCredentials.SSOPolling() && m.state != viewStateAWSCredentials {
+		note := m.awsCredentials.lastSSONote()
+		return tea.Batch(cmd, m.showToast("🔑 "+note, strings.HasPrefix(note, "✗"), 8*time.Second))
+	}
+	// The page shows its own result when it is open. When it is not, announce the
+	// end of a refresh wave — otherwise work the user started vanishes silently.
+	if wasRefreshing && !m.awsCredentials.Refreshing() && m.state != viewStateAWSCredentials {
+		toast := "🔑 AWS credential refresh finished"
+		isErr := false
+		if failures := m.awsCredentials.refreshFailures; failures > 0 {
+			toast = fmt.Sprintf("⚠️  AWS credential refresh finished with %d failure(s) — see Menu → AWS Credentials", failures)
+			isErr = true
+		}
+		return tea.Batch(cmd, m.showToast(toast, isErr, 8*time.Second), pollAWSCredExpiryCmd(m.cfg))
+	}
+	return cmd
+}
+
 // routeAWSCredentialsMsg feeds a message to the credentials model regardless of which
 // view is on screen, so in-flight renewals and checks complete in the background.
 func (m *Model) routeAWSCredentialsMsg(msg tea.Msg) tea.Cmd {
@@ -6343,7 +6356,8 @@ func (m *Model) enterAWSCredentials() tea.Cmd {
 }
 
 func (m *Model) handleAWSCredentialsUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if km, ok := msg.(tea.KeyPressMsg); ok && km.String() == "esc" {
+	// While a sign-in polls, esc stops it and stays on the page.
+	if km, ok := msg.(tea.KeyPressMsg); ok && km.String() == "esc" && !m.awsCredentials.SSOPolling() {
 		m.state = viewStateMenu
 		return m, nil
 	}

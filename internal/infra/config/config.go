@@ -941,8 +941,9 @@ func (r Remote) AllDelegations() []*AWSDelegation {
 // UpsertAWSDelegation adds d to the named remote's aws_delegations, or updates
 // the entry (singular or listed) whose Profile equals d.Profile. The remote name
 // is matched ignoring case. An unknown remote or an empty d.Profile is an error
-// and changes nothing. An update replaces SourceProfile, SyncCredentials,
-// Regions and the four SSO facts and keeps the entry's other fields.
+// and changes nothing. An update writes only the four SSO facts: the entry's
+// source_profile, regions, role, account and sync setting are what the laptop's
+// own renewal uses, so they stay as the operator wrote them.
 func (c *Config) UpsertAWSDelegation(remote string, d AWSDelegation) error {
 	if strings.TrimSpace(d.Profile) == "" {
 		return errors.New("aws delegation needs a profile name")
@@ -962,9 +963,6 @@ func (c *Config) UpsertAWSDelegation(remote string, d AWSDelegation) error {
 		if existing == nil || existing.Profile != d.Profile {
 			continue
 		}
-		existing.SourceProfile = d.SourceProfile
-		existing.SyncCredentials = d.SyncCredentials
-		existing.Regions = append([]string(nil), d.Regions...)
 		existing.SSOStartURL = d.SSOStartURL
 		existing.SSORegion = d.SSORegion
 		existing.SSOAccountID = d.SSOAccountID
