@@ -123,6 +123,11 @@ const (
 	EventOverviewFinished EventKind = "overview.finished"
 	// EventAWSLoginFinished records a sign-in's end: profile, state and failure.
 	EventAWSLoginFinished EventKind = "aws.login_finished"
+	// EventAWSConsoleMinted records a console session's host credentials being
+	// minted or renewed: profile and expiry. Never the code, URL or ARN.
+	EventAWSConsoleMinted EventKind = "aws.console_minted"
+	// EventAWSConsoleEnded records a console session's end: profile and reason.
+	EventAWSConsoleEnded EventKind = "aws.console_ended"
 	// EventHarnessStarted records a harness run's start: run, scenario, sha,
 	// dirty, diff_sha256, source, network and debug.
 	EventHarnessStarted EventKind = "harness.started"
