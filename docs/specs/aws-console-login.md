@@ -1,6 +1,6 @@
 # aws-console-login: AWS sign-in with console credentials
 
-**Rev 5** · project · in review · extends `docs/specs/phone-aws-login.md`, PR #229
+**Rev 5** · project · built · extends `docs/specs/phone-aws-login.md`, PR #229
 
 > Green = new · amber = changed · red = risk
 
@@ -201,3 +201,16 @@ flowchart LR
 1. Why serve mints a region-locked profile instead of letting agents use the login.
 2. What ends a console session, and what the host profile does then.
 3. Why the sign-in identity is a dedicated user.
+
+## Deviations from the approved design
+
+| Piece | Built | Note |
+|---|---|---|
+| P0 | CLI zip scratch under `~/.aiman/tmp/awscli-*` | embedded AWS PGP key expires 2027-07-01; refresh it before then |
+| P1b | `method` on `aws.login_finished` only for console logins | `TestAWSLoginLedger` pins the SSO payload; `aws.login_started` carries it for both |
+| P1b | no region lock (no `session_policy`, no `regions`): refuse to mint (`mint_failed`) | never write an unlocked profile |
+| P1b | `~/.aiman/aws-console-sessions.json` (profile and times, 0600) | lets `Resume` restart refreshers after a serve restart; only when the login cache still answers as the same IAM user and the host section is what serve minted |
+| P1b | `Options.Replaced` | laptop-push check for that resume |
+| P2 | browser opens inside the start command | not as a separate step |
+| P3 | `AWSLogin.failure` enum lacks `aws_console_identity` | phone reads `failure` as a string; add the value to `api/openapi.yaml` |
+| P5 | user policy name `aiman-assume-delegated-role` | trust rewrite appends to the first Allow `sts:AssumeRole` statement |

@@ -48,3 +48,36 @@ func TestCountTriage(t *testing.T) {
 		t.Fatalf("empty: %d %d %d", a, r, d)
 	}
 }
+
+func TestCountTriageDecisionTable(t *testing.T) {
+	md := `# T
+
+## Decisions
+
+| # | Decision | From |
+|---|---|---|
+| D1 | one | consult high |
+| D2 | two | operator |
+| D3 | three | consult low · operator |
+
+Rejected: Go OAuth flow (API undocumented) · ` + "`source_profile`" + ` host profile
+Deferred: later thing
+
+## After
+
+| # | Decision | From |
+|---|---|---|
+| D9 | ignored | x |
+`
+	a, r, d := CountTriage(md)
+	if a != 3 || r != 2 || d != 1 {
+		t.Fatalf("got %d %d %d", a, r, d)
+	}
+}
+
+func TestCountTriageDecisionTableNoRejected(t *testing.T) {
+	md := "## Decisions\n\n| # | Decision | From |\n|---|---|---|\n| D1 | a | consult |\n"
+	if a, r, d := CountTriage(md); a != 1 || r != 0 || d != 0 {
+		t.Fatalf("got %d %d %d", a, r, d)
+	}
+}

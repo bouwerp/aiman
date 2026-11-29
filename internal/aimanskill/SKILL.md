@@ -586,3 +586,5 @@ That prints your actual limits and your memory, CPU and pressure. Check it befor
 - Never run `aiman serve` to stop it.
 - The host updates aiman itself when a release appears; `aiman host version` shows the running release and the update state. Do not run `aiman host update` yourself: it is the operator's.
 - CLI server errors are JSON on stderr, exit 1. Usage errors exit 2.
+
+AWS credentials: the operator signs a host into AWS from the phone or the TUI. Never run `aws login` or mint credentials yourself.
