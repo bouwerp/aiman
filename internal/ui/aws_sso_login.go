@@ -57,6 +57,7 @@ type awsLoginWire struct {
 	ExpiresAt               string `json:"expires_at"`
 	UserCode                string `json:"user_code"`
 	VerificationURIComplete string `json:"verification_uri_complete"`
+	VerificationURI         string `json:"verification_uri"`
 	ExpiresIn               int    `json:"expires_in"`
 }
 
@@ -75,6 +76,11 @@ type awsSSOLogin struct {
 	lastErr string
 	done    bool
 	note    string
+	// method is awsMethodConsole for a console sign-in, else SSO. code is the
+	// typed authorization code until it is sent; it is never logged or shown.
+	method   string
+	code     string
+	codeSent bool
 }
 
 // awsSSOStartedMsg is the answer to aws.login_start.
@@ -248,18 +254,24 @@ func (m AWSCredentialsModel) updateSSO(msg tea.Msg) (AWSCredentialsModel, tea.Cm
 			return m, nil
 		}
 		if msg.err != nil {
+			if t, ok := consoleErrText(msg.err); ok {
+				return m.finishSSO(l, "✗ AWS sign-in did not start: "+t)
+			}
 			return m.finishSSO(l, "✗ AWS sign-in did not start: "+ssoErrText(msg.err))
 		}
 		l.loginID = msg.login.LoginID
 		l.userCode = msg.login.UserCode
 		l.url = msg.login.VerificationURIComplete
+		if l.method == awsMethodConsole {
+			l.url = msg.login.VerificationURI
+		}
 		l.state = msg.login.State
 		l.expiresAt = ssoExpiry(msg.login, time.Now())
 		if ssoTerminal(l.state) {
 			return m.endSSO(msg.key, l, msg.login)
 		}
 		cmds := []tea.Cmd{ssoPollAfter(msg.key, msg.seq)}
-		if safeSSOURL(l.url) {
+		if l.method != awsMethodConsole && safeSSOURL(l.url) {
 			u := l.url
 			cmds = append(cmds, func() tea.Msg { _ = openSSOBrowser(u); return nil })
 		}
@@ -322,7 +334,7 @@ func (m AWSCredentialsModel) endSSO(key string, l *awsSSOLogin, login awsLoginWi
 	case awslogin.StateExpired:
 		return m.finishSSO(l, fmt.Sprintf("✗ AWS sign-in for %s [%s] expired before it was approved.", l.host, l.profile))
 	default:
-		why := login.Failure
+		why := consoleFailureText(login.Failure)
 		if why == "" {
 			why = "see the serve log"
 		}
@@ -374,6 +386,10 @@ func (m AWSCredentialsModel) ssoLines() []string {
 		}
 		if l.loginID == "" {
 			out = append(out, fmt.Sprintf("AWS sign-in %s [%s]: starting…", l.host, l.profile))
+			continue
+		}
+		if l.method == awsMethodConsole {
+			out = append(out, l.consoleLines()...)
 			continue
 		}
 		line := fmt.Sprintf("AWS sign-in %s [%s]: Code %s · %s", l.host, l.profile, l.userCode, ssoStateText(l.state))
