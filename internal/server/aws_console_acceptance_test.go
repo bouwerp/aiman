@@ -68,6 +68,7 @@ type fakeAWSConsole struct {
 	logoutErr error
 	logins    map[string]awsconsole.Login
 	sessions  []awsconsole.Session
+	ends      []string // "profile reason", from EndSession (aws-phone-mint)
 }
 
 func (f *fakeAWSConsole) Start(_ context.Context, d awsconsole.Delegation) (awsconsole.Login, error) {
@@ -116,6 +117,21 @@ func (f *fakeAWSConsole) Sessions() []awsconsole.Session {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]awsconsole.Session(nil), f.sessions...)
+}
+
+// EndSession ends a profile's console session with reason, as a phone
+// credentials put does (docs/specs/aws-phone-mint.md).
+func (f *fakeAWSConsole) EndSession(profile, reason string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ends = append(f.ends, profile+" "+reason)
+	kept := f.sessions[:0]
+	for _, s := range f.sessions {
+		if s.Profile != profile {
+			kept = append(kept, s)
+		}
+	}
+	f.sessions = kept
 }
 
 func (f *fakeAWSConsole) counts() (starts, codes, logouts int) {
