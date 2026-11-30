@@ -389,7 +389,7 @@ func agentStatusStyle(status string) lipgloss.Style {
 		return s.Foreground(lipgloss.Color("3")).Bold(true)
 	case status == agentupdate.StatusUpdating:
 		return s.Foreground(lipgloss.Color("6")).Bold(true)
-	case status == agentupdate.StatusNeedsRoot, status == agentupdate.StatusFailed:
+	case status == agentupdate.StatusNeedsRoot, status == agentupdate.StatusFailed, status == agentupdate.StatusNeedsV2:
 		return s.Foreground(lipgloss.Color("1")).Bold(true)
 	case strings.HasPrefix(status, "deferred"):
 		return s.Foreground(lipgloss.Color("3"))

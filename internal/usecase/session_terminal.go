@@ -102,6 +102,12 @@ func CreatePTYSession(ctx context.Context, remote TerminalExecutor, spec PTYSpec
 	if !spec.NoUpdateGuard {
 		mergeUpdateGuardEnv(env, spec.Command)
 	}
+	if infraAgent.CommandBase(spec.Command) == "qwen" {
+		// Qwen's local-model entries name this variable as their envKey.
+		if _, set := env["AIMAN_LOCAL_KEY"]; !set {
+			env["AIMAN_LOCAL_KEY"] = "none"
+		}
+	}
 	if len(env) > 0 {
 		params["env"] = env
 	}
@@ -747,6 +753,11 @@ func RevivePTYSession(ctx context.Context, remote TerminalExecutor, s *domain.Se
 			return err
 		}
 	}
+	if strings.Contains(command, "opencode-launch.sh") {
+		if err := skills.InstallOpenCodeLauncher(ctx, remote); err != nil {
+			return err
+		}
+	}
 	resumed := agenthook.WithResume(command, nativeID)
 	if resumed == command && nativeID == "" {
 		// No vendor conversation id anywhere: relaunching would start a fresh
@@ -843,7 +854,7 @@ func NativeSessionID(ctx context.Context, remote TerminalExecutor, s *domain.Ses
 		out, err := remote.Execute(ctx, fmt.Sprintf("cat \"$HOME/.aiman/native-sessions/%s\" 2>/dev/null || true", safe))
 		if err == nil {
 			if n := agenthook.ParseStored([]byte(out)); n.ID != "" {
-				if agenthook.NativeIdentityFitsCommand(command, n.Path) {
+				if agenthook.NativeIdentityFitsCommand(command, n.Path) && agenthook.NativeVendorFitsCommand(command, n.Vendor) {
 					agenthook.ApplyReport(s, n, time.Now())
 					return n.ID
 				}

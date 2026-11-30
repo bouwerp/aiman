@@ -23,6 +23,20 @@ func NativeIdentityFitsCommand(command, path string) bool {
 	return nativeCommandVendor(base) == vendor
 }
 
+// NativeVendorFitsCommand reports whether a hook-reported vendor name matches
+// the agent in command. An empty vendor is unknown and fits.
+func NativeVendorFitsCommand(command, vendor string) bool {
+	vendor = strings.ToLower(strings.TrimSpace(vendor))
+	if vendor == "" {
+		return true
+	}
+	_, argv := splitCommand(command)
+	if len(argv) == 0 {
+		return true
+	}
+	return nativeCommandVendor(strings.ToLower(strings.Trim(argv[0], `"'`))) == vendor
+}
+
 func nativePathVendor(path string) string {
 	switch {
 	case strings.Contains(path, "/.claude/") || strings.HasSuffix(path, "/.claude"):
@@ -45,6 +59,8 @@ func nativePathVendor(path string) string {
 		return "muse"
 	case strings.Contains(path, "/.deepcode/"):
 		return "deepcode"
+	case strings.Contains(path, "/.qwen/"):
+		return "qwen"
 	default:
 		return ""
 	}
@@ -52,6 +68,10 @@ func nativePathVendor(path string) string {
 
 func nativeCommandVendor(base string) string {
 	switch {
+	case base == "qwen":
+		return "qwen"
+	case isOpenCodeBase(base):
+		return "opencode"
 	case strings.Contains(base, "claude"):
 		return "claude"
 	case strings.Contains(base, "codex"):

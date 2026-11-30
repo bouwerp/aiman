@@ -1,0 +1,12 @@
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ >_ Qwen Code (v0.29.1)                                                   │
+  │                                                                          │
+  │ API Key | Qwen3.6 local (/model to change)                               │
+  │ /home/code/repos/demo                                                    │
+  └──────────────────────────────────────────────────────────────────────────┘
+  Tips: Add a QWEN.md file to give Qwen Code persistent project context.
+────────────────────────────────────────────────────────────────────────────────
+*   Type your message or @path/to/file
+────────────────────────────────────────────────────────────────────────────────
+  ➜ demo · git:(master) · Qwen3.6 local
+  YOLO mode (shift + tab to cycle)

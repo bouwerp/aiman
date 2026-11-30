@@ -56,6 +56,10 @@ func LaunchCatalogFor(base string) LaunchCatalog {
 		return museCatalog
 	case "deepcode":
 		return deepcodeCatalog
+	case "qwen":
+		return qwenCatalog
+	case "opencode":
+		return opencodeCatalog
 	default:
 		return LaunchCatalog{}
 	}
@@ -158,6 +162,13 @@ var museCatalog = LaunchCatalog{
 	Efforts:    []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
 	EffortFlag: "--reasoning-effort",
 }
+
+// qwen --model and opencode --model take a model id and have no effort
+// control. The ids come from the host's own configuration, so no list is
+// built in.
+var qwenCatalog = LaunchCatalog{}
+
+var opencodeCatalog = LaunchCatalog{}
 
 // Deep Code documents these model ids. deepseek-flash is the CLI default.
 // Reasoning effort is DEEPCODE_REASONING_EFFORT (low, high, max). The binary

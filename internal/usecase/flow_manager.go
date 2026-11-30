@@ -727,10 +727,10 @@ func aimanRuntimeEnv(session *domain.Session) map[string]string {
 const workspaceTrustRe = `[Dd]o you trust|[Tt]rust this folder|[Tt]rust the contents|[Tt]rust project folder`
 
 // composerReadyRe matches a screen where the agent is past boot and ready for
-// input: a prompt glyph, a Codex or Grok placeholder, Claude's shortcut hint,
-// or Pi's footer context gauge ("0.0%/1.0M"), which Pi draws only once its
-// composer is up.
-const composerReadyRe = `[›❯]|Ask Codex|Ask Grok|\? for shortcuts|[0-9]%/[0-9.]+[kKM]`
+// input: a prompt glyph, a Codex, Grok or OpenCode placeholder, Qwen's hint,
+// Claude's shortcut hint, or Pi's footer context gauge ("0.0%/1.0M"), which
+// Pi draws only once its composer is up.
+const composerReadyRe = `[›❯]|Ask Codex|Ask Grok|Ask anything|Type your message|\? for shortcuts|[0-9]%/[0-9.]+[kKM]`
 
 // codexSplashRe and codexFooterRe tell Codex's splash from its ready
 // composer. The splash already shows "› Ask Codex to do anything", for about

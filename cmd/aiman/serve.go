@@ -36,6 +36,7 @@ import (
 	"github.com/bouwerp/aiman/internal/infra/slack"
 	"github.com/bouwerp/aiman/internal/infra/sqlite"
 	"github.com/bouwerp/aiman/internal/limits"
+	"github.com/bouwerp/aiman/internal/localmodels"
 	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
@@ -184,6 +185,7 @@ func runServe() error {
 	log.SetOutput(io.MultiWriter(writers...))
 
 	cfg, err := config.Load()
+	cfgLoaded := err == nil
 	if err != nil {
 		cfg = &config.Config{}
 	}
@@ -341,10 +343,11 @@ func runServe() error {
 		go notify.NewDispatcher(notify.StoreSource{Store: db}, notify.StoreCursor{Name: "serve", DB: db}, sinks...).Run(ctx, 2*time.Second)
 	}
 
+	var localModelsRef *localModelsHolder
 	agentUpdates := newAgentUpdates(cfg.Agents.Update, dir, agentUpdateDeps{
 		Exec:        pathExec{base: agentupdate.LocalExec{}, home: home},
 		HTTP:        agentupdate.HTTPFetcher{},
-		EnsureHooks: func() { ensureAgentHooks(agentHookOptions(cfg)) },
+		EnsureHooks: func() { ensureAgentHooks(withLocalQwen(agentHookOptions(cfg), localModelsRef, home)) },
 		Home:        home,
 	})
 	agentUpdates.Sessions = srv.LiveAgentSessions
@@ -356,6 +359,25 @@ func runServe() error {
 			srv.ResetAgentModels()
 			notify(a)
 		}
+	}
+	// A config that failed to load says nothing about local_models, so
+	// nothing is applied or removed.
+	var localModels *localModelsHolder
+	if cfgLoaded {
+		localModels = newLocalModels(cfg.LocalModels, home, func() {
+			srv.ResetAgentModels()
+			ensureAgentHooks(withLocalQwen(agentHookOptions(cfg), localModels, home))
+		})
+		localModelsRef = localModels
+		if prev := agentUpdates.OnApplied; prev != nil {
+			agentUpdates.OnApplied = func(a agentupdate.Applied) {
+				prev(a)
+				localModels.OnApplied(a)
+			}
+		} else {
+			agentUpdates.OnApplied = localModels.OnApplied
+		}
+		go localModels.Run(ctx)
 	}
 	srv.SetAgentUpdates(agentUpdates, host)
 	go agentUpdates.Run(ctx)
@@ -524,7 +546,28 @@ func skillRoots(sessions []domain.Session) []string {
 // The CI gate hook goes in when children land locally or any repo has a
 // local gate list.
 func agentHookOptions(cfg *config.Config) agenthook.Options {
-	return agenthook.Options{BeforePR: cfg.Verify.BeforePR, CIGate: !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos)}
+	return agenthook.Options{
+		BeforePR:   cfg.Verify.BeforePR,
+		CIGate:     !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos),
+		UpdateMode: cfg.Agents.Update.Mode,
+	}
+}
+
+// withLocalQwen adds the last local_models result and its ledger to opts. A
+// missing result (config load error, first apply not done) leaves Qwen's
+// model entries alone.
+func withLocalQwen(opts agenthook.Options, h *localModelsHolder, home string) agenthook.Options {
+	res, ok := h.Last()
+	if !ok {
+		return opts
+	}
+	ledger, err := localmodels.LoadLedger(home)
+	if err != nil {
+		log.Printf("aiman hooks: local models ledger: %v", err)
+		return opts
+	}
+	opts.QwenModels, opts.QwenLedger = res.Qwen, ledger
+	return opts
 }
 
 func anyRepoCILocal(repos map[string]config.RepoBootstrap) bool {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/bouwerp/aiman/internal/limits"
+	"github.com/bouwerp/aiman/internal/localmodels"
 )
 
 const (
@@ -36,6 +37,11 @@ type Options struct {
 	// CIGate installs the local CI gate on Claude's pushes, PR creates and
 	// PR readies.
 	CIGate bool
+	// UpdateMode is agents.update.mode: off, notify or auto (empty is auto).
+	UpdateMode string
+	// QwenModels and QwenLedger are P6's local models for Qwen's settings.
+	QwenModels []localmodels.QwenEntry
+	QwenLedger *localmodels.Ledger
 }
 
 // EnsureOnHost is EnsureOnHostWith with only the before-PR option.
@@ -70,6 +76,8 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureHookScript(slackGuardPath(home), slackGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
 	record(ensureDeepcodeLauncher(home))
+	record(ensureOpenCodeLauncher(home))
+	record(ensureOpenCodePlugin(home))
 	record(ensureClaude(home, script, opts))
 	record(ensureGrok(home, script, todoReporterPath(home)))
 	record(ensureCursor(home, script))
@@ -79,6 +87,7 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureKilo(home))
 	record(ensurePi(home))
 	record(ensureMuse(home))
+	record(ensureQwen(home, script, opts))
 	return out, first
 }
 
