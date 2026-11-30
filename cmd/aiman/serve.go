@@ -184,6 +184,7 @@ func runServe() error {
 	log.SetOutput(io.MultiWriter(writers...))
 
 	cfg, err := config.Load()
+	cfgLoaded := err == nil
 	if err != nil {
 		cfg = &config.Config{}
 	}
@@ -355,6 +356,21 @@ func runServe() error {
 			srv.ResetAgentModels()
 			notify(a)
 		}
+	}
+	// A config that failed to load says nothing about local_models, so
+	// nothing is applied or removed.
+	var localModels *localModelsHolder
+	if cfgLoaded {
+		localModels = newLocalModels(cfg.LocalModels, home, srv.ResetAgentModels)
+		if prev := agentUpdates.OnApplied; prev != nil {
+			agentUpdates.OnApplied = func(a agentupdate.Applied) {
+				prev(a)
+				localModels.OnApplied(a)
+			}
+		} else {
+			agentUpdates.OnApplied = localModels.OnApplied
+		}
+		go localModels.Run(ctx)
 	}
 	srv.SetAgentUpdates(agentUpdates, host)
 	go agentUpdates.Run(ctx)
