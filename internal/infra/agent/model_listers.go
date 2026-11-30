@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
@@ -25,6 +26,7 @@ var modelListers = map[string]modelLister{
 	"codex":  {args: "debug models", parse: ParseCodexModels},
 	"grok":   {args: "models", parse: ParseGrokModels},
 	"agy":    {args: "models", parse: ParseAgyModels},
+	"qwen":   {bin: "cat", args: `"$HOME/.qwen/settings.json"`, parse: ParseQwenSettingsModels},
 	"claude": {bin: "aiman", args: "agents models claude", parse: ParseModelLines},
 }
 
@@ -145,6 +147,39 @@ func ParseAgyModels(out string) []ModelOption {
 			label += "  " + name
 		}
 		opts = append(opts, ModelOption{ID: id, Label: label})
+	}
+	return opts
+}
+
+// ParseQwenSettingsModels reads the ids under modelProviders.<kind>[] of
+// ~/.qwen/settings.json. Invalid JSON gives no models.
+func ParseQwenSettingsModels(raw string) []ModelOption {
+	var doc struct {
+		ModelProviders map[string][]struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"modelProviders"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil
+	}
+	kinds := make([]string, 0, len(doc.ModelProviders))
+	for k := range doc.ModelProviders {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	var opts []ModelOption
+	for _, k := range kinds {
+		for _, m := range doc.ModelProviders[k] {
+			if m.ID == "" {
+				continue
+			}
+			label := m.ID
+			if m.Name != "" && m.Name != m.ID {
+				label += "  " + m.Name
+			}
+			opts = append(opts, ModelOption{ID: m.ID, Label: label})
+		}
 	}
 	return opts
 }

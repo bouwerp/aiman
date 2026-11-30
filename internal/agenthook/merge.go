@@ -16,47 +16,108 @@ func isDir(path string) bool {
 }
 
 func upsertJSONFile(path string, mutate func(map[string]any) bool) (InstallResult, error) {
+	var res InstallResult
+	var err error
+	// A file changed between read and rename reruns once.
+	for attempt := 0; attempt < 2; attempt++ {
+		var retry bool
+		res, retry, err = upsertJSONOnce(path, mutate)
+		if !retry {
+			return res, err
+		}
+	}
+	return res, fmt.Errorf("%s changed while aiman was writing it; gave up", path)
+}
+
+func upsertJSONOnce(path string, mutate func(map[string]any) bool) (InstallResult, bool, error) {
 	res := InstallResult{Path: path}
 	root := map[string]any{}
 	existing, err := os.ReadFile(path)
+	exists := err == nil
 	switch {
 	case err == nil:
 		if trimmed := bytes.TrimSpace(existing); len(trimmed) > 0 {
 			if uerr := json.Unmarshal(trimmed, &root); uerr != nil {
-				return res, fmt.Errorf("parsing %s: %w", path, uerr)
+				return res, false, fmt.Errorf("parsing %s: %w", path, uerr)
 			}
 		}
 		res.Action = ActionUpdated
 	case os.IsNotExist(err):
 		res.Action = ActionInstalled
 	default:
-		return res, fmt.Errorf("reading %s: %w", path, err)
+		return res, false, fmt.Errorf("reading %s: %w", path, err)
 	}
 	if !mutate(root) {
-		if err == nil {
+		if exists {
 			res.Action = ActionCurrent
-			return res, nil
+			return res, false, nil
 		}
 		// Missing file and mutate added nothing: do not create an empty config.
-		return InstallResult{}, nil
+		return InstallResult{}, false, nil
 	}
 	body, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return res, err
+		return res, false, err
 	}
 	body = append(body, '\n')
-	if res.Action == ActionUpdated && bytes.Equal(existing, body) {
+	if exists && bytes.Equal(existing, body) {
 		// mutate can report a change that re-marshals to the same bytes.
 		res.Action = ActionCurrent
-		return res, nil
+		return res, false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return res, fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
+	done, err := swapIn(path, body, 0o600, existing, exists)
+	if err != nil {
+		return res, false, err
 	}
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		return res, fmt.Errorf("writing %s: %w", path, err)
+	return res, !done, nil
+}
+
+// swapIn writes body beside path and renames it over path only when path
+// still holds old; it reports false when path changed since it was read.
+func swapIn(path string, body []byte, mode os.FileMode, old []byte, existed bool) (bool, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false, fmt.Errorf("creating %s: %w", dir, err)
 	}
-	return res, nil
+	if existed {
+		if st, err := os.Stat(path); err == nil {
+			mode = st.Mode().Perm()
+		}
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return false, fmt.Errorf("writing %s: %w", path, err)
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		return false, fmt.Errorf("writing %s: %w", path, err)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return false, err
+	}
+	if err := tmp.Close(); err != nil {
+		return false, err
+	}
+	cur, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if !existed || !bytes.Equal(cur, old) {
+			return false, nil
+		}
+	case os.IsNotExist(err):
+		if existed {
+			return false, nil
+		}
+	default:
+		return false, err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return false, fmt.Errorf("writing %s: %w", path, err)
+	}
+	return true, nil
 }
 
 func writeJSONFile(path string, doc any) (InstallResult, error) {
