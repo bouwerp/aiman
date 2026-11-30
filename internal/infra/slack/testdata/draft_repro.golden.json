@@ -1,0 +1,181 @@
+{
+  "type": "rich_text",
+  "elements": [
+    {
+      "type": "rich_text_section",
+      "elements": [
+        {
+          "type": "user",
+          "user_id": "U0B6L20KNAH"
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "text",
+          "text": "Mainnet cutover",
+          "style": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " is set for "
+        },
+        {
+          "type": "text",
+          "text": "30 Nov",
+          "style": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", see "
+        },
+        {
+          "type": "link",
+          "text": "the runbook",
+          "url": "https://example.com/runbook"
+        },
+        {
+          "type": "text",
+          "text": ".\n\nBefore we start:"
+        }
+      ]
+    },
+    {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "elements": [
+        {
+          "type": "rich_text_section",
+          "elements": [
+            {
+              "type": "text",
+              "text": "freeze "
+            },
+            {
+              "type": "text",
+              "text": "all",
+              "style": {
+                "italic": true
+              }
+            },
+            {
+              "type": "text",
+              "text": " deploys in "
+            },
+            {
+              "type": "channel",
+              "channel_id": "C0BB7ML1DRQ"
+            }
+          ]
+        },
+        {
+          "type": "rich_text_section",
+          "elements": [
+            {
+              "type": "text",
+              "text": "confirm "
+            },
+            {
+              "type": "text",
+              "text": "evm-settler",
+              "style": {
+                "code": true
+              }
+            },
+            {
+              "type": "text",
+              "text": " config v2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 1,
+      "elements": [
+        {
+          "type": "rich_text_section",
+          "elements": [
+            {
+              "type": "text",
+              "text": "threshold is "
+            },
+            {
+              "type": "text",
+              "text": "unchanged",
+              "style": {
+                "strike": true
+              }
+            },
+            {
+              "type": "text",
+              "text": " max"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "rich_text_list",
+      "style": "ordered",
+      "elements": [
+        {
+          "type": "rich_text_section",
+          "elements": [
+            {
+              "type": "text",
+              "text": "snapshot"
+            }
+          ]
+        },
+        {
+          "type": "rich_text_section",
+          "elements": [
+            {
+              "type": "text",
+              "text": "cut over"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "rich_text_quote",
+      "elements": [
+        {
+          "type": "broadcast",
+          "range": "here"
+        },
+        {
+          "type": "text",
+          "text": " ping me if anything looks off"
+        }
+      ]
+    },
+    {
+      "type": "rich_text_preformatted",
+      "elements": [
+        {
+          "type": "text",
+          "text": "aiman slack draft --channel C0BB7ML1DRQ --text-file note.md"
+        }
+      ]
+    },
+    {
+      "type": "rich_text_section",
+      "elements": [
+        {
+          "type": "text",
+          "text": "Thanks!"
+        }
+      ]
+    }
+  ]
+}
