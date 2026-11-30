@@ -33,17 +33,20 @@ const (
 	// NotifyAWSExpiring is a host-level event with no session: a phone-owned
 	// AWS profile's credentials end soon and only the phone can renew them.
 	NotifyAWSExpiring NotifyKind = "aws_expiring"
+	// NotifyLocalModelFound is a host-level event with no session: detect
+	// found a new local model candidate the operator may enable.
+	NotifyLocalModelFound NotifyKind = "local_model_found"
 )
 
 // AllNotifyKinds returns the supported notification kinds in order.
 func AllNotifyKinds() []NotifyKind {
-	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction, NotifyAWSExpiring}
+	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction, NotifyAWSExpiring, NotifyLocalModelFound}
 }
 
 // NeedsYou reports whether the user must act.
 func NeedsYou(k NotifyKind) bool {
 	switch k {
-	case NotifyWaitingInput, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction:
+	case NotifyWaitingInput, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction, NotifyLocalModelFound:
 		return true
 	default:
 		return false
@@ -77,6 +80,8 @@ func EventLabel(k NotifyKind) string {
 		return "feed action"
 	case NotifyAWSExpiring:
 		return "AWS credentials expiring"
+	case NotifyLocalModelFound:
+		return "local model found"
 	default:
 		return string(k)
 	}

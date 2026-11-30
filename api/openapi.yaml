@@ -856,6 +856,11 @@ components:
             - artifact.share
             - artifact.unshare
             - artifact.delete
+            - local_models.list
+            - local_models.detect
+            - local_models.add
+            - local_models.set
+            - local_models.remove
             - review.reveal
             - review.post
             - review.refresh
@@ -2298,6 +2303,56 @@ components:
         target:
           type: string
           description: The release tag being installed when accepted.
+    LocalModelsResult:
+      type: object
+      description: >
+        local_models.list, and local_models.detect on success: the host's
+        local model endpoints. list is a device read method. detect needs
+        allow_destructive on a device token and is needs_operator for a
+        session caller; detect finds loopback candidates as disabled and
+        raises the local_model_found notification when it finds new ones.
+        Every method answers unavailable on a host with no local models store.
+      required: [type, rev, endpoints]
+      properties:
+        type:
+          type: string
+          const: local_models
+        rev:
+          type: integer
+          description: Store revision; also carried by the local_models event.
+        endpoints:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    LocalModelResult:
+      type: object
+      description: >
+        local_models.add {base_url, name?, lean?} and local_models.set {id,
+        enabled?, lean?, name?, models?}: the endpoint after the change. Both
+        need allow_destructive on a device token. A device that sends key_ref
+        with either method, allow_destructive or not, is refused 403
+        forbidden with data.reason "key_ref is host-only": key_ref names a
+        host secret and only the operator on the host sets it.
+      required: [type, endpoint]
+      properties:
+        type:
+          type: string
+          const: local_model
+        endpoint:
+          type: object
+          additionalProperties: true
+    LocalModelsRemovedResult:
+      type: object
+      description: >
+        local_models.remove {id}: needs allow_destructive on a device token.
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          const: local_models_removed
+        id:
+          type: string
     HostDaemonsResult:
       type: object
       description: >
@@ -4454,9 +4509,13 @@ components:
             published when a feed batch or action is added or changes state,
             with batch or action the id and state its new state (state
             memory after a memory bullet or mute was removed), a signal to
-            read feed.actions again; harness_share is published
+            read feed.actions again;             harness_share is published
             when a harness share becomes live or ends, with id the share
-            and state live or ended;
+            and state live or ended; local_models is published when the host
+            local-models store changes, with rev the new revision (the
+            local_model_found notification kind, host-level with no session,
+            reports a detect that found new endpoints; the phone sink pushes it
+            and opens the Host tab);
             session_forgotten is published when serve drops a session's row
             (terminate, forget, a landed child the coordinator tracker ended),
             and clients remove it from their lists; transcript
@@ -4472,6 +4531,7 @@ components:
             - overview
             - feed
             - harness_share
+            - local_models
             - session_created
             - todo_changed
             - steer
@@ -4628,7 +4688,7 @@ components:
       properties:
         session:
           type: string
-          description: Empty for a feed_action push.
+          description: Empty for a feed_action, aws_expiring or local_model_found push.
         host:
           type: string
         url:

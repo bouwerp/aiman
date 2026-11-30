@@ -186,6 +186,9 @@ func (m *Model) applySessionEvent(msg sessionEventMsg) tea.Cmd {
 	if msg.event.Type == "feed" {
 		return follow(m.feedEventFetch(msg.host))
 	}
+	if msg.event.Type == "local_models" {
+		return follow(m.localModelsEventFetch(msg.host))
+	}
 	if msg.event.Type == "keepalive" || (msg.event.ID == "" && msg.event.Type != "session_created") {
 		return follow(nil)
 	}

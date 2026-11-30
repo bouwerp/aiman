@@ -176,6 +176,7 @@ const (
 	viewStateReviveList         // list of abandoned worktrees found, with candidate agent(s)
 	viewStateReviveAgentPick    // short pick-list when a worktree has 2+ agent candidates
 	viewStateMemoryCandidates   // review memory notes proposed from handovers
+	viewStateLocalModels        // "Local models on <host>": host-owned local endpoints
 	viewStateAgentUpdates       // "Agents on <host>": versions and updates of agent CLIs
 	viewStateOverview           // the newest overview of one host's sessions
 	viewStateSelfUpdate         // update this laptop's aiman and restart
@@ -368,6 +369,7 @@ type Model struct {
 	daemons         map[string]domain.Daemon       // Keyed by domain.DaemonKey(host, kind)
 	agentAPICursor  int                            // selected remote on the Agent API settings page
 	agentAPIProbing map[string]bool                // host → probe SSH call in flight
+	localModels     *localModelsView               // "Local models on <host>" page state
 	agentUpdates    *agentUpdatesView              // "Agents on <host>" page state
 	overview        *overviewView                  // Overview page state
 	overviewStatus  map[string]*overviewHostStatus // host → newest overview run, for the header banner
@@ -3165,7 +3167,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applySyncHealthMsg(msg, cmds)
 	case sessionCreateMsg:
 		return m.applySessionCreateMsg(msg, cmds)
-	case daemonProbeMsg, serviceOpMsg, rtkInstallMsg, agentsStatusMsg, agentsUpdateMsg, agentsPollMsg, agentsMoveMsg,
+	case daemonProbeMsg, serviceOpMsg, rtkInstallMsg, agentsStatusMsg, agentsUpdateMsg, agentsPollMsg, agentsMoveMsg, localModelsMsg,
 		gatewayPairMsg, gatewayPairTickMsg, githubReleaseMsg, githubReleaseDueMsg, resourcesMsg, resourcesTickMsg,
 		sessionIdentitySyncMsg, overviewMsg, overviewStartedMsg, overviewStatusMsg,
 		feedReadMsg, feedActedMsg, feedPageMsg, feedMemoryMsg,
@@ -3267,7 +3269,7 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings:
+	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
 
@@ -3710,7 +3712,7 @@ func (m *Model) renderView() string {
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings:
+	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels:
 		return m.renderHostPage()
 
 	case viewStateSnapshotBrowser:

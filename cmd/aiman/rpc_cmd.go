@@ -16,6 +16,11 @@ import (
 // example todo.mirror) must never be added.
 var rpcMethods = map[string]bool{
 	"session.register":    true,
+	"local_models.list":   true,
+	"local_models.detect": true,
+	"local_models.add":    true,
+	"local_models.set":    true,
+	"local_models.remove": true,
 	"artifact.list":       true,
 	"artifact.get":        true,
 	"session.move":        true,
