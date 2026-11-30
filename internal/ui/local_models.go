@@ -19,8 +19,23 @@ const localModelsRPCTimeout = 45 * time.Second
 
 // localModelsRPC calls one local_models.* method on a remote's agent API.
 // Tests replace it.
+// Each method is a literal so the rpc allowlist test can see every call site.
 var localModelsRPC = func(ctx context.Context, r config.Remote, method string, params any) (json.RawMessage, error) {
-	return usecase.ServeRPC(ctx, dialRemoteSSH(r), method, params)
+	d := dialRemoteSSH(r)
+	switch method {
+	case "local_models.list":
+		return usecase.ServeRPC(ctx, d, "local_models.list", params)
+	case "local_models.detect":
+		return usecase.ServeRPC(ctx, d, "local_models.detect", params)
+	case "local_models.add":
+		return usecase.ServeRPC(ctx, d, "local_models.add", params)
+	case "local_models.set":
+		return usecase.ServeRPC(ctx, d, "local_models.set", params)
+	case "local_models.remove":
+		return usecase.ServeRPC(ctx, d, "local_models.remove", params)
+	default:
+		return nil, fmt.Errorf("unknown local models method %q", method)
+	}
 }
 
 // localModelsView is the "Local models on <host>" page opened with l on the
