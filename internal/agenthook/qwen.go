@@ -3,6 +3,7 @@ package agenthook
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/bouwerp/aiman/internal/localmodels"
 )
@@ -58,7 +59,7 @@ func ensureQwen(home, command string, opts Options) (InstallResult, error) {
 				changed = true
 			}
 		}
-		return changed
+		return ensureQwenAuthType(root) || changed
 	})
 	if err != nil {
 		return res, err
@@ -76,4 +77,38 @@ func ensureQwen(home, command string, opts Options) (InstallResult, error) {
 		}
 	}
 	return res, ownedErr
+}
+
+// ensureQwenAuthType sets security.auth.selectedType to openai when the
+// settings hold an aiman model entry and no auth type: Qwen does not start
+// without one. An existing value is never changed.
+func ensureQwenAuthType(root map[string]any) bool {
+	providers, _ := root["modelProviders"].(map[string]any)
+	entries, _ := providers["openai"].([]any)
+	ours := false
+	for _, e := range entries {
+		m, _ := e.(map[string]any)
+		if d, _ := m["description"].(string); strings.HasPrefix(d, "aiman:") {
+			ours = true
+			break
+		}
+	}
+	if !ours {
+		return false
+	}
+	security, _ := root["security"].(map[string]any)
+	auth, _ := security["auth"].(map[string]any)
+	if _, has := auth["selectedType"]; has {
+		return false
+	}
+	if security == nil {
+		security = map[string]any{}
+		root["security"] = security
+	}
+	if auth == nil {
+		auth = map[string]any{}
+		security["auth"] = auth
+	}
+	auth["selectedType"] = "openai"
+	return true
 }
