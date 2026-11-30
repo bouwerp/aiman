@@ -474,7 +474,7 @@ func mouseTrackingOff() string {
 type attachModes struct {
 	altScreen bool
 	mouse     bool
-	// fitWidth is an agent that lays out from the client size. Muse, Codex,
+	// fitWidth is an agent that lays out from the client size. Muse, Codex, Cursor
 	// and Deep Code are. A same-size request is still not sent: the holder
 	// would nudge and they would lay out twice.
 	fitWidth bool
@@ -721,7 +721,7 @@ func attachModesFor(sock, id string) attachModes {
 }
 
 // inlineWantsAttachSize reports whether attach should size the PTY to the
-// client once. Muse, Codex, and Deep Code lay out from that size. A
+// client once. Muse, Codex, Cursor and Deep Code lay out from that size. A
 // full-screen agent already has a frame at its own size.
 func inlineWantsAttachSize(command string) bool {
 	return ptyruntime.SizesWithClient(command)

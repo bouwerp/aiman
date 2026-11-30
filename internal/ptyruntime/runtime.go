@@ -36,12 +36,12 @@ func FitsClient(command string) bool {
 }
 
 // SizesWithClient reports whether the agent lays out from the PTY's winsize
-// and otherwise stays at the 80x24 it was created with. Muse and Codex are
-// inline, and Deep Code repaints in place. A full-screen agent already paints
-// into the size it has.
+// and otherwise stays at the 80x24 it was created with. Muse, Codex and
+// Cursor are inline, and Deep Code repaints in place. A full-screen agent
+// already paints into the size it has.
 func SizesWithClient(command string) bool {
 	switch agentToken(command) {
-	case "muse", "codex", "deepcode":
+	case "muse", "codex", "cursor", "deepcode":
 		return true
 	default:
 		return false
@@ -84,6 +84,8 @@ func agentToken(name string) string {
 		switch field {
 		case "muse", "codex":
 			return field
+		case "cursor", "cursor-agent":
+			return "cursor"
 		}
 	}
 	return ""

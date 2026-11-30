@@ -89,12 +89,14 @@ var rpcMethods = map[string]bool{
 	"harness.image_approve": true,
 	// The TUI's AWS page starts serve's device sign-in. serve still refuses a
 	// session caller for aws.login_start, so this widens no agent.
-	"aws.status":       true,
-	"aws.login_start":  true,
-	"aws.login_status": true,
-	"aws.login_code":   true,
-	"aws.logout":       true,
-	"aws.setup_script": true,
+	"aws.status":          true,
+	"aws.login_start":     true,
+	"aws.login_status":    true,
+	"aws.login_code":      true,
+	"aws.logout":          true,
+	"aws.setup_script":    true,
+	"aws.mint_spec":       true,
+	"aws.credentials_put": true,
 }
 
 // rpcParams validates the method and params. It passes the bytes through

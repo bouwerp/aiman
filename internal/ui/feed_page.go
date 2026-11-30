@@ -195,7 +195,14 @@ func (m *Model) applyFeedPage(msg feedPageMsg) {
 	p.err = ""
 	switch msg.mode {
 	case feedModeDigest:
-		p.digest = msg.digest
+		p.digest = nil
+		cut := feedNow().Add(-feedMaxAge)
+		for _, e := range msg.digest {
+			if e.At.After(cut) {
+				p.digest = append(p.digest, e)
+			}
+		}
+		sort.SliceStable(p.digest, func(i, j int) bool { return p.digest[i].At.After(p.digest[j].At) })
 	case feedModeBatches:
 		if msg.more {
 			p.batches = append(p.batches, msg.batches...)

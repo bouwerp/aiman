@@ -781,6 +781,17 @@ func (m *Manager) refresh(s *session) {
 }
 
 // endSession stops a session's refresher and reports why.
+// EndSession ends profile's session with reason. A profile with no session is
+// left alone.
+func (m *Manager) EndSession(profile, reason string) {
+	m.mu.Lock()
+	s := m.sessions[profile]
+	m.mu.Unlock()
+	if s != nil {
+		m.endSession(s, reason)
+	}
+}
+
 func (m *Manager) endSession(s *session, reason string) {
 	m.mu.Lock()
 	if s.ended {

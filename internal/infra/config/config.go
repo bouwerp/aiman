@@ -162,7 +162,13 @@ func (c SessionsConfig) PeerNotesOn() bool { return c.PeerNotes == nil || *c.Pee
 // ServeAWSConfig is the AWS section of the serve config.
 type ServeAWSConfig struct {
 	Delegations []ServeAWSDelegation `yaml:"delegations,omitempty"`
+	// PhoneMint is the kill switch for aws.credentials_put: nil is on.
+	PhoneMint *bool `yaml:"phone_mint,omitempty"`
 }
+
+// PhoneMintOn reports whether a paired phone may hand serve credentials it
+// minted with its own IAM key.
+func (c ServeAWSConfig) PhoneMintOn() bool { return c.PhoneMint == nil || *c.PhoneMint }
 
 // ServeAWSDelegation is the non-secret part of one delegation serve needs to
 // mint credentials through Identity Center.
@@ -716,6 +722,8 @@ type AWSDefaults struct {
 	// laptop pushes (ServeConfig.AWS). A laptop's own delegations live under
 	// remotes; this list is never pushed.
 	Delegations []ServeAWSDelegation `yaml:"delegations,omitempty"`
+	// PhoneMint is serve's kill switch for aws.credentials_put (nil is on).
+	PhoneMint *bool `yaml:"phone_mint,omitempty"`
 }
 
 // AgentDefaults is the launch model and reasoning effort for one agent binary
