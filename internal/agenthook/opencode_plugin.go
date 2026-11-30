@@ -149,13 +149,44 @@ export default {
       }
     })();
 
-    // P5: the lean prompt's context hooks for opts.lean register here.
+    // Lean prompt for local models: one context hook per listed provider, so
+    // OpenCode scopes it and a cloud model's request is never changed.
+    const keep = new Set(["aiman", "aiman-harness"]);
+    const slim = (text) =>
+      text.replace(/<available_skills>[\s\S]*?<\/available_skills>/g, (block) =>
+        block.replace(/[ \t]*<skill>[\s\S]*?<\/skill>\n?/g, (skill) => {
+          const name = /<name>\s*([^<]*?)\s*<\/name>/.exec(skill);
+          return name && keep.has(name[1]) ? skill : "";
+        }),
+      );
+    const lean = (event) => {
+      if (event?.tools) {
+        delete event.tools.execute;
+        delete event.tools.websearch;
+        delete event.tools.webfetch;
+      }
+      for (const part of event?.system ?? []) {
+        if (part?.type === "text" && typeof part.text === "string") {
+          part.text = slim(part.text);
+        }
+      }
+    };
+    const disposers = [];
+    const ids = Array.isArray(opts.lean) ? opts.lean.filter((id) => typeof id === "string" && id) : [];
+    for (const providerID of ids) {
+      Promise.resolve(ctx?.session?.hook?.("context", lean, { providerID }))
+        .then((d) => d && disposers.push(d))
+        .catch(() => {});
+    }
 
     return () => {
       if (last) {
         report({ session_id: last, ended: true });
       }
       abort.abort();
+      for (const d of disposers) {
+        Promise.resolve(d.dispose?.()).catch(() => {});
+      }
     };
   },
 };
