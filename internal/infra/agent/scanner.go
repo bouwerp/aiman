@@ -62,6 +62,16 @@ var knownAgents = []domain.Agent{
 		Description: "DeepSeek Deep Code CLI (@vegamo/deepcode-cli)",
 	},
 	{
+		Name:        "Qwen Code",
+		Command:     "qwen",
+		Description: "Qwen Code CLI (@qwen-code/qwen-code)",
+	},
+	{
+		Name:        "OpenCode",
+		Command:     "opencode",
+		Description: "OpenCode 2 CLI (@opencode/cli)",
+	},
+	{
 		Name:        "Ageni",
 		Command:     "ageni",
 		Description: "Ageni multi-provider coding agent (github.com/bouwerp/ageni)",
@@ -128,6 +138,11 @@ func (s *Scanner) ScanAgents(ctx context.Context) ([]domain.Agent, error) {
 
 		if found {
 			found = s.verifyAgent(ctx, agent)
+		}
+
+		// Only OpenCode 2 is driven; a v1 binary on PATH is not offered.
+		if found && agent.Command == "opencode" {
+			found = s.opencodeIsV2(ctx)
 		}
 
 		// Special fallbacks for Claude Code
@@ -236,21 +251,39 @@ func (s *Scanner) ScanAgents(ctx context.Context) ([]domain.Agent, error) {
 	return available, nil
 }
 
+// opencodeIsV2 runs `opencode --version` the way commandExists probes a
+// command (any of its shells) and accepts major 2 or more.
+func (s *Scanner) opencodeIsV2(ctx context.Context) bool {
+	for _, c := range s.shellProbes("opencode --version 2>&1") {
+		if out, err := s.executor.Execute(ctx, c); err == nil && OpenCodeMajor(out) >= 2 {
+			return true
+		}
+	}
+	return false
+}
+
 // Installed reports whether command resolves on the scanned host, looking in
 // the login shells and the usual per-user bin directories.
 func (s *Scanner) Installed(ctx context.Context, command string) bool {
 	return s.commandExists(ctx, command)
 }
 
-func (s *Scanner) commandExists(ctx context.Context, cmd string) bool {
-	pathSuffix := "$HOME/.local/bin:$HOME/.kilo/bin:$HOME/.npm-global/bin:$HOME/bin:$HOME/.bun/bin:$HOME/.local/share/pnpm:$HOME/.pnpm:$HOME/.yarn/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/bin:/opt/homebrew/bin"
-	checks := []string{
-		fmt.Sprintf("command -v %s >/dev/null 2>&1", cmd),
-		fmt.Sprintf("bash -lc 'command -v %s >/dev/null 2>&1'", cmd),
-		fmt.Sprintf("zsh -lc 'command -v %s >/dev/null 2>&1'", cmd),
-		fmt.Sprintf("PATH=\"$PATH:%s\" command -v %s >/dev/null 2>&1", pathSuffix, cmd),
-		fmt.Sprintf("bash -lc 'export PATH=\"$PATH:%s\"; command -v %s >/dev/null 2>&1'", pathSuffix, cmd),
+const scanPathSuffix = "$HOME/.local/bin:$HOME/.kilo/bin:$HOME/.npm-global/bin:$HOME/bin:$HOME/.bun/bin:$HOME/.local/share/pnpm:$HOME/.pnpm:$HOME/.yarn/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/bin:/opt/homebrew/bin"
+
+// shellProbes wraps one shell command in each environment commandExists tries.
+// The command must hold no single quote.
+func (s *Scanner) shellProbes(body string) []string {
+	return []string{
+		body,
+		fmt.Sprintf("bash -lc '%s'", body),
+		fmt.Sprintf("zsh -lc '%s'", body),
+		fmt.Sprintf("PATH=\"$PATH:%s\" %s", scanPathSuffix, body),
+		fmt.Sprintf("bash -lc 'export PATH=\"$PATH:%s\"; %s'", scanPathSuffix, body),
 	}
+}
+
+func (s *Scanner) commandExists(ctx context.Context, cmd string) bool {
+	checks := s.shellProbes(fmt.Sprintf("command -v %s >/dev/null 2>&1", cmd))
 	for _, c := range checks {
 		if _, err := s.executor.Execute(ctx, c); err == nil {
 			return true

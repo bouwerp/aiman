@@ -43,6 +43,9 @@ var selfUpdateGuards = map[string]SelfUpdateGuard{
 	"pi":       {Env: map[string]string{"PI_SKIP_VERSION_CHECK": "1"}},
 	"muse":     {Env: map[string]string{"MUSE_NO_AUTO_UPDATE": "1"}},
 	"deepcode": {},
+	// qwen's guard is a settings key written at launch preparation.
+	"qwen":     {},
+	"opencode": {Env: map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"}},
 }
 
 // canonicalBase folds a command base onto the key selfUpdateGuards uses.
@@ -59,6 +62,8 @@ func canonicalBase(base string) string {
 		return "cursor-agent"
 	case base == "deepcode-launch.sh":
 		return "deepcode"
+	case base == "opencode-launch.sh":
+		return "opencode"
 	}
 	return base
 }

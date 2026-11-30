@@ -25,6 +25,8 @@ func WithResume(command, nativeID string) string {
 	base := strings.ToLower(strings.Trim(argv[0], `"'`))
 	var resumed string
 	switch {
+	case isOpenCodeBase(base):
+		resumed = argv[0] + " --session " + nativeID + restArgs(argv[1:])
 	case strings.Contains(base, "codex"):
 		resumed = argv[0] + " resume " + nativeID + restArgs(argv[1:])
 	case strings.Contains(base, "copilot"):
@@ -47,6 +49,19 @@ func WithResume(command, nativeID string) string {
 		return resumed
 	}
 	return prefix + " " + resumed
+}
+
+// OpenCodeLauncher is the quoted launcher script that wraps opencode.
+const OpenCodeLauncher = "\"$HOME/.aiman/hooks/opencode-launch.sh\""
+
+// isOpenCodeBase matches the opencode binary or its launcher script by exact
+// basename.
+func isOpenCodeBase(base string) bool {
+	b := base
+	if i := strings.LastIndex(b, "/"); i >= 0 {
+		b = b[i+1:]
+	}
+	return b == "opencode" || b == "opencode-launch.sh"
 }
 
 // splitCommand peels leading KEY=VALUE assignments off a shell command so the
