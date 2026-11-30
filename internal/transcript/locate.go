@@ -55,7 +55,7 @@ func fingerprintFile(r io.ReaderAt) (string, error) {
 // non-alphanumeric byte as '-'>/<id>.jsonl; codex
 // ~/.codex/sessions/*/*/*/rollout-*-<id>.jsonl; pi
 // ~/.pi/agent/sessions/--<cwd without its leading '/', '/' as '-'>--/*_<id>.jsonl;
-// grok ~/.grok/sessions/<url.PathEscape(cwd)>/<id>/updates.jsonl. kind is the
+// qwen ~/.qwen/projects/<slug as claude>/chats/<id>.jsonl; grok ~/.grok/sessions/<url.PathEscape(cwd)>/<id>/updates.jsonl. kind is the
 // agent kind ("claude", "codex", "pi", "grok"). Nothing found, or any other
 // agent, is an error matching ErrNoTranscript.
 func Locate(home, agent, sessionID, sessionPath, cwd string) (path string, kind string, err error) {
@@ -82,7 +82,7 @@ func Locate(home, agent, sessionID, sessionPath, cwd string) (path string, kind 
 // with no transcript format.
 func vendorPattern(home, agent, id, cwd string) (pattern string, known bool) {
 	switch agent {
-	case "claude", "codex", "pi", "grok":
+	case "claude", "codex", "pi", "grok", "qwen":
 	default:
 		return "", false
 	}
@@ -94,6 +94,8 @@ func vendorPattern(home, agent, id, cwd string) (pattern string, known bool) {
 	switch agent {
 	case "claude":
 		return filepath.Join(base, ".claude/projects", ClaudeSlug(cwd), id+".jsonl"), true
+	case "qwen":
+		return filepath.Join(base, ".qwen/projects", ClaudeSlug(cwd), "chats", id+".jsonl"), true
 	case "codex":
 		return filepath.Join(base, ".codex/sessions/*/*/*", "rollout-*-"+id+".jsonl"), true
 	case "pi":
