@@ -365,6 +365,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 			return true, runAWSLog(rest[2:], callAWSLog, os.Stdout)
 		}
 		return true, runAWS(rest[1:], loadAWSCommandConfig(), os.Stdout)
+	case "local-models":
+		return true, runLocalModels(rest[1:])
 	case "host":
 		return true, runHost(rest[1:])
 	case "design":
