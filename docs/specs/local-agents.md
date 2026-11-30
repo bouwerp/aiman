@@ -92,6 +92,7 @@ func (l *Ledger) Save(home string) error
 | Options | `agenthook.Options` gains `UpdateMode string` (`off`, `notify`, `auto`; empty is auto) and `QwenModels []localmodels.QwenEntry` plus `QwenLedger *localmodels.Ledger`. |
 | Update guard | Mode not `off`: set `general.enableAutoUpdate` to `false` only when the key is absent, and create `~/.aiman/hooks/qwen-update.owned`. Mode `off`: when that file exists and the value is still `false`, delete the key and the file. A user value is never changed. |
 | One transaction | Hooks, the guard and `localmodels.QwenSettings` change one parsed document, written once by the atomic write in §2. |
+| Auth type | When the transaction writes at least one aiman model entry and `security.auth.selectedType` is absent, set it to `openai` (Qwen will not start without it). An existing value is never changed. |
 | Launch | `PrepareSession` for `qwen` (exact basename): `qwen --approval-mode yolo`, then `--model` from launch defaults. No session id flag. `CreatePTYSession` adds `AIMAN_LOCAL_KEY=none` for a command whose basename is `qwen`, unless the env already sets it. `InteractiveLaunch` keeps `--approval-mode yolo` on revive. |
 | Ready | `composerReadyRe` matches `Type your message`. Fixture `internal/usecase/testdata/bootdialogs/qwen_ready.txt`. |
 | Skills | `aimanskill` user dirs add `.qwen`; project dirs add `.qwen`. |
