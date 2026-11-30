@@ -449,36 +449,52 @@ type feedItem struct {
 	action domain.FeedAction
 }
 
-// feedItems are the open actions of every host, highest priority first, then
-// oldest first.
+// feedMaxAge is how long an item stays in the feed: an action whose newest
+// event is older than this drops off, even before serve expires it.
+const feedMaxAge = 24 * time.Hour
+
+// feedNow is the clock of the feed's age cutoff. Tests replace it.
+var feedNow = time.Now
+
+// feedItems are the open actions of every host whose newest event is younger
+// than feedMaxAge, newest first.
 func (m *Model) feedItems() []feedItem {
+	now := feedNow()
 	var out []feedItem
 	for _, host := range m.feedHosts() {
 		for _, a := range m.feed[host].actions {
-			out = append(out, feedItem{host: host, action: a})
+			it := feedItem{host: host, action: a}
+			if now.Sub(m.feedItemTime(it)) > feedMaxAge {
+				continue
+			}
+			out = append(out, it)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		pi, pj := feedPriorityRank(out[i].action.Priority), feedPriorityRank(out[j].action.Priority)
-		if pi != pj {
-			return pi < pj
+		ti, tj := m.feedItemTime(out[i]), m.feedItemTime(out[j])
+		if !ti.Equal(tj) {
+			return ti.After(tj)
 		}
-		if !out[i].action.CreatedAt.Equal(out[j].action.CreatedAt) {
-			return out[i].action.CreatedAt.Before(out[j].action.CreatedAt)
-		}
-		return out[i].action.ID < out[j].action.ID
+		return out[i].action.ID > out[j].action.ID
 	})
 	return out
 }
 
-func feedPriorityRank(p domain.FeedPriority) int {
-	switch p {
-	case "high":
-		return 0
-	case "low":
-		return 2
+// feedItemTime is the time of the newest event the action answers that the
+// host sent, else the time the action was made.
+func (m *Model) feedItemTime(it feedItem) time.Time {
+	var t time.Time
+	if st := m.feed[it.host]; st != nil {
+		for _, id := range it.action.Answers {
+			if ev, ok := st.events[id]; ok && ev.At.After(t) {
+				t = ev.At
+			}
+		}
 	}
-	return 1
+	if t.IsZero() {
+		t = it.action.CreatedAt
+	}
+	return t
 }
 
 // feedAnswered is the first event the action answers, when the host read it.

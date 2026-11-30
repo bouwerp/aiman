@@ -170,7 +170,8 @@ func sampleFeed() *feedFake {
 		"Jose: what is the redemption threshold now?",
 		feedOpt("Tell him", "It is 5%."))
 	ev := func(id int64, src domain.FeedSource, kind, title, channel string) domain.FeedEvent {
-		return domain.FeedEvent{ID: id, Source: src, ExternalID: fmt.Sprint(id), At: at, Actor: "U1", ActorName: "Ana",
+		// Older ids are older events, so the panel lists 811 first.
+		return domain.FeedEvent{ID: id, Source: src, ExternalID: fmt.Sprint(id), At: at.Add(-time.Duration(id-811) * time.Minute), Actor: "U1", ActorName: "Ana",
 			Kind: kind, Title: title, Body: title, ThreadKey: "t" + fmt.Sprint(id), Class: "direct", Channel: channel}
 	}
 	return &feedFake{
@@ -188,6 +189,9 @@ func sampleFeed() *feedFake {
 func feedModel(t *testing.T, f *feedFake) *Model {
 	t.Helper()
 	installFeedFake(t, f)
+	old := feedNow
+	feedNow = func() time.Time { return time.Date(2026, 11, 26, 11, 0, 0, 0, time.Local) }
+	t.Cleanup(func() { feedNow = old })
 	cfg := &config.Config{Remotes: []config.Remote{{Name: "regent0", Host: feedHost, User: "code"}}}
 	s := domain.Session{ID: "s1", Name: "wtb-2628", IssueKey: "WTB-2628", RemoteHost: feedHost, Status: domain.SessionStatusActive}
 	m := NewModel(cfg, nil, []domain.Session{s}, &mockSessionRepo{}, nil, nil, nil)
@@ -396,5 +400,26 @@ func TestFeedSettingsInterval(t *testing.T) {
 		if f.Interval != "60m" {
 			t.Errorf("interval %q changed the stored value to %q", v, f.Interval)
 		}
+	}
+}
+
+// The panel lists the newest event first, whatever the priority, and leaves
+// out an action whose newest event is older than 24 hours.
+func TestFeedPanelNewestFirstAndDropsOld(t *testing.T) {
+	f := sampleFeed()
+	e := f.events[814]
+	e.At = e.At.Add(30 * time.Minute) // 814 is now the newest event
+	f.events[814] = e
+	o := f.events[813]
+	o.At = o.At.Add(-25 * time.Hour) // 813 is older than a day
+	f.events[813] = o
+	m := feedModel(t, f)
+	items := m.feedItems()
+	var ids []int64
+	for _, it := range items {
+		ids = append(ids, it.action.ID)
+	}
+	if fmt.Sprint(ids) != "[15 12 13]" {
+		t.Fatalf("feed order = %v; want [15 12 13] (newest first, 14 dropped)", ids)
 	}
 }
