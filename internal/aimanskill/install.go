@@ -34,10 +34,11 @@ var userAgentDirs = [][]string{
 	{".config", "muse"},
 	{".kilo"},
 	{".deepcode"},
+	{".qwen"},
 }
 
 // projectAgentDirs are the agent dirs in a worktree that hold skills/.
-var projectAgentDirs = []string{".agents", ".claude", ".cursor", ".codex", ".grok", ".gemini", ".kilo", ".deepcode"}
+var projectAgentDirs = []string{".agents", ".claude", ".cursor", ".codex", ".grok", ".gemini", ".kilo", ".deepcode", ".qwen"}
 
 // UserSkillDirs are the host-level directories of one skill under $HOME.
 func UserSkillDirs(home, skill string) []string {

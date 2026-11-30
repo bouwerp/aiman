@@ -81,3 +81,12 @@ func TestClearRemoteNativeSidecar(t *testing.T) {
 		t.Fatalf("expected rm of sidecar, got %q", remote.lastCmd)
 	}
 }
+
+func TestWithRemoteNativeResumeRejectsCrossVendorPathless(t *testing.T) {
+	s := &domain.Session{ID: "sess-1"}
+	remote := &stubRemote{out: `{"id":"oc-1","vendor":"opencode"}`}
+	got := withRemoteNativeResume(context.Background(), remote, s, "qwen --approval-mode yolo", false)
+	if strings.Contains(got, "oc-1") || strings.Contains(got, "--resume") {
+		t.Fatalf("an opencode report must not resume into qwen, got %q", got)
+	}
+}

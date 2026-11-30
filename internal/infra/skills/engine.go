@@ -280,6 +280,10 @@ func (e *Engine) PrepareSession(ctx context.Context, remote domain.RemoteExecuto
 	case name == "muse code" || baseCommand == "muse":
 		result, err = e.prepareMuse(ctx, remote, worktreePath, agent, selectedSkills, promptFree, hasTask)
 
+	case baseCommand == "qwen":
+		// No session id flag: Qwen reports its id through SessionStart.
+		result = bareSession(ensureKeyedFlag(agent.Command, "--approval-mode", "yolo"))
+
 	case name == "deep code" || baseCommand == "deepcode":
 		// Deep Code rejects unknown flags. The launcher reports the session
 		// index; model and effort are env prefixes applied below. The script

@@ -39,7 +39,7 @@ func withRemoteNativeResume(ctx context.Context, remote remoteRunner, s *domain.
 				if n.Path != "" {
 					nativePath = n.Path
 				}
-				if agenthook.NativeIdentityFitsCommand(command, nativePath) {
+				if agenthook.NativeIdentityFitsCommand(command, nativePath) && agenthook.NativeVendorFitsCommand(command, n.Vendor) {
 					agenthook.ApplyReport(s, n, time.Now())
 				} else {
 					// Sidecar belongs to a different agent; drop it so the next
