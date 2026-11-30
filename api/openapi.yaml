@@ -4514,8 +4514,8 @@ components:
             and state live or ended; local_models is published when the host
             local-models store changes, with rev the new revision (the
             local_model_found notification kind, host-level with no session,
-            reports a detect that found new endpoints; the phone sink does not
-            push it);
+            reports a detect that found new endpoints; the phone sink pushes it
+            and opens the Host tab);
             session_forgotten is published when serve drops a session's row
             (terminate, forget, a landed child the coordinator tracker ended),
             and clients remove it from their lists; transcript
@@ -4688,7 +4688,7 @@ components:
       properties:
         session:
           type: string
-          description: Empty for a feed_action push.
+          description: Empty for a feed_action, aws_expiring or local_model_found push.
         host:
           type: string
         url:
