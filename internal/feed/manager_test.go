@@ -211,3 +211,37 @@ func TestPendingSkipsOffSources(t *testing.T) {
 		t.Fatalf("pending = %+v; want events 1 and 3", got)
 	}
 }
+
+// An action expires 24 hours after the newest event it answers, and one
+// whose events are already older than that is never stored.
+func TestActionExpiresFromItsNewestEvent(t *testing.T) {
+	repo := repoFor(t)
+	fresh := slackEv(1, "direct", "D1")
+	fresh.At = t0.Add(-2 * time.Hour)
+	stale := slackEv(2, "direct", "D2")
+	stale.At = t0.Add(-25 * time.Hour)
+	ev := &stubEvents{events: []domain.FeedEvent{fresh, stale}}
+	m, err := NewManager(ManagerOptions{
+		Events: ev, Store: repo, Now: func() time.Time { return t0 }, Dir: t.TempDir(), Agent: "claude",
+		RunJob: func(context.Context, agentjob.Job) (agentjob.JobResult, error) {
+			acts := []string{
+				`{"kind":"read","priority":"normal","rationale":"fresh","answers":[1],"options":[{"label":"ok","params":{"url":"https://x","why":"w"}}]}`,
+				`{"kind":"read","priority":"normal","rationale":"stale","answers":[2],"options":[{"label":"ok","params":{"url":"https://y","why":"w"}}]}`,
+			}
+			return agentjob.JobResult{Stdout: `{"actions":[` + strings.Join(acts, ",") + `],"summary":"s"}`}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ := repo.ListFeedActions(context.Background(), nil, 100)
+	if len(acts) != 1 || acts[0].Rationale != "fresh" {
+		t.Fatalf("stored %+v; want only the fresh action", acts)
+	}
+	if want := fresh.At.Add(24 * time.Hour); !acts[0].ExpiresAt.Equal(want) {
+		t.Errorf("expires %v; want %v", acts[0].ExpiresAt, want)
+	}
+}

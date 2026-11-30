@@ -515,7 +515,11 @@ func (m *Manager) store(ctx context.Context, b domain.FeedBatch, in BatchInput, 
 			m.o.Log("feed: batch %d: action %d dropped: %s", b.ID, i, why)
 			continue
 		}
-		a.BatchID, a.State, a.CreatedAt, a.ExpiresAt = b.ID, ActionProposed, now, now.Add(m.o.ActionTTL)
+		a.BatchID, a.State, a.CreatedAt, a.ExpiresAt = b.ID, ActionProposed, now, actionExpiry(a, known, now, m.o.ActionTTL)
+		if !a.ExpiresAt.After(now) {
+			m.o.Log("feed: batch %d: action %d dropped: its events are older than %s", b.ID, i, m.o.ActionTTL)
+			continue
+		}
 		a.Trace = m.trace(ctx, a, ra, in, known, b)
 		stored, err := m.o.Store.InsertFeedAction(ctx, a)
 		if err != nil {
@@ -706,6 +710,21 @@ func (m *Manager) trace(ctx context.Context, a domain.FeedAction, ra ReplyAction
 		}
 	}
 	return BuildTrace(answered, threads, cited, mem, decs, b)
+}
+
+// actionExpiry is ttl after the newest event the action answers, and never
+// later than ttl from now, so an action drops off once its events are old.
+func actionExpiry(a domain.FeedAction, known batchKnown, now time.Time, ttl time.Duration) time.Time {
+	var newest time.Time
+	for _, id := range a.Answers {
+		if e, ok := known.batch[id]; ok && e.At.After(newest) {
+			newest = e.At
+		}
+	}
+	if newest.IsZero() || newest.After(now) {
+		return now.Add(ttl)
+	}
+	return newest.Add(ttl)
 }
 
 // expire turns proposed actions past their time into expired.

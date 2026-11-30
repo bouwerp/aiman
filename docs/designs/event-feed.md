@@ -341,7 +341,7 @@ Every surface reads the same RPCs: `feed.status` (counts, last batch, errors), `
 **TUI home page** (the sessions tab, `internal/ui/a1_*`):
 
 - The header gains `feed 4` (open actions; red when any is high priority), next to the needs-you count.
-- Under the session list, a feed panel shows the open actions, highest priority first: one line each with priority, source, kind and a short text. It shows 3 rows when collapsed. With no open actions it is one dim line: `feed: nothing to do · last batch 10:04`.
+- Under the session list, a feed panel shows the open actions, newest event first, and hides an action whose newest event is over 24 hours old: one line each with priority, source, kind and a short text. It shows 3 rows when collapsed. With no open actions it is one dim line: `feed: nothing to do · last batch 10:04`.
 - `ctrl+e` focuses the panel, as `ctrl+t` focuses the to-do list: `j`/`k` move, `1`-`4` pick that option and approve it, `enter` approve the first, `e` edit the selected option's text, `t` show the trace, `d` dismiss as not relevant, `D` dismiss with a reason (a small menu of the five reasons), `o` open the event's link, `v` expand, `esc` back. The selected action's rationale, options and trace timeline replace the detail pane while the panel has focus.
 - The TUI reads `feed.actions` per host on start, on each `feed` hub event (a background budget slot, as `overview` does) and when the panel gets focus. It has no poll of its own.
 
@@ -558,7 +558,7 @@ The feed has its own settings page: Admin Menu (`m`) → **Feed**, one tab per r
 | `feed.sessions.groups` | all | Groups whose root sessions count; empty is every root session. |
 | `feed.mute_days` | 7 | Length of a mute. |
 | `feed.retention` | 30d | How long the collector keeps events that no open action names. |
-| `feed.action_ttl` | 24h | When an unanswered action expires. |
+| `feed.action_ttl` | 24h | How long after the newest event it answers an unanswered action expires. |
 
 The collector reads the same pushed `feed` block from `~/.aiman/config.yaml` on start and on `host.restart feed`. The phone shows the same values read-only on its Host tab (`feed.status` carries them).
 
