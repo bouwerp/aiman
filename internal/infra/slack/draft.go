@@ -40,8 +40,8 @@ var draftHints = map[string]string{
 }
 
 // Draft saves Text as a draft in the approving member's Drafts & Sent
-// without sending it. The text goes in as plain rich text: drafts.create
-// takes blocks, not markdown.
+// without sending it. drafts.create takes blocks, not markdown, so the
+// mrkdwn text is converted with RichText.
 func (c *Client) Draft(ctx context.Context, r DraftRequest) (Draft, error) {
 	dest := map[string]any{"channel_id": r.Channel}
 	if r.Thread != "" {
@@ -54,13 +54,7 @@ func (c *Client) Draft(ctx context.Context, r DraftRequest) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	blocks, err := json.Marshal([]any{map[string]any{
-		"type": "rich_text",
-		"elements": []any{map[string]any{
-			"type":     "rich_text_section",
-			"elements": []any{map[string]any{"type": "text", "text": r.Text}},
-		}},
-	}})
+	blocks, err := json.Marshal([]any{RichText(r.Text)})
 	if err != nil {
 		return Draft{}, err
 	}
