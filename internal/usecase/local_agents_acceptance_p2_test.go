@@ -1,5 +1,3 @@
-//go:build acceptance_p2
-
 package usecase
 
 import (

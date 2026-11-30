@@ -1,5 +1,3 @@
-//go:build acceptance_p6
-
 package config
 
 import (

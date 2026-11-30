@@ -1,5 +1,3 @@
-//go:build acceptance_p5
-
 package agenthook
 
 import (

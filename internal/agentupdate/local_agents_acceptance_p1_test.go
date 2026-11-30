@@ -1,5 +1,3 @@
-//go:build acceptance_p1
-
 package agentupdate
 
 import "testing"

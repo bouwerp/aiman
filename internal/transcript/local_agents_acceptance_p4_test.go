@@ -1,5 +1,3 @@
-//go:build acceptance_p4
-
 package transcript
 
 import (
