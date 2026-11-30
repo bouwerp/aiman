@@ -152,8 +152,12 @@ export default {
     // Lean prompt for local models: one context hook per listed provider, so
     // OpenCode scopes it and a cloud model's request is never changed.
     const keep = new Set(["aiman", "aiman-harness"]);
+    // Code Mode's section tells the model to call execute, which lean removes,
+    // so the section goes with it: from "# Code Mode" to the next top-level
+    // heading, the skills list or the environment block.
+    const codeMode = /^# Code Mode\n[\s\S]*?(?=^# |^<available_skills>|^<env>|(?![\s\S]))/m;
     const slim = (text) =>
-      text.replace(/<available_skills>[\s\S]*?<\/available_skills>/g, (block) =>
+      text.replace(codeMode, "").replace(/<available_skills>[\s\S]*?<\/available_skills>/g, (block) =>
         block.replace(/[ \t]*<skill>[\s\S]*?<\/skill>\n?/g, (skill) => {
           const name = /<name>\s*([^<]*?)\s*<\/name>/.exec(skill);
           return name && keep.has(name[1]) ? skill : "";

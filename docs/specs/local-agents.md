@@ -121,6 +121,6 @@ Fixture: `internal/transcript/testdata/qwen_session.jsonl` (also under `internal
 
 ## 6. Lean prompt (P5)
 
-`setup(ctx, options)` registers, for each provider id in `options.lean`, `ctx.session.hook("context", fn, {providerID: id})`. `fn(event)` deletes `event.tools.execute`, `event.tools.websearch` and `event.tools.webfetch`, and in every `event.system` part of `type: "text"` removes each `<skill>…</skill>` inside `<available_skills>` whose `<name>` is not `aiman` or `aiman-harness`. Other text is unchanged. With an empty or missing `options.lean`, no `context` hook is registered. OpenCode scopes the hook to the provider, so a cloud model is never changed.
+`setup(ctx, options)` registers, for each provider id in `options.lean`, `ctx.session.hook("context", fn, {providerID: id})`. `fn(event)` deletes `event.tools.execute`, `event.tools.websearch` and `event.tools.webfetch`, and in every `event.system` part of `type: "text"` removes each `<skill>…</skill>` inside `<available_skills>` whose `<name>` is not `aiman` or `aiman-harness`. It also removes the Code Mode section (from a line `# Code Mode` to the next line starting `# `, `<available_skills>` or `<env>`), because it tells the model to call `execute`. Other text is unchanged. With an empty or missing `options.lean`, no `context` hook is registered. OpenCode scopes the hook to the provider, so a cloud model is never changed.
 
 Test: `internal/agenthook/testdata/opencode_lean_test.mjs`, run by `TestP5LeanNode`.

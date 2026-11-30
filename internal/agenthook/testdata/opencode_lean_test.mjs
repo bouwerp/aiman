@@ -35,7 +35,7 @@ test("lean registers one scoped context hook per provider and slims the request"
   const event = {
     tools: { execute: {}, websearch: {}, webfetch: {}, read: {}, shell: {} },
     system: [
-      { type: "text", text: "Header\n" + skills(["aiman", "git", "aiman-harness", "jira"]) + "\nFooter" },
+      { type: "text", text: "Header\n# Code Mode\nCall tools inside execute.\n## Code Mode tools (call only inside `execute`)\n- tools.x()\n" + skills(["aiman", "git", "aiman-harness", "jira"]) + "\nFooter" },
       { type: "text", text: "no skills here" },
     ],
     options: {},
@@ -43,7 +43,8 @@ test("lean registers one scoped context hook per provider and slims the request"
   await ctxHooks[0].fn(event);
   assert.deepEqual(Object.keys(event.tools).sort(), ["read", "shell"]);
   const text = event.system[0].text;
-  assert.ok(text.startsWith("Header\n") && text.endsWith("\nFooter"), text);
+  assert.ok(text.startsWith("Header\n<available_skills>") && text.endsWith("\nFooter"), text);
+  assert.ok(!text.includes("Code Mode") && !text.includes("execute"), text);
   assert.ok(text.includes("<name>aiman</name>") && text.includes("<name>aiman-harness</name>"), text);
   assert.ok(!text.includes("<name>git</name>") && !text.includes("<name>jira</name>"), text);
   assert.equal(event.system[1].text, "no skills here");
