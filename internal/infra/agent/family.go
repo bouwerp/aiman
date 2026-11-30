@@ -10,6 +10,7 @@ const (
 	FamilyGoogle    = "google"
 	FamilyXAI       = "xai"
 	FamilyDeepSeek  = "deepseek"
+	FamilyQwen      = "qwen"
 )
 
 // binaryFamilies maps single-vendor agent binaries to their model family.
@@ -39,6 +40,7 @@ var modelPrefixes = []struct {
 	{"gemini", FamilyGoogle},
 	{"grok", FamilyXAI},
 	{"deepseek", FamilyDeepSeek},
+	{"qwen", FamilyQwen},
 }
 
 // Family returns the model family ("anthropic", "openai", "google", "xai",
@@ -77,7 +79,7 @@ func modelFamily(model string) string {
 
 func isFamily(name string) bool {
 	switch name {
-	case FamilyAnthropic, FamilyOpenAI, FamilyGoogle, FamilyXAI, FamilyDeepSeek:
+	case FamilyAnthropic, FamilyOpenAI, FamilyGoogle, FamilyXAI, FamilyDeepSeek, FamilyQwen:
 		return true
 	}
 	return false

@@ -30,6 +30,9 @@ type Report struct {
 	Title   string
 	Ended   bool
 	Seq     int64
+	// Vendor names the agent that sent the report ("opencode"), when its hook
+	// says so. Empty is unknown.
+	Vendor string
 }
 
 // ExtractReport pulls identity, title, ended, and (when present) semantic state.
@@ -74,6 +77,9 @@ func fillReport(r *Report, v any, depth int) {
 	}
 	if r.Source == "" {
 		r.Source = firstString(m, []string{"source", "state_source", "stateSource"})
+	}
+	if r.Vendor == "" {
+		r.Vendor = strings.ToLower(firstString(m, []string{"vendor"}))
 	}
 	if r.State == "" {
 		r.State = normalizeState(firstString(m, []string{"state", "agent_state", "agentState"}))

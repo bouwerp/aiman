@@ -64,6 +64,7 @@ type storedReport struct {
 	Title   string `json:"title,omitempty"`
 	Ended   bool   `json:"ended,omitempty"`
 	Seq     int64  `json:"seq,omitempty"`
+	Vendor  string `json:"vendor,omitempty"`
 	At      string `json:"at,omitempty"`
 }
 
@@ -104,6 +105,7 @@ func storedFromReport(r Report) storedReport {
 		Title:   r.Title,
 		Ended:   r.Ended,
 		Seq:     r.Seq,
+		Vendor:  r.Vendor,
 	}
 }
 
@@ -116,6 +118,7 @@ func reportFromStored(s storedReport) Report {
 		Title:   strings.TrimSpace(s.Title),
 		Ended:   s.Ended,
 		Seq:     s.Seq,
+		Vendor:  strings.TrimSpace(s.Vendor),
 	}
 }
 

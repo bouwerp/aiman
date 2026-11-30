@@ -25,6 +25,8 @@ func TestGuardForEachAgent(t *testing.T) {
 		{"pi", map[string]string{"PI_SKIP_VERSION_CHECK": "1"}, nil},
 		{"muse", map[string]string{"MUSE_NO_AUTO_UPDATE": "1"}, nil},
 		{"deepcode", nil, nil},
+		{"qwen", nil, nil},
+		{"opencode", map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"}, nil},
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {

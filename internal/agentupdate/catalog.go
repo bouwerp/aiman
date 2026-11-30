@@ -251,6 +251,19 @@ var catalog = []Entry{
 		rules:    []pathRule{{"/muse-bin-", MethodManaged}},
 	},
 	{
+		Agent:   "qwen",
+		Package: "@qwen-code/qwen-code",
+		Latest:  LatestSource{Kind: LatestNPM, Package: "@qwen-code/qwen-code"},
+		Update:  cmd("npm", "install", "-g", "@qwen-code/qwen-code@latest"),
+	},
+	{
+		Agent:    "opencode",
+		Package:  "@opencode/cli",
+		GuardEnv: map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"},
+		Latest:   LatestSource{Kind: LatestNPM, Package: "@opencode/cli"},
+		Update:   cmd("npm", "install", "-g", "@opencode/cli@latest"),
+	},
+	{
 		Agent:   "deepcode",
 		Package: "@vegamo/deepcode-cli",
 		Latest:  LatestSource{Kind: LatestNPM, Package: "@vegamo/deepcode-cli"},
