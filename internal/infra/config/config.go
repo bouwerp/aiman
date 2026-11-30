@@ -66,9 +66,12 @@ type Config struct {
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
 	// Slack configures the aiman slack CLI on this machine.
-	Slack        SlackConfig `yaml:"slack,omitempty"`
-	Remotes      []Remote    `yaml:"remotes"`
-	ActiveRemote string      `yaml:"active_remote"`
+	Slack SlackConfig `yaml:"slack,omitempty"`
+	// LocalModels is the local_models block serve reads; on the laptop it
+	// lives on each remote.
+	LocalModels  []LocalModel `yaml:"local_models,omitempty"`
+	Remotes      []Remote     `yaml:"remotes"`
+	ActiveRemote string       `yaml:"active_remote"`
 
 	// PermissionsTightened records that Load had to remove group/other access
 	// from the config file, meaning the API token in it had been readable by
@@ -126,6 +129,8 @@ type ServeConfig struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
+	// LocalModels lists this host's local OpenAI-compatible endpoints.
+	LocalModels []LocalModel `yaml:"local_models,omitempty"`
 }
 
 // SlackConfig configures the aiman slack CLI.
@@ -603,6 +608,7 @@ func (c *Config) MarshalServeConfig(host string) ([]byte, error) {
 		Resources:     c.Resources,
 		Harness:       c.Harness,
 		Feed:          c.Feed,
+		LocalModels:   c.LocalModelsFor(host),
 	})
 }
 
@@ -896,6 +902,9 @@ type Remote struct {
 	AWSDefaultRegion string `yaml:"aws_default_region,omitempty"`
 	// Notifications configures push/webhook/Slack delivery.
 	Notifications *NotificationsConfig `yaml:"notifications,omitempty"`
+	// LocalModels lists local OpenAI-compatible endpoints serve writes into
+	// the agents' config on this remote.
+	LocalModels []LocalModel `yaml:"local_models,omitempty"`
 }
 
 // AWSDelegation is stored in aiman config; role_arn on the remote is derived from
