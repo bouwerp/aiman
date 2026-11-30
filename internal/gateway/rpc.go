@@ -61,6 +61,9 @@ func (s *Server) admitDevice(w http.ResponseWriter, r *http.Request, body rpcBod
 		}
 		return false
 	}
+	if !admitLocalModels(w, body) {
+		return false
+	}
 	if p.device.AllowDestructive {
 		return true
 	}

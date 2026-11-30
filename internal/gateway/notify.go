@@ -92,17 +92,19 @@ type phoneSink struct {
 func (p *phoneSink) Name() string { return "phone" }
 
 // pushKinds are the notification kinds the phone sink pushes, each one about a
-// session the push opens, except feed_action, whose push opens the Feed tab.
+// session the push opens, except feed_action, whose push opens the Feed tab, and the host-level
+// aws_expiring and local_model_found, which open the Host tab.
 // Host-level kinds (agent and host updates) and kinds a newer serve adds are
 // not pushed.
 var pushKinds = map[domain.NotifyKind]bool{
-	domain.NotifyWaitingInput: true,
-	domain.NotifyCIEscalation: true,
-	domain.NotifyReviewDone:   true,
-	domain.NotifyEnded:        true,
-	domain.NotifyError:        true,
-	domain.NotifyFeedAction:   true,
-	domain.NotifyAWSExpiring:  true,
+	domain.NotifyWaitingInput:    true,
+	domain.NotifyCIEscalation:    true,
+	domain.NotifyReviewDone:      true,
+	domain.NotifyEnded:           true,
+	domain.NotifyError:           true,
+	domain.NotifyFeedAction:      true,
+	domain.NotifyAWSExpiring:     true,
+	domain.NotifyLocalModelFound: true,
 }
 
 // phoneStateFor maps a kind in pushKinds to the phone state a device
@@ -141,13 +143,15 @@ func (p *phoneSink) Send(ctx context.Context, n domain.Notification) error {
 			title = "Aiman: feed action"
 		case domain.NotifyAWSExpiring:
 			title = "Aiman: AWS credentials expiring"
+		case domain.NotifyLocalModelFound:
+			title = "Aiman: local model found"
 		default:
 		}
 		data := pushData(p.host, n.SessionID)
 		switch n.Kind {
 		case domain.NotifyFeedAction:
 			data = feedPushData(p.host)
-		case domain.NotifyAWSExpiring:
+		case domain.NotifyAWSExpiring, domain.NotifyLocalModelFound:
 			data = hostPushData(p.host)
 		}
 		msgs = append(msgs, expoMessage{
