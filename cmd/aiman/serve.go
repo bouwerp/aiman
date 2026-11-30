@@ -343,7 +343,7 @@ func runServe() error {
 		go notify.NewDispatcher(notify.StoreSource{Store: db}, notify.StoreCursor{Name: "serve", DB: db}, sinks...).Run(ctx, 2*time.Second)
 	}
 
-	var localModelsRef *localModelsHolder
+	var localModelsRef *localmodels.Reconciler
 	agentUpdates := newAgentUpdates(cfg.Agents.Update, dir, agentUpdateDeps{
 		Exec:        pathExec{base: agentupdate.LocalExec{}, home: home},
 		HTTP:        agentupdate.HTTPFetcher{},
@@ -361,22 +361,27 @@ func runServe() error {
 		}
 	}
 	// A config that failed to load says nothing about local_models, so
-	// nothing is applied or removed.
-	var localModels *localModelsHolder
+	// nothing is applied or removed. A pushed local_models block is imported
+	// once into the host store; remotes[].local_models stays for one release.
+	var localModels *localmodels.Reconciler
 	if cfgLoaded {
-		localModels = newLocalModels(cfg.LocalModels, home, func() {
+		opts := localmodels.ReconcilerOptions{Home: home}
+		server.WireLocalModelsCallbacks(srv, &opts)
+		prevChange := opts.OnChange
+		opts.OnChange = func(st localmodels.State) {
+			if prevChange != nil {
+				prevChange(st)
+			}
 			srv.ResetAgentModels()
 			ensureAgentHooks(withLocalQwen(agentHookOptions(cfg), localModels, home))
-		})
-		localModelsRef = localModels
-		if prev := agentUpdates.OnApplied; prev != nil {
-			agentUpdates.OnApplied = func(a agentupdate.Applied) {
-				prev(a)
-				localModels.OnApplied(a)
-			}
-		} else {
-			agentUpdates.OnApplied = localModels.OnApplied
 		}
+		localModels = localmodels.NewReconciler(opts)
+		localModelsRef = localModels
+		if err := localModels.Import(ctx, cfg.LocalModels); err != nil {
+			log.Printf("local models: import: %v", err)
+		}
+		srv.SetLocalModels(localModels)
+		agentUpdates.OnApplied = localModelsOnApplied(localModels, agentUpdates.OnApplied)
 		go localModels.Run(ctx)
 	}
 	srv.SetAgentUpdates(agentUpdates, host)
@@ -556,8 +561,11 @@ func agentHookOptions(cfg *config.Config) agenthook.Options {
 // withLocalQwen adds the last local_models result and its ledger to opts. A
 // missing result (config load error, first apply not done) leaves Qwen's
 // model entries alone.
-func withLocalQwen(opts agenthook.Options, h *localModelsHolder, home string) agenthook.Options {
-	res, ok := h.Last()
+func withLocalQwen(opts agenthook.Options, h localModelsQwen, home string) agenthook.Options {
+	if h == nil {
+		return opts
+	}
+	res, ok := h.LastResult()
 	if !ok {
 		return opts
 	}
