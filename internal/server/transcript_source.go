@@ -74,6 +74,7 @@ func vendorRoots(home string) map[string]string {
 		"codex":  filepath.Join(home, ".codex", "sessions"),
 		"pi":     filepath.Join(home, ".pi", "agent", "sessions"),
 		"grok":   filepath.Join(home, ".grok", "sessions"),
+		"qwen":   filepath.Join(home, ".qwen", "projects"),
 	}
 }
 
@@ -153,6 +154,8 @@ func sessionPathMatches(path, kind string, sess domain.Session) bool {
 			return false
 		}
 		return (cwd == "" || dir == transcript.ClaudeSlug(cwd)) && (id == "" || name == id+".jsonl")
+	case "qwen":
+		return id != "" && name == id+".jsonl"
 	case "codex", "pi":
 		return id != "" && strings.Contains(name, id)
 	case "grok":
@@ -283,6 +286,8 @@ func normaliserFor(path, kind string, claudeSessionDir string) (transcript.Norma
 		n = transcript.NewCodex()
 	case "pi":
 		n = transcript.NewPi()
+	case "qwen":
+		n = transcript.NewQwen()
 	case "grok":
 		n = transcript.NewGrokWith(transcript.GrokOptions{SessionDir: filepath.Dir(path)})
 	default:

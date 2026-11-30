@@ -28,6 +28,8 @@ const (
 	KindCodex Kind = "codex"
 	// KindPi is a Pi session JSONL file.
 	KindPi Kind = "pi"
+	// KindQwen is a Qwen Code chat JSONL file.
+	KindQwen Kind = "qwen"
 )
 
 // ScanInterval is the default gap between transcript scans.
@@ -125,6 +127,8 @@ func KindForPath(path string) Kind {
 		return KindCodex
 	case strings.Contains(path, "/.pi/agent/sessions/"):
 		return KindPi
+	case strings.Contains(path, "/.qwen/projects/") && strings.Contains(path, "/chats/"):
+		return KindQwen
 	default:
 		return KindUnknown
 	}
@@ -515,6 +519,9 @@ func parseTranscript(kind Kind, r io.Reader, cursors []domain.UsageCursor, path,
 		return recs, n, raw, sample, acc, nil
 	case KindPi:
 		recs, n, sample, err := parsePi(r)
+		return recs, n, "", sample, acc, err
+	case KindQwen:
+		recs, n, sample, err := parseQwen(r)
 		return recs, n, "", sample, acc, err
 	default:
 		return nil, 0, "", contextSample{}, acc, fmt.Errorf("unknown transcript kind %q", kind)
