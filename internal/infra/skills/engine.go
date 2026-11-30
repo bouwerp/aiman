@@ -284,6 +284,14 @@ func (e *Engine) PrepareSession(ctx context.Context, remote domain.RemoteExecuto
 		// No session id flag: Qwen reports its id through SessionStart.
 		result = bareSession(ensureKeyedFlag(agent.Command, "--approval-mode", "yolo"))
 
+	case name == "opencode" || baseCommand == "opencode" || strings.Contains(baseCommand, "opencode-launch.sh"):
+		// The launcher adds --standalone --auto, the plugin and the local
+		// providers. No session id flag: the plugin reports the id.
+		if err = InstallOpenCodeLauncher(ctx, remote); err != nil {
+			return domain.PreparedSession{}, err
+		}
+		result = bareSession(agenthook.OpenCodeCommand(agent.Command))
+
 	case name == "deep code" || baseCommand == "deepcode":
 		// Deep Code rejects unknown flags. The launcher reports the session
 		// index; model and effort are env prefixes applied below. The script

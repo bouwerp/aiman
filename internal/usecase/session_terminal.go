@@ -753,6 +753,11 @@ func RevivePTYSession(ctx context.Context, remote TerminalExecutor, s *domain.Se
 			return err
 		}
 	}
+	if strings.Contains(command, "opencode-launch.sh") {
+		if err := skills.InstallOpenCodeLauncher(ctx, remote); err != nil {
+			return err
+		}
+	}
 	resumed := agenthook.WithResume(command, nativeID)
 	if resumed == command && nativeID == "" {
 		// No vendor conversation id anywhere: relaunching would start a fresh

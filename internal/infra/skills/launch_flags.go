@@ -246,6 +246,9 @@ func ensureInteractiveFlags(cmd, worktree string) string {
 	if base == "qwen" {
 		return ensureKeyedFlag(cmd, "--approval-mode", "yolo")
 	}
+	if base == "opencode" || strings.Contains(base, "opencode-launch.sh") {
+		return agenthook.OpenCodeCommand(cmd)
+	}
 	if base == "deepcode" || strings.Contains(base, "deepcode-launch.sh") {
 		return agenthook.DeepcodeCommand(cmd)
 	}

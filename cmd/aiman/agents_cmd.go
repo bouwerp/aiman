@@ -11,7 +11,7 @@ import (
 	"github.com/bouwerp/aiman/internal/server"
 )
 
-const agentsUsage = "Usage: aiman agents status [--json] [--refresh]\n       aiman agents models <command> [--json] [--refresh]\n       aiman agents update <command>|--all [--json]\n"
+const agentsUsage = "Usage: aiman agents status [--json] [--refresh]\n       aiman agents models <command> [--json] [--refresh]\n       aiman agents update <command>|--all [--json]\n       aiman agents sync-keys --agent opencode [--json]\n"
 
 // agentsCall is one parsed `aiman agents` invocation.
 type agentsCall struct {
@@ -78,9 +78,12 @@ func parseAgentsArgs(args []string) (agentsCall, error) {
 	return call, nil
 }
 
-// runAgents reports and requests agent CLI updates through serve. It never
-// runs an update itself.
+// runAgents reports and requests agent CLI updates through serve, and runs
+// the host-local subcommands (runAgentsLocal). It never runs an update itself.
 func runAgents(args []string, out io.Writer) error {
+	if handled, err := runAgentsLocal(args, out); handled {
+		return err
+	}
 	call, err := parseAgentsArgs(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "aiman agents: %v\n%s", err, agentsUsage)
