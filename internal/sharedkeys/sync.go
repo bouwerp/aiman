@@ -80,7 +80,7 @@ func Sync(ctx context.Context, home string, run Runner) (Summary, error) {
 	if had && prev.ID != "" {
 		// A credential the operator already removed fails to log out; the
 		// import below still replaces it.
-		_, _ = run.Run(ctx, "", "opencode", "auth", "logout", "anthropic", prev.ID)
+		_, _ = run.Run(ctx, "", "opencode", "auth", "logout", "anthropic", prev.ID, "--standalone")
 	}
 	body, err := json.Marshal([]map[string]any{{
 		"id":            CredentialID,

@@ -114,7 +114,7 @@ func TestP3SyncRotation(t *testing.T) {
 	if sum.Imported != 1 || len(r.calls) != 2 {
 		t.Fatalf("rotation: %+v %+v", sum, r.calls)
 	}
-	if strings.Join(r.calls[0].argv, " ") != "opencode auth logout anthropic aiman-pi-anthropic" {
+	if strings.Join(r.calls[0].argv, " ") != "opencode auth logout anthropic aiman-pi-anthropic --standalone" {
 		t.Fatalf("first call = %v", r.calls[0].argv)
 	}
 	if strings.Join(r.calls[1].argv, " ") != "opencode auth import --standalone" || !strings.Contains(r.calls[1].stdin, newKey) {

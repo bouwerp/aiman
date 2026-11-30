@@ -34,7 +34,8 @@ func ensureQwen(home, command string, opts Options) (InstallResult, error) {
 		v, has := general["enableAutoUpdate"]
 		_, markerErr := os.Stat(owned)
 		marked := markerErr == nil
-		if opts.UpdateMode == "off" {
+		switch {
+		case opts.UpdateMode == "off":
 			if marked && has && v == false {
 				delete(general, "enableAutoUpdate")
 				if len(general) == 0 {
@@ -43,7 +44,7 @@ func ensureQwen(home, command string, opts Options) (InstallResult, error) {
 				changed = true
 			}
 			dropOwned = marked
-		} else if !has {
+		case !has:
 			if general == nil {
 				general = map[string]any{}
 				root["general"] = general
@@ -51,7 +52,7 @@ func ensureQwen(home, command string, opts Options) (InstallResult, error) {
 			general["enableAutoUpdate"] = false
 			changed = true
 			wantOwned = true
-		} else {
+		default:
 			wantOwned = marked && v == false
 		}
 		if opts.QwenLedger != nil {
