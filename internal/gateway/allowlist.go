@@ -24,6 +24,7 @@ var (
 		"aws.status", "aws.login_status", "aws.log", "aws.setup_script", "aws.mint_spec",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
+		"local_models.list",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
 	// todo.mirror is left out: it stands for the agent's own task list, which
@@ -71,6 +72,7 @@ var (
 		"overview.run",
 		"host.update", "host.restart", "host.logs",
 		"gateway.restart_serve",
+		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.
 	gatewayMethods = []string{"push.register", "push.unregister", "gateway.restart_serve"}
