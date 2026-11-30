@@ -305,6 +305,7 @@ func runServe() error {
 	awsCLI := wireAWSCLI(ctx, cfg.AWS.Delegations, home)
 	closeAWS, awsEngine := wireAWSLogin(srv, cfg.AWS.Delegations, home)
 	closeConsole := wireAWSConsole(ctx, srv, cfg.AWS.Delegations, home, awsCLI)
+	wireAWSPhoneMint(ctx, srv, cfg.AWS.Delegations, cfg.AWS.PhoneMint, home, awsCLI)
 	if closeConsole != nil {
 		defer closeConsole() // runs after closeAWS, which stops the watchers first
 	}

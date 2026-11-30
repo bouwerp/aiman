@@ -58,6 +58,8 @@ type AWSConsole interface {
 	Status(id string) (awsconsole.Login, bool)
 	Logout(ctx context.Context, profile string) error
 	Sessions() []awsconsole.Session
+	// EndSession ends the profile's console session, as a phone put does.
+	EndSession(profile, reason string)
 }
 
 // Sign-in methods.
@@ -74,6 +76,10 @@ type awsState struct {
 	console         AWSConsole
 	users           *consoleUserCache
 	cli             func() awscli.Info
+	phoneMint       bool
+	verifier        AWSCredentialVerifier
+	writer          AWSCredentialsWriter
+	phone           phoneOwners
 	watchEvery      time.Duration
 
 	// watching holds the login ids with a finish watcher, so a start that gets
@@ -118,6 +124,11 @@ type awsProfileStatus struct {
 	// ConsoleUser is the sign-in IAM user's state (missing, partial, ready or
 	// unknown), set only under check: true on a delegation with an account id.
 	ConsoleUser string `json:"console_user,omitempty"`
+	// Owner is who wrote the profile's credentials last: laptop, console,
+	// phone or unknown.
+	Owner string `json:"owner"`
+	// MintReady is true when a phone may mint for the profile.
+	MintReady bool `json:"mint_ready"`
 	// modTime is set only on a delegated profile with a section on the host, the
 	// rows a check may judge.
 	modTime time.Time
@@ -145,6 +156,8 @@ func (s *Server) SetAWS(cfg config.ServeAWSConfig, credentialsPath string, login
 	s.aws = &awsState{
 		delegations:     cfg.Delegations,
 		credentialsPath: credentialsPath,
+		phoneMint:       cfg.PhoneMintOn(),
+		phone:           phoneOwners{path: credentialsPath + ".aiman-phone.json"},
 		login:           login,
 		watchEvery:      awsLoginWatchEvery,
 		watching:        map[string]struct{}{},
@@ -198,6 +211,10 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSLogout(ctx, req)
 	case "aws.setup_script":
 		return s.handleAWSSetupScript(ctx, req)
+	case "aws.mint_spec":
+		return s.handleAWSMintSpec(req)
+	case "aws.credentials_put":
+		return s.handleAWSCredentialsPut(ctx, req)
 	default:
 		return s.handleAWSLoginStatus(req)
 	}
@@ -225,6 +242,7 @@ func (s *Server) handleAWSStatus(ctx context.Context, req Request) Response {
 		log.Printf("aws.status: %v", err)
 		return errResp(req.ID, CodeUnavailable, "aws credentials file unavailable")
 	}
+	a.overlayMint(rows)
 	if p.Check {
 		s.applyAWSChecks(ctx, rows)
 		a.applyConsoleUsers(ctx, rows)
@@ -267,8 +285,9 @@ func (s *Server) handleAWSLoginStart(ctx context.Context, req Request) Response 
 		return awsUnavailable(req)
 	}
 	var p struct {
-		Profile string `json:"profile"`
-		Method  string `json:"method"`
+		Profile  string `json:"profile"`
+		Method   string `json:"method"`
+		TakeOver bool   `json:"take_over"`
 	}
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return errResp(req.ID, CodeInvalidParams, "invalid params")
@@ -281,7 +300,7 @@ func (s *Server) handleAWSLoginStart(ctx context.Context, req Request) Response 
 	case "", awsMethodSSO:
 		return s.startAWSSSO(ctx, req, d)
 	case awsMethodConsole:
-		return s.startAWSConsole(ctx, req, d)
+		return s.startAWSConsole(ctx, req, d, p.TakeOver)
 	default:
 		return errResp(req.ID, CodeInvalidParams, "method must be sso or console")
 	}
@@ -324,7 +343,7 @@ func (s *Server) startAWSSSO(ctx context.Context, req Request, d config.ServeAWS
 	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": view}}
 }
 
-func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.ServeAWSDelegation) Response {
+func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.ServeAWSDelegation, takeOver bool) Response {
 	a := s.aws
 	if d.AccountID == "" {
 		return errResp(req.ID, CodeAWSNoConsole, "profile has no account_id for a console sign-in")
@@ -334,6 +353,9 @@ func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.Serv
 	}
 	if a.cli == nil || a.cli().State != awscli.StateOK {
 		return errResp(req.ID, CodeAWSCLIOld, "the host's AWS CLI is missing, installing or older than "+awscli.MinVersion)
+	}
+	if !takeOver && a.ownerOf(d.Profile) == ownerPhone {
+		return errResp(req.ID, CodeAWSProfileOwned, "profile holds credentials the phone put; pass take_over to sign in with the console")
 	}
 	startCtx, cancel := context.WithTimeout(ctx, AWSLoginStartTimeout)
 	defer cancel()
@@ -353,6 +375,7 @@ func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.Serv
 		log.Printf("aws.login_start %s (console): %v", d.Profile, err)
 		return errResp(req.ID, CodeUnavailable, "AWS sign-in could not start; see the serve log")
 	}
+	a.phone.forget(d.Profile)
 	s.recordAWSLoginStart(login.ID, login.Profile, awsMethodConsole, login.State, func(id string) (string, string, string, bool) {
 		l, ok := a.console.Status(id)
 		return l.Profile, l.State, l.Failure, ok

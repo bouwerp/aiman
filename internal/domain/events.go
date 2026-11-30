@@ -128,6 +128,9 @@ const (
 	EventAWSConsoleMinted EventKind = "aws.console_minted"
 	// EventAWSConsoleEnded records a console session's end: profile and reason.
 	EventAWSConsoleEnded EventKind = "aws.console_ended"
+	// EventAWSCredentialsPut records a phone handing serve minted credentials:
+	// profile, expires_at and took_over. Never a key or token.
+	EventAWSCredentialsPut EventKind = "aws.credentials_put"
 	// EventHarnessStarted records a harness run's start: run, scenario, sha,
 	// dirty, diff_sha256, source, network and debug.
 	EventHarnessStarted EventKind = "harness.started"

@@ -76,6 +76,10 @@ const (
 	// CodeAWSNoConsole refuses a console sign-in for a delegation with no
 	// console facts.
 	CodeAWSNoConsole = "aws_no_console"
+	// CodeAWSProfileOwned refuses a write to a profile whose credentials
+	// section serve did not write last (a laptop push, another device)
+	// unless the caller says take_over.
+	CodeAWSProfileOwned = "aws_profile_owned"
 	// CodeAWSCLIOld refuses a console sign-in while the host's AWS CLI is
 	// missing or too old for it.
 	CodeAWSCLIOld = "aws_cli_old"

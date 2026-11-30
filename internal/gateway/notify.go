@@ -102,6 +102,7 @@ var pushKinds = map[domain.NotifyKind]bool{
 	domain.NotifyEnded:        true,
 	domain.NotifyError:        true,
 	domain.NotifyFeedAction:   true,
+	domain.NotifyAWSExpiring:  true,
 }
 
 // phoneStateFor maps a kind in pushKinds to the phone state a device
