@@ -30,11 +30,14 @@ const (
 	// NotifyFeedAction is a host-level event with no session: the event feed
 	// proposed an action that waits for the operator.
 	NotifyFeedAction NotifyKind = "feed_action"
+	// NotifyAWSExpiring is a host-level event with no session: a phone-owned
+	// AWS profile's credentials end soon and only the phone can renew them.
+	NotifyAWSExpiring NotifyKind = "aws_expiring"
 )
 
 // AllNotifyKinds returns the supported notification kinds in order.
 func AllNotifyKinds() []NotifyKind {
-	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction}
+	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction, NotifyAWSExpiring}
 }
 
 // NeedsYou reports whether the user must act.
@@ -72,6 +75,8 @@ func EventLabel(k NotifyKind) string {
 		return "harness image"
 	case NotifyFeedAction:
 		return "feed action"
+	case NotifyAWSExpiring:
+		return "AWS credentials expiring"
 	default:
 		return string(k)
 	}
