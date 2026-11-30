@@ -22,12 +22,15 @@ func TestSizesWithClient(t *testing.T) {
 		"Codex CLI",
 		"Deep Code",
 		`"$HOME/.aiman/hooks/deepcode-launch.sh"`,
+		"cursor-agent --disable-auto-update --force .",
+		"/home/code/.local/bin/cursor-agent",
+		"Cursor",
 	} {
 		if !SizesWithClient(name) {
 			t.Errorf("%q should be sized to the client", name)
 		}
 	}
-	for _, name := range []string{"claude", "Claude Code", "grok", "Grok Build CLI", ""} {
+	for _, name := range []string{"claude", "Claude Code", "grok", "Grok Build CLI", "cursor-tui-notes", ""} {
 		if SizesWithClient(name) {
 			t.Errorf("%q should keep the size it already has", name)
 		}

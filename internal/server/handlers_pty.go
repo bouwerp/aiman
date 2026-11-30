@@ -516,7 +516,7 @@ func (s *Server) handlePTYAttach(ctx context.Context, conn io.ReadWriter, req Re
 		alt = alt || info.AltScreen
 		mouse = info.Mouse
 		sessionSize = info.Size
-		// Muse, Codex, and Deep Code are created at 80x24 and lay out from
+		// Muse, Codex, Cursor and Deep Code are created at 80x24 and lay out from
 		// that size. The attach request carries the client size. Apply it
 		// when it differs. A same-size TIOCSWINSZ makes the holder nudge,
 		// and a second layout starts before the first one has settled.
