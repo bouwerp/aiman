@@ -23,7 +23,9 @@ func lmuxServer(t *testing.T) *Server {
 	probe := func(_ context.Context, base, _ string) (string, []config.LocalModelEntry, error) {
 		return "llamacpp", []config.LocalModelEntry{{ID: "q"}}, nil
 	}
-	apply := func(context.Context, []config.LocalModel) (localmodels.Result, error) { return localmodels.Result{}, nil }
+	apply := func(context.Context, []config.LocalModel) (localmodels.Result, error) {
+		return localmodels.Result{}, nil
+	}
 	srv.SetLocalModels(localmodels.NewReconciler(localmodels.ReconcilerOptions{
 		Home: t.TempDir(), Probe: probe, Apply: apply, Ports: []int{8080},
 	}))
