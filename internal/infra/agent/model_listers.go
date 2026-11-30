@@ -21,13 +21,16 @@ type modelLister struct {
 // Copilot, Muse and Deep Code have none, and Cursor's needs a login the host
 // may not have, so their pickers read LaunchCatalog.
 var modelListers = map[string]modelLister{
-	"pi":     {args: "--list-models", parse: ParsePiModels},
-	"kilo":   {args: "models", parse: ParseProviderModels},
-	"codex":  {args: "debug models", parse: ParseCodexModels},
-	"grok":   {args: "models", parse: ParseGrokModels},
-	"agy":    {args: "models", parse: ParseAgyModels},
-	"qwen":   {bin: "cat", args: `"$HOME/.qwen/settings.json"`, parse: ParseQwenSettingsModels},
-	"claude": {bin: "aiman", args: "agents models claude", parse: ParseModelLines},
+	"pi":    {args: "--list-models", parse: ParsePiModels},
+	"kilo":  {args: "models", parse: ParseProviderModels},
+	"codex": {args: "debug models", parse: ParseCodexModels},
+	"grok":  {args: "models", parse: ParseGrokModels},
+	"agy":   {args: "models", parse: ParseAgyModels},
+	// opencode lists its own providers' models; aiman's local-model providers
+	// reach it only through the launcher's config, so providers.json follows.
+	"opencode": {args: `models --standalone 2>/dev/null; cat "$HOME/.aiman/opencode/providers.json"`, parse: ParseOpenCodeModels},
+	"qwen":     {bin: "cat", args: `"$HOME/.qwen/settings.json"`, parse: ParseQwenSettingsModels},
+	"claude":   {bin: "aiman", args: "agents models claude", parse: ParseModelLines},
 }
 
 // AgentLister reports whether the agent's own CLI lists its models on the
@@ -179,6 +182,60 @@ func ParseQwenSettingsModels(raw string) []ModelOption {
 				label += "  " + m.Name
 			}
 			opts = append(opts, ModelOption{ID: m.ID, Label: label})
+		}
+	}
+	return opts
+}
+
+// ParseOpenCodeModels reads `opencode models --standalone` (one
+// provider/model per line) followed by ~/.aiman/opencode/providers.json, whose
+// aiman-* providers add aiman-<name>/<id>. A model in both is listed once.
+func ParseOpenCodeModels(out string) []ModelOption {
+	listing, file := out, ""
+	if i := strings.Index(out, "\n{"); i >= 0 {
+		listing, file = out[:i], out[i+1:]
+	} else if strings.HasPrefix(strings.TrimSpace(out), "{") {
+		listing, file = "", out
+	}
+	opts := ParseProviderModels(listing)
+	seen := make(map[string]bool, len(opts))
+	for _, o := range opts {
+		seen[o.ID] = true
+	}
+	var doc struct {
+		Providers map[string]struct {
+			Models map[string]struct {
+				Name string `json:"name"`
+			} `json:"models"`
+		} `json:"providers"`
+	}
+	if json.Unmarshal([]byte(file), &doc) != nil {
+		return opts
+	}
+	providers := make([]string, 0, len(doc.Providers))
+	for p := range doc.Providers {
+		if strings.HasPrefix(p, "aiman-") {
+			providers = append(providers, p)
+		}
+	}
+	sort.Strings(providers)
+	for _, p := range providers {
+		ids := make([]string, 0, len(doc.Providers[p].Models))
+		for id := range doc.Providers[p].Models {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			full := p + "/" + id
+			if seen[full] {
+				continue
+			}
+			seen[full] = true
+			label := full
+			if name := doc.Providers[p].Models[id].Name; name != "" && name != id {
+				label += "  " + name
+			}
+			opts = append(opts, ModelOption{Provider: p, ID: full, Label: label})
 		}
 	}
 	return opts

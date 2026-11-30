@@ -76,6 +76,8 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureHookScript(slackGuardPath(home), slackGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
 	record(ensureDeepcodeLauncher(home))
+	record(ensureOpenCodeLauncher(home))
+	record(ensureOpenCodePlugin(home))
 	record(ensureClaude(home, script, opts))
 	record(ensureGrok(home, script, todoReporterPath(home)))
 	record(ensureCursor(home, script))

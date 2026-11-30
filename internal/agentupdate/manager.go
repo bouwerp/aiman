@@ -20,6 +20,9 @@ const (
 	StatusUpdating      = "updating"
 	StatusFailed        = "failed"
 	StatusNotInstalled  = "not installed"
+	// StatusNeedsV2 is an installed agent below the major aiman drives
+	// (OpenCode 1). The agents page offers m, which installs @opencode/cli.
+	StatusNeedsV2 = "needs v2"
 )
 
 // Loop timings used when the Manager fields are zero.
@@ -313,6 +316,9 @@ func (m *Manager) rootOwned(path string) bool {
 func (m *Manager) statusLocked(a AgentState, sessions []LiveSession) (status, reason string) {
 	if m.updating[a.Agent] {
 		return StatusUpdating, ""
+	}
+	if BelowMinMajor(a.Agent, a.Installed) {
+		return StatusNeedsV2, "aiman drives " + a.Agent + " 2 or later"
 	}
 	if lu := a.LastUpdate; lu != nil && !lu.OK && a.Outdated() {
 		if strings.HasPrefix(lu.Log, "needs root") {

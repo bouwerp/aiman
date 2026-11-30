@@ -28,12 +28,13 @@ func MovePrefixCommands(home string, e Entry) []Command {
 }
 
 // CanMovePrefix reports whether a can move to the user npm prefix: an npm
-// install in a root-owned prefix, or one whose last update needed root.
+// install in a root-owned prefix, one whose last update needed root, or one
+// below the major aiman drives (the move installs the catalog's package).
 func CanMovePrefix(a AgentStatus) bool {
 	if a.Method != MethodNPM || a.Installed == "" {
 		return false
 	}
-	return a.RootOwned || a.Status == StatusNeedsRoot
+	return a.RootOwned || a.Status == StatusNeedsRoot || a.Status == StatusNeedsV2
 }
 
 // MovePrefix reinstalls agent under the user npm prefix in the background,
