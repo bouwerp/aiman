@@ -546,6 +546,7 @@ components:
             - aws_no_sso
             - aws_rate_limited
             - aws_no_console
+            - aws_profile_owned
             - aws_cli_old
             - aws_console_identity
             - ci_running
@@ -807,6 +808,8 @@ components:
             - aws.login_code
             - aws.logout
             - aws.setup_script
+            - aws.mint_spec
+            - aws.credentials_put
             - aws.log
             - agents.status
             - agents.update
@@ -1280,6 +1283,8 @@ components:
             - $ref: "#/components/schemas/AWSLoginResult"
             - $ref: "#/components/schemas/AWSLogResult"
             - $ref: "#/components/schemas/AWSSetupScriptResult"
+            - $ref: "#/components/schemas/AWSMintSpecResult"
+            - $ref: "#/components/schemas/AWSCredentialsPutResult"
             - $ref: "#/components/schemas/AgentsStatusResult"
             - $ref: "#/components/schemas/OverviewRunResult"
             - $ref: "#/components/schemas/OverviewRunsResult"
@@ -1914,6 +1919,74 @@ components:
             only for a delegation with an account id; cached 5 minutes, cleared
             by a console sign-in. unknown means IAM could not be read; clients
             keep Console sign-in available then.
+        owner:
+          type: string
+          enum: [laptop, console, phone, unknown]
+          description: >
+            Who wrote the profile's credentials last. phone means the section
+            holds what the last aws.credentials_put wrote; a console session
+            that is live is console; any other section with a recorded expiry
+            is laptop.
+        mint_ready:
+          type: boolean
+          description: >
+            The delegation has an account id and a region lock and phone_mint
+            is on, so a phone may mint for it.
+    AWSMintSpecResult:
+      type: object
+      description: >
+        aws.mint_spec {profile}. What a phone needs to AssumeRole with its own
+        IAM key. policy is sent to STS as is (the delegation's session_policy,
+        else the region lock), under 2048 bytes. aws_no_console for a profile
+        with no account_id; invalid_params for an unknown profile or one with
+        no region lock. A device token may call it.
+      required: [type, account_id, role_arn, policy, duration_seconds, sign_in_region, phone_mint]
+      properties:
+        type:
+          type: string
+          const: aws_mint_spec
+          enum: [aws_mint_spec]
+        account_id:
+          type: string
+        role_arn:
+          type: string
+        policy:
+          type: string
+        duration_seconds:
+          type: integer
+          description: At most 43200.
+        sign_in_region:
+          type: string
+        phone_mint:
+          type: boolean
+          description: False when the host's aws.phone_mint kill switch is off.
+    AWSCredentialsPutResult:
+      type: object
+      description: >
+        aws.credentials_put {profile, access_key_id, secret_access_key,
+        session_token, expiration, take_over?}. Needs allow_destructive on a
+        device token; needs_operator for a session caller. Serve checks with
+        sts get-caller-identity that the credentials are a session of the
+        delegated role in its account, clamps expiration to now plus the
+        delegation's duration, and refuses a put that ends before the file's
+        credentials. aws_profile_owned when the file was not last written by
+        the phone, unless take_over. A live console session ends. Key material
+        is never echoed or recorded.
+      required: [type, profile, expires_at, owner]
+      properties:
+        type:
+          type: string
+          const: aws_credentials_put
+          enum: [aws_credentials_put]
+        profile:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        owner:
+          type: string
+          const: phone
+          enum: [phone]
     AWSLoginResult:
       type: object
       description: >

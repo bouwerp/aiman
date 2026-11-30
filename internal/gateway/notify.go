@@ -102,6 +102,7 @@ var pushKinds = map[domain.NotifyKind]bool{
 	domain.NotifyEnded:        true,
 	domain.NotifyError:        true,
 	domain.NotifyFeedAction:   true,
+	domain.NotifyAWSExpiring:  true,
 }
 
 // phoneStateFor maps a kind in pushKinds to the phone state a device
@@ -138,11 +139,16 @@ func (p *phoneSink) Send(ctx context.Context, n domain.Notification) error {
 			title = "Aiman: review done"
 		case domain.NotifyFeedAction:
 			title = "Aiman: feed action"
+		case domain.NotifyAWSExpiring:
+			title = "Aiman: AWS credentials expiring"
 		default:
 		}
 		data := pushData(p.host, n.SessionID)
-		if n.Kind == domain.NotifyFeedAction {
+		switch n.Kind {
+		case domain.NotifyFeedAction:
 			data = feedPushData(p.host)
+		case domain.NotifyAWSExpiring:
+			data = hostPushData(p.host)
 		}
 		msgs = append(msgs, expoMessage{
 			To:    d.Token,
@@ -174,6 +180,16 @@ func feedPushData(host string) map[string]string {
 		"session": "",
 		"host":    host,
 		"url":     "aimanphone://h/" + url.PathEscape(host) + "/feed",
+	}
+}
+
+// hostPushData opens the host's Host tab, where AWS sign-in lives; an
+// aws_expiring notice is about the host, not a session.
+func hostPushData(host string) map[string]string {
+	return map[string]string{
+		"session": "",
+		"host":    host,
+		"url":     "aimanphone://h/" + url.PathEscape(host) + "/host",
 	}
 }
 
