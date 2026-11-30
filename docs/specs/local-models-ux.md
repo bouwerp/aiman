@@ -107,7 +107,7 @@ func (r *Reconciler) LastResult() (Result, bool)          // for the Qwen instal
 | `local_models.set` | `{id, enabled?, lean?, name?, key_ref?, models?}` | same | session `needs_operator`; `ErrNotFound` → `not_found`; `ErrInvalid` → `invalid_params` |
 | `local_models.remove` | `{id}` | `{"type":"local_models_removed","id"}` | session `needs_operator`; `not_found` |
 
-The session check runs before params are read. `OnChange` publishes the hub event `local_models` `{rev}`. `OnFound` emits notification `local_model_found` (NeedsYou true, empty session id, detail `found <kind> at <url>; enable it with aiman local-models enable <id>`), which the phone sink does not push.
+The session check runs before params are read. `OnChange` publishes the hub event `local_models` `{rev}`. `OnFound` emits notification `local_model_found` (NeedsYou true, empty session id, detail `found <kind> at <url>; enable it with aiman local-models enable <id>`), which the phone sink pushes (`pushKinds` in `internal/gateway/notify.go`), opening the Host tab, so the operator can enable it from the phone.
 
 `cmd/aiman/serve.go`: build the reconciler from home, call `Import(cfg.LocalModels)` when the config loaded, run it, pass `LastResult().Qwen` to the Qwen install where `localModelsHolder.Last()` was used, and remove `localModelsHolder`. `remotes[].local_models` stays in config for one release (still pushed); `AGENTS.md` notes it is read once.
 
