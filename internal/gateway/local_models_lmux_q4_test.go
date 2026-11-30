@@ -1,5 +1,3 @@
-//go:build lmux_q4
-
 package gateway
 
 import (

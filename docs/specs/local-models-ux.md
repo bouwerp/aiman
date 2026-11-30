@@ -2,7 +2,7 @@
 
 Design: https://aiman.fyi/a/trq6oerypu4db24toizq/ (rev 3, approved 2026-11-30). This file is the contract the pieces build to; the design page explains why.
 
-Each piece's acceptance tests carry the build tag `lmux_qN`, run with `-tags lmux_qN`. Do not edit them; escalate when one is wrong. The coordinator removes the tags once every piece has landed.
+The acceptance tests ran behind per-piece build tags while the pieces were built; they now run untagged with the normal suite.
 
 ## 1. Host store (Q1) — `internal/infra/config/local_models_host.go`
 

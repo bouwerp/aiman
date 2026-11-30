@@ -540,10 +540,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 	case "review.reveal", "review.post", "review.refresh", "review.run", "review.debug", "review.coverage",
 		"review.fix", "review.push", "review.assess", "review.approve":
 		return s.dispatchReview(ctx, req)
-	case "handover.write":
-		return s.handleHandoverWrite(ctx, req)
-	case "handover.point":
-		return s.handleHandoverPoint(ctx, req)
+	case "handover.write", "handover.point":
+		return s.dispatchHandover(ctx, req)
 	case "memory.jobs", "memory.done":
 		return s.dispatchMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":
@@ -645,6 +643,14 @@ func (s *Server) EnableNotifications(rec *notify.Recorder, log NotifyLog) {
 	defer s.notifyMu.Unlock()
 	s.notifyRec = rec
 	s.notifyLog = log
+}
+
+// dispatchHandover routes the handover methods.
+func (s *Server) dispatchHandover(ctx context.Context, req Request) Response {
+	if req.Method == "handover.point" {
+		return s.handleHandoverPoint(ctx, req)
+	}
+	return s.handleHandoverWrite(ctx, req)
 }
 
 // NotifyRecorder returns the recorder if notifications are enabled.

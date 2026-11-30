@@ -1,5 +1,3 @@
-//go:build lmux_q3
-
 package ui
 
 import (

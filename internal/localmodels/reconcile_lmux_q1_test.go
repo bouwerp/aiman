@@ -1,5 +1,3 @@
-//go:build lmux_q1
-
 package localmodels
 
 import (

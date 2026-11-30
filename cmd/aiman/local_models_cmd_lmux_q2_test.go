@@ -1,5 +1,3 @@
-//go:build lmux_q2
-
 package main
 
 import "testing"
