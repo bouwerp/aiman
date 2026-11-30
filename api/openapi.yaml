@@ -856,6 +856,11 @@ components:
             - artifact.share
             - artifact.unshare
             - artifact.delete
+            - local_models.list
+            - local_models.detect
+            - local_models.add
+            - local_models.set
+            - local_models.remove
             - review.reveal
             - review.post
             - review.refresh
@@ -4454,9 +4459,10 @@ components:
             published when a feed batch or action is added or changes state,
             with batch or action the id and state its new state (state
             memory after a memory bullet or mute was removed), a signal to
-            read feed.actions again; harness_share is published
+            read feed.actions again;             harness_share is published
             when a harness share becomes live or ends, with id the share
-            and state live or ended;
+            and state live or ended; local_models is published when the host
+            local-models store changes, with rev the new revision;
             session_forgotten is published when serve drops a session's row
             (terminate, forget, a landed child the coordinator tracker ended),
             and clients remove it from their lists; transcript
@@ -4472,6 +4478,7 @@ components:
             - overview
             - feed
             - harness_share
+            - local_models
             - session_created
             - todo_changed
             - steer
