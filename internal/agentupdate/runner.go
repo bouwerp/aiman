@@ -58,6 +58,14 @@ func (r *Runner) now() time.Time {
 // Run executes c for agent. Concurrent calls queue behind the one in flight.
 // A permission failure becomes "needs root: <command>".
 func (r *Runner) Run(ctx context.Context, agent string, c Command) Result {
+	res := r.RunUnlogged(ctx, agent, c)
+	r.Log(res)
+	return res
+}
+
+// RunUnlogged is Run without the log entry; the caller writes it with Log
+// once the outcome is final.
+func (r *Runner) RunUnlogged(ctx context.Context, agent string, c Command) Result {
 	res := Result{Agent: agent, Command: c.String()}
 	if len(c.Argv) == 0 {
 		res.Err = errors.New("empty update command")
@@ -91,9 +99,18 @@ func (r *Runner) Run(ctx context.Context, agent string, c Command) Result {
 	default:
 		res.Err = fmt.Errorf("%s: %w", res.Command, err)
 	}
-	// A log that cannot be written does not change the update's outcome.
-	_ = r.appendLog(res)
 	return res
+}
+
+// Log appends res to LogPath. A log that cannot be written does not change
+// the update's outcome.
+func (r *Runner) Log(res Result) {
+	if res.Started.IsZero() {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = r.appendLog(res)
 }
 
 func privileged(argv0 string) bool {

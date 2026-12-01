@@ -21,6 +21,16 @@ type LastUpdate struct {
 	Log    string `json:"log,omitempty"`
 }
 
+// Landed reports whether the attempt installed what it set out to: it
+// succeeded and, when a target was known, the re-probe found that version.
+// A record that says ok but left an older version did not land.
+func (lu LastUpdate) Landed() bool {
+	if !lu.OK {
+		return false
+	}
+	return lu.Target == "" || (lu.To != "" && CompareVersions(lu.To, lu.Target) >= 0)
+}
+
 // AgentState is what the last probe learned about one agent.
 type AgentState struct {
 	Agent      string      `json:"agent"`
@@ -36,6 +46,23 @@ type AgentState struct {
 // Outdated reports whether a newer version than the installed one is known.
 func (a AgentState) Outdated() bool {
 	return a.Installed != "" && a.Latest != "" && CompareVersions(a.Installed, a.Latest) < 0
+}
+
+// FailedUpdate reports whether the last update attempt did not land and the
+// agent is still short of it: missing or broken, below the attempt's target,
+// or (with no target recorded) still outdated.
+func (a AgentState) FailedUpdate() bool {
+	lu := a.LastUpdate
+	if lu == nil || lu.Landed() {
+		return false
+	}
+	if a.Installed == "" {
+		return true
+	}
+	if lu.Target != "" {
+		return CompareVersions(a.Installed, lu.Target) < 0
+	}
+	return a.Outdated()
 }
 
 // State is the per-host version file (~/.aiman/agent-versions.json).

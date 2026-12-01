@@ -34,7 +34,7 @@ func CanMovePrefix(a AgentStatus) bool {
 	if a.Method != MethodNPM || a.Installed == "" {
 		return false
 	}
-	return a.RootOwned || a.Status == StatusNeedsRoot || a.Status == StatusNeedsV2
+	return a.RootOwned || a.Status == StatusNeedsRoot || a.Status == StatusNeedsV2 || BelowMinMajor(a.Agent, a.Installed)
 }
 
 // MovePrefix reinstalls agent under the user npm prefix in the background,

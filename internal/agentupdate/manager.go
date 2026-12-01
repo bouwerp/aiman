@@ -244,6 +244,10 @@ func (m *Manager) refresh(ctx context.Context) []AgentState {
 		if cur, ok := probed[agent]; ok {
 			cur.LastUpdate = old.LastUpdate
 			probed[agent] = cur
+		} else if old.LastUpdate != nil && !old.LastUpdate.Landed() {
+			// An update that left no executable keeps its row, so the
+			// agent stays listed as failed and agents.update can repair it.
+			probed[agent] = missingAfterUpdate(old, m.now())
 		}
 	}
 	st.Agents = probed
@@ -258,6 +262,14 @@ func (m *Manager) refresh(ctx context.Context) []AgentState {
 	}
 	m.saveLocked()
 	return fresh
+}
+
+// missingAfterUpdate is a's row once its executable is gone from PATH.
+func missingAfterUpdate(a AgentState, now time.Time) AgentState {
+	a.Installed = ""
+	a.CheckedAt = now.UTC()
+	a.Error = a.Agent + " not found on PATH"
+	return a
 }
 
 func sortedStates(in map[string]AgentState) []AgentState {
@@ -317,14 +329,18 @@ func (m *Manager) statusLocked(a AgentState, sessions []LiveSession) (status, re
 	if m.updating[a.Agent] {
 		return StatusUpdating, ""
 	}
-	if BelowMinMajor(a.Agent, a.Installed) {
-		return StatusNeedsV2, "aiman drives " + a.Agent + " 2 or later"
-	}
-	if lu := a.LastUpdate; lu != nil && !lu.OK && a.Outdated() {
+	if a.FailedUpdate() {
+		lu := a.LastUpdate
 		if strings.HasPrefix(lu.Log, "needs root") {
 			return StatusNeedsRoot, lu.Log
 		}
-		return StatusFailed, lu.Log
+		if lu.Log != "" {
+			return StatusFailed, lu.Log
+		}
+		return StatusFailed, fmt.Sprintf("update to %s did not land: %s reports %s", lu.Target, a.Agent, orNone(a.Installed))
+	}
+	if BelowMinMajor(a.Agent, a.Installed) {
+		return StatusNeedsV2, "aiman drives " + a.Agent + " 2 or later"
 	}
 	switch {
 	case a.Outdated():
@@ -337,6 +353,13 @@ func (m *Manager) statusLocked(a AgentState, sessions []LiveSession) (status, re
 	default:
 		return StatusCurrent, ""
 	}
+}
+
+func orNone(v string) string {
+	if v == "" {
+		return "no version"
+	}
+	return v
 }
 
 // Request starts updates in the background. With all it takes every
@@ -435,16 +458,11 @@ func (m *Manager) apply(e Entry, before AgentState, cmds []Command, auto bool) {
 		m.logf("agent updates: %s %s", e.Agent, why)
 		return
 	}
-	var res Result
-	for _, c := range cmds {
-		if res = m.Runner.Run(ctx, e.Agent, c); !res.OK {
-			break
-		}
-	}
+	res := m.runCommands(ctx, e, before, cmds)
 	after, installed := m.Prober.Probe(ctx, e)
 	lu := &LastUpdate{At: m.now().UTC(), From: before.Installed, Target: before.Latest, OK: res.OK}
 	if res.Err != nil {
-		lu.Log = res.Err.Error()
+		lu.Log = firstLine(res.Err.Error())
 	}
 	if installed {
 		lu.To = after.Installed
@@ -455,6 +473,7 @@ func (m *Manager) apply(e Entry, before AgentState, cmds []Command, auto bool) {
 		after.LastUpdate = lu
 		st.Agents[e.Agent] = after
 	} else {
+		before = missingAfterUpdate(before, m.now())
 		before.LastUpdate = lu
 		st.Agents[e.Agent] = before
 	}
@@ -471,6 +490,47 @@ func (m *Manager) apply(e Entry, before AgentState, cmds []Command, auto bool) {
 	if m.AfterUpdate != nil {
 		m.AfterUpdate(e.Agent)
 	}
+}
+
+// runCommands runs cmds in order, stopping at the first failure. An npm
+// install gets --allow-scripts when the entry needs it (npm read once per
+// run), and once npm exits 0 the installed executable is verified locally;
+// a failed verification fails the run. The last command's log entry is
+// written with the final outcome, so the log never says ok for a run that
+// failed verification.
+func (m *Manager) runCommands(ctx context.Context, e Entry, before AgentState, cmds []Command) Result {
+	npmRun := hasNPMInstall(cmds)
+	var note string
+	if npmRun && e.AllowScripts {
+		cmds, note = AllowScripts(e, cmds, m.Prober.readNPM(ctx))
+	}
+	var res Result
+	for i, c := range cmds {
+		res = m.Runner.RunUnlogged(ctx, e.Agent, c)
+		if !res.OK || i == len(cmds)-1 {
+			break
+		}
+		m.Runner.Log(res)
+	}
+	if res.OK && npmRun {
+		v, err := m.Prober.verifyInstall(ctx, e, before.Latest, npmPrefixBin(cmds))
+		if err != nil {
+			res.OK = false
+			res.Err = err
+			res.Output = strings.TrimRight(res.Output, "\r\n") + "\n" + err.Error()
+		} else {
+			res.Output = strings.TrimRight(res.Output, "\r\n") + "\nverify: " + e.Agent + " " + v
+		}
+	}
+	if note != "" {
+		res.Output = strings.TrimRight(res.Output, "\r\n") + "\n" + note
+		if res.Err != nil {
+			res.Err = fmt.Errorf("%w (%s)", res.Err, note)
+		}
+		m.logf("agent updates: %s: %s", e.Agent, note)
+	}
+	m.Runner.Log(res)
+	return res
 }
 
 // Wait blocks until every update started so far has finished.
@@ -500,7 +560,7 @@ func (m *Manager) ApplyDue(ctx context.Context) {
 		if !a.Outdated() || !m.Policy.AutoApply(a.Agent, now) {
 			continue
 		}
-		if lu := a.LastUpdate; lu != nil && !lu.OK && lu.Target == a.Latest {
+		if lu := a.LastUpdate; lu != nil && !lu.Landed() && lu.Target == a.Latest {
 			continue
 		}
 		due = append(due, a.Agent)
