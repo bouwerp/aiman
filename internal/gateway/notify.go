@@ -151,8 +151,10 @@ func (p *phoneSink) Send(ctx context.Context, n domain.Notification) error {
 		switch n.Kind {
 		case domain.NotifyFeedAction:
 			data = feedPushData(p.host)
-		case domain.NotifyAWSExpiring, domain.NotifyLocalModelFound:
-			data = hostPushData(p.host)
+		case domain.NotifyAWSExpiring:
+			data = hostPushData(p.host, "")
+		case domain.NotifyLocalModelFound:
+			data = hostPushData(p.host, "local-models")
 		}
 		msgs = append(msgs, expoMessage{
 			To:    d.Token,
@@ -187,13 +189,18 @@ func feedPushData(host string) map[string]string {
 	}
 }
 
-// hostPushData opens the host's Host tab, where AWS sign-in lives; an
-// aws_expiring notice is about the host, not a session.
-func hostPushData(host string) map[string]string {
+// hostPushData opens the host's Host tab, where AWS sign-in lives; the
+// notice is about the host, not a session. A non-empty focus names the
+// section the tab scrolls to.
+func hostPushData(host, focus string) map[string]string {
+	link := "aimanphone://h/" + url.PathEscape(host) + "/host"
+	if focus != "" {
+		link += "?focus=" + url.QueryEscape(focus)
+	}
 	return map[string]string{
 		"session": "",
 		"host":    host,
-		"url":     "aimanphone://h/" + url.PathEscape(host) + "/host",
+		"url":     link,
 	}
 }
 
