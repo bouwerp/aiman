@@ -16,6 +16,7 @@ import (
 	pty "github.com/creack/pty/v2"
 
 	"github.com/bouwerp/aiman/internal/cgroup"
+	"github.com/bouwerp/aiman/internal/procwalk"
 	"github.com/bouwerp/aiman/internal/shellx"
 )
 
@@ -204,6 +205,7 @@ func Run(root, id string) (err error) {
 				continue
 			}
 			if _, kerr := os.Stat(filepath.Join(dir, KillFile)); kerr == nil {
+				tree := snapshotTree(cmd.Process.Pid)
 				terminate(cmd.Process)
 				select {
 				case werr := <-childDone:
@@ -215,6 +217,7 @@ func Run(root, id string) (err error) {
 					<-childDone
 					exitLine = "exit=killed"
 				}
+				killLeftovers(tree)
 				goto cleanup
 			}
 		}
@@ -239,6 +242,40 @@ cleanup:
 
 func terminate(proc *os.Process) {
 	_ = proc.Signal(syscall.SIGTERM)
+}
+
+// treeProc names one process of the command's tree across pid reuse.
+type treeProc struct {
+	pid   int
+	start uint64
+}
+
+// snapshotTree lists the processes below pid (pid excluded) before a kill, so
+// the ones the command's exit leaves behind, reparented, can still be found.
+func snapshotTree(pid int) []treeProc {
+	var out []treeProc
+	for _, p := range procwalk.Descendants([]int{pid}, procwalk.Parents()) {
+		if p == pid {
+			continue
+		}
+		if st, ok := procwalk.StartTime(p); ok {
+			out = append(out, treeProc{pid: p, start: st})
+		}
+	}
+	return out
+}
+
+// killLeftovers SIGKILLs every snapshot process still alive as the same
+// process. A killed agent's test runner or build would otherwise keep
+// charging the session's scope, which a restarted agent joins.
+func killLeftovers(tree []treeProc) {
+	for _, p := range tree {
+		if st, ok := procwalk.StartTime(p.pid); ok && st == p.start {
+			if proc, err := os.FindProcess(p.pid); err == nil {
+				_ = proc.Kill()
+			}
+		}
+	}
 }
 
 // writeMeta atomically publishes the session's metadata.

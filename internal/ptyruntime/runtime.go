@@ -125,6 +125,15 @@ type Scoper interface {
 	Launch(key string, limits cgroup.Limits) (prefix []string, join string)
 }
 
+// ThrottleLifter is a Scoper that can lift the memory throttle of the scope
+// whose cgroup directory is dir. A scope over its memory.high throttles every
+// process in it, the holder included, so a stop must lift it first or the
+// holder cannot act on the kill marker in time. Dirs that are not a session
+// scope are left alone.
+type ThrottleLifter interface {
+	LiftThrottle(dir string) error
+}
+
 // Status describes the lifecycle state of a session.
 type Status string
 
@@ -175,6 +184,8 @@ type Manager struct {
 	// Scopes puts each holder in its session's cgroup scope. Nil spawns
 	// holders in the caller's own cgroup.
 	Scopes Scoper
+	// CgroupOf reads a process's cgroup directory; nil is cgroup.Of.
+	CgroupOf func(pid int) string
 
 	mu    sync.Mutex
 	conns map[string]net.Conn // cached input connections per session id
@@ -474,6 +485,7 @@ func (m *Manager) Kill(id string) error {
 	if insp.Status != ptyhold.StatusRunning {
 		return fmt.Errorf("pty: session %s has exited", id)
 	}
+	m.liftThrottle(id, insp.Meta.PID)
 	if err := ptyhold.RequestKill(m.root, id); err != nil {
 		return err
 	}
@@ -487,6 +499,28 @@ func (m *Manager) Kill(id string) error {
 	}
 	m.dropConn(id)
 	return fmt.Errorf("pty: session %s did not stop in time", id)
+}
+
+// liftThrottle lifts the memory throttle of the scope the session's command
+// runs in, so its holder and command can act on the kill marker. The scope
+// keeps its memory.max, and the next holder to join it applies the session's
+// limits again (Scoper.Launch).
+func (m *Manager) liftThrottle(id string, pid int) {
+	lifter, ok := m.Scopes.(ThrottleLifter)
+	if !ok || pid <= 0 {
+		return
+	}
+	of := m.CgroupOf
+	if of == nil {
+		of = cgroup.Of
+	}
+	dir := of(pid)
+	if dir == "" {
+		return
+	}
+	if err := lifter.LiftThrottle(dir); err != nil {
+		log.Printf("pty: %s: lift memory throttle before stop: %v", id, err)
+	}
 }
 
 // Forget removes an exited session's directory entirely.

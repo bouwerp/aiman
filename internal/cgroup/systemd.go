@@ -171,6 +171,19 @@ func (s *Systemd) SetLimits(ctx context.Context, id string, l Limits) error {
 	return s.systemctl(ctx, args...)
 }
 
+// LiftThrottle lifts memory.high, at runtime only, on the session scope whose
+// cgroup directory is dir, so its processes can run their exit while the
+// scope is over its limit. memory.max still bounds the scope. Any dir that is
+// not a scope directly under the sessions slice is left alone. It implements
+// ptyruntime.ThrottleLifter.
+func (s *Systemd) LiftThrottle(dir string) error {
+	unit := filepath.Base(dir)
+	if filepath.Dir(dir) != s.SliceDir() || !strings.HasPrefix(unit, "aiman-session-") || !strings.HasSuffix(unit, ".scope") {
+		return nil
+	}
+	return s.systemctl(context.Background(), "--user", "set-property", "--runtime", unit, "MemoryHigh=infinity")
+}
+
 // EnsureSlice sets the aggregate memory limit of the sessions slice, live
 // and for later starts of the user manager. A non-positive value lifts it.
 func (s *Systemd) EnsureSlice(ctx context.Context, memoryHigh int64) error {
