@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -33,10 +34,37 @@ func (LocalExec) Run(ctx context.Context, c Command) (string, error) {
 	if len(c.Argv) == 0 {
 		return "", fmt.Errorf("empty command")
 	}
-	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...) //nolint:gosec // G204: argv comes from the fixed agent catalog
-	cmd.Env = mergeEnv(os.Environ(), c.Env)
+	env := mergeEnv(os.Environ(), c.Env)
+	cmd := exec.CommandContext(ctx, lookPathIn(c.Argv[0], env), c.Argv[1:]...) //nolint:gosec // G204: argv comes from the fixed agent catalog
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// lookPathIn resolves a bare command name on the PATH in env, the PATH the
+// command itself runs with. exec.Command alone would search this process's
+// PATH, so `<agent> --version` could run a different copy than the one
+// `command -v` resolved for the probe.
+func lookPathIn(name string, env []string) string {
+	if strings.ContainsRune(name, filepath.Separator) {
+		return name
+	}
+	pathEnv := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			pathEnv = v
+		}
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p
+		}
+	}
+	return name
 }
 
 func mergeEnv(base []string, extra map[string]string) []string {
