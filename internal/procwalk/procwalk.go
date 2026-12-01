@@ -34,6 +34,27 @@ func ParentPID(pid int) (int, bool) {
 	return pp, err == nil
 }
 
+// StartTime reads pid's start time in clock ticks since boot from
+// /proc/<pid>/stat. With the pid it names one process across pid reuse.
+func StartTime(pid int) (uint64, bool) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, false
+	}
+	s := string(raw)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0, false
+	}
+	// Fields after the name start at field 3 (state); starttime is field 22.
+	f := strings.Fields(s[i+1:])
+	if len(f) < 20 {
+		return 0, false
+	}
+	t, err := strconv.ParseUint(f[19], 10, 64)
+	return t, err == nil
+}
+
 // Cmdline reads pid's NUL-separated command line from /proc/<pid>/cmdline.
 func Cmdline(pid int) ([]byte, bool) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")

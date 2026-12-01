@@ -115,3 +115,28 @@ func TestDefaultSliceMemoryHigh(t *testing.T) {
 		}
 	}
 }
+
+func TestLiftThrottleOnlyTouchesSessionScopes(t *testing.T) {
+	var calls [][]string
+	s := NewSystemd("/x", func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls = append(calls, append([]string{name}, args...))
+		return nil, nil
+	})
+	for _, dir := range []string{
+		s.ScopeDir("s1"),
+		"/x/aiman.slice/aiman-sessions.slice",
+		"/x/app.slice/aiman-serve.service",
+		"/x/aiman.slice/aiman-sessions.slice/aiman-ci-s1-abc.scope",
+		"/elsewhere/aiman-session-s2.scope",
+	} {
+		if err := s.LiftThrottle(dir); err != nil {
+			t.Fatalf("LiftThrottle(%s): %v", dir, err)
+		}
+	}
+	want := [][]string{
+		{"systemctl", "--user", "set-property", "--runtime", "aiman-session-s1.scope", "MemoryHigh=infinity"},
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls =\n%v\nwant\n%v", calls, want)
+	}
+}
