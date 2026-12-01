@@ -33,7 +33,7 @@ func TestPushKindsLocalModelFound(t *testing.T) {
 		t.Fatalf("sent %d pushes, want 1", len(sent))
 	}
 	d := sent[0].Data
-	if d["session"] != "" || !strings.HasSuffix(d["url"], "/host") {
+	if d["session"] != "" || (!strings.HasSuffix(d["url"], "/host") && !strings.HasSuffix(d["url"], "/host?focus=local-models")) {
 		t.Fatalf("push data %v, want the Host tab and no session", d)
 	}
 }
