@@ -75,11 +75,10 @@ func TestOpenCodeWhatsNewPatternWithGrep(t *testing.T) {
 	if d.Re == "" {
 		t.Fatal("no opencode dialog")
 	}
-	n := infraAgent.UpdateDialogTailLines
-	if !grepMatches(t, d.Re, captureJSON(t, tailRows(bootFixture(t, "opencode_whatsnew"), n))) {
+	if !grepMatches(t, d.Re, captureJSON(t, tailRows(bootFixture(t, "opencode_whatsnew")))) {
 		t.Errorf("grep -E %q misses the live notice", d.Re)
 	}
-	if grepMatches(t, d.Re, captureJSON(t, tailRows(bootFixture(t, "opencode_ready"), n))) {
+	if grepMatches(t, d.Re, captureJSON(t, tailRows(bootFixture(t, "opencode_ready")))) {
 		t.Errorf("grep -E %q matches the ready screen", d.Re)
 	}
 }
