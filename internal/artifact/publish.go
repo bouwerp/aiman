@@ -448,8 +448,10 @@ func (s ShareList) check() error {
 }
 
 // Share adds add, then drops remove (or everything when all), writing
-// meta.json with If-Match before the store.
-func (p *Publisher) Share(ctx context.Context, id string, add, remove ShareList, all bool) (Meta, error) {
+// meta.json with If-Match before the store. caller is the calling session,
+// "" for the operator; a session may change the share list only of an
+// artifact it may write (ErrNotOwner otherwise).
+func (p *Publisher) Share(ctx context.Context, id, caller string, add, remove ShareList, all bool) (Meta, error) {
 	add, remove = add.normal(), remove.normal()
 	if err := add.check(); err != nil {
 		return Meta{}, err
@@ -458,6 +460,9 @@ func (p *Publisher) Share(ctx context.Context, id string, add, remove ShareList,
 	rec, err := p.liveRecord(ctx, id)
 	if err != nil {
 		return Meta{}, err
+	}
+	if !p.mayWrite(rec.Session, caller) {
+		return Meta{}, fmt.Errorf("%w: %s belongs to another session", ErrNotOwner, id)
 	}
 	meta, etag, err := p.readMeta(ctx, rec)
 	if err != nil {

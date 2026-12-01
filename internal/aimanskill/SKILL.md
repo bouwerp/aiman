@@ -521,13 +521,14 @@ aiman artifact get ID
 - The page is published as `index.html`. Files must resolve inside your worktree. Any file type is allowed.
 - `--id` adds a version to an artifact you own, or one a session below you owns. `--expect-version N` fails with `artifact_conflict` when another write landed. Re-read, then retry.
 - Limits: 255 files (the kit does not count), 25 MiB each, 64 MiB in all. A path under `kit/` is refused.
-- `share`, `unshare`, `delete` and `setup` are the operator's. A session gets `needs_operator`. Tell the operator if you need one. `unavailable` means this host has no artifact publishing set up.
+- Share a page you own (or one a session below you owns) when the operator asks: `aiman artifact share ID --email a@x.com` or `--domain x.com`, and `aiman artifact unshare ID --email a@x.com` or `--all`. Only viewers the operator admitted at setup can sign in, so a share with anyone else has no effect; tell the operator. Another session's artifact is `session_scope`.
+- `delete` and `setup` are the operator's. A session gets `needs_operator`. Tell the operator if you need one. `unavailable` means this host has no artifact publishing set up.
 
 Page rules (the page runs in a CSP sandbox with an opaque origin):
 
 - No `localStorage`, `sessionStorage`, IndexedDB or cookies.
 - A page cannot `fetch` its own files. Inline the data, or load it with `<script>`, `<img>` or `<link>`.
-- Outside code only from cdnjs, jsdelivr and unpkg. Never put a secret in a page: the page is stored in R2 and the operator may share it.
+- Outside code only from cdnjs, jsdelivr and unpkg. Never put a secret in a page: the page is stored in R2 and may be shared.
 
 Theme kit (copied into every version):
 

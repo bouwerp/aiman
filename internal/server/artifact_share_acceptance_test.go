@@ -45,7 +45,7 @@ func TestArtifactShareRPCs(t *testing.T) {
 	if len(share.Share.Emails)+len(share.Share.Domains) != 0 {
 		t.Fatalf("unshare %+v", share)
 	}
-	for _, m := range []string{"artifact.unshare", "artifact.delete"} {
+	for _, m := range []string{"artifact.delete"} {
 		if resp := rpc(t, srv, "s1", m, map[string]any{"id": id}); resp.Error == nil || resp.Error.Code != CodeNeedsOperator {
 			t.Fatalf("session %s: %+v", m, resp.Error)
 		}

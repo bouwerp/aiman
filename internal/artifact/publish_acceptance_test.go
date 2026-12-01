@@ -307,7 +307,7 @@ func TestShareAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := p.Share(ctx, a.ID, ShareList{Emails: []string{"Lead@Partner.com"}, Domains: []string{"Example.COM"}}, ShareList{}, false)
+	m, err := p.Share(ctx, a.ID, "", ShareList{Emails: []string{"Lead@Partner.com"}, Domains: []string{"Example.COM"}}, ShareList{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,11 +320,11 @@ func TestShareAndDelete(t *testing.T) {
 	if c := b.conds["a/"+a.ID+"/meta.json"]; c.IfMatch == "" {
 		t.Fatal("share must write meta.json with If-Match")
 	}
-	m, err = p.Share(ctx, a.ID, ShareList{}, ShareList{Emails: []string{"lead@partner.com"}}, false)
+	m, err = p.Share(ctx, a.ID, "", ShareList{}, ShareList{Emails: []string{"lead@partner.com"}}, false)
 	if err != nil || len(m.Share.Emails) != 0 || len(m.Share.Domains) != 1 {
 		t.Fatalf("unshare one %+v %v", m, err)
 	}
-	m, err = p.Share(ctx, a.ID, ShareList{}, ShareList{}, true)
+	m, err = p.Share(ctx, a.ID, "", ShareList{}, ShareList{}, true)
 	if err != nil || len(m.Share.Emails)+len(m.Share.Domains) != 0 {
 		t.Fatalf("unshare all %+v %v", m, err)
 	}
@@ -335,7 +335,7 @@ func TestShareAndDelete(t *testing.T) {
 
 	// A failed meta write leaves the store unchanged.
 	b.failPut = func(string) error { return errors.New("r2 down") }
-	if _, err := p.Share(ctx, a.ID, ShareList{Emails: []string{"x@y.com"}}, ShareList{}, false); err == nil {
+	if _, err := p.Share(ctx, a.ID, "", ShareList{Emails: []string{"x@y.com"}}, ShareList{}, false); err == nil {
 		t.Fatal("share with R2 down succeeded")
 	}
 	rec, _ = p.Store.Get(ctx, a.ID)
