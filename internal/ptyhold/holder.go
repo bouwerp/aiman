@@ -271,7 +271,9 @@ func snapshotTree(pid int) []treeProc {
 func killLeftovers(tree []treeProc) {
 	for _, p := range tree {
 		if st, ok := procwalk.StartTime(p.pid); ok && st == p.start {
-			_ = syscall.Kill(p.pid, syscall.SIGKILL)
+			if proc, err := os.FindProcess(p.pid); err == nil {
+				_ = proc.Kill()
+			}
 		}
 	}
 }
