@@ -33,15 +33,20 @@ const transcriptLRUSize = 8
 // home and names this session; anything else is ErrNoTranscript and the RPCs
 // answer with the pane.
 func NewTranscriptSource(home string) TranscriptSource {
-	return &fileTranscripts{home: home, now: time.Now, entries: map[string]*trEntry{}, heads: codexHeads{parent: map[string]string{}}}
+	return &fileTranscripts{
+		home: home, now: time.Now, getenv: os.Getenv,
+		entries: map[string]*trEntry{}, oc: map[string]*ocEntry{}, heads: codexHeads{parent: map[string]string{}},
+	}
 }
 
 type fileTranscripts struct {
-	home string
-	now  func() time.Time
+	home   string
+	now    func() time.Time
+	getenv func(string) string // serve's environment, for OPENCODE_DB and XDG_DATA_HOME
 
 	mu      sync.Mutex
 	entries map[string]*trEntry // by session id
+	oc      map[string]*ocEntry // OpenCode sessions, by session id
 
 	heads codexHeads
 }
@@ -79,6 +84,9 @@ func vendorRoots(home string) map[string]string {
 }
 
 func (f *fileTranscripts) Open(sess domain.Session, subagent string) (TranscriptReader, error) {
+	if agent.BaseOf(sess.AgentName) == "opencode" {
+		return f.openCode(sess, subagent)
+	}
 	e, err := f.locate(sess)
 	if err != nil {
 		return nil, err
@@ -730,3 +738,151 @@ func (t *trackedNorm) processPath(id string) (string, bool) {
 	}
 	return "", false
 }
+
+// ocKey is what an OpenCode session's reader depends on.
+type ocKey struct{ path, agentID string }
+
+// ocEntry is one OpenCode session's reader and when it was last used.
+type ocEntry struct {
+	key    ocKey
+	reader *ocReader
+	used   time.Time
+}
+
+// openCode opens an OpenCode 2 session from OpenCode's SQLite database, found
+// with transcript.OpenCodeDBPath from serve's own environment. The session's
+// AgentSessionID (the ses_ id OpenCode's plugin reports) must name a row
+// there. A missing database, an in-memory one, no id, an unknown id and any
+// sub-agent are ErrNoTranscript, so the RPCs answer with the pane.
+func (f *fileTranscripts) openCode(sess domain.Session, subagent string) (TranscriptReader, error) {
+	if subagent != "" {
+		return nil, fmt.Errorf("%w: OpenCode sub-agent %q", transcript.ErrNoTranscript, subagent)
+	}
+	if sess.AgentSessionID == "" {
+		return nil, fmt.Errorf("%w: no OpenCode session id yet", transcript.ErrNoTranscript)
+	}
+	path, err := transcript.OpenCodeDBPath(f.home, f.getenv)
+	if err != nil {
+		return nil, err
+	}
+	key := ocKey{path: path, agentID: sess.AgentSessionID}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.now()
+	if e := f.oc[sess.ID]; e != nil && e.key == key {
+		if _, err := os.Stat(path); err == nil {
+			e.used = now
+			f.evictOC(now)
+			return e.reader, nil
+		}
+	}
+	r, err := transcript.NewOpenCode(path, sess.AgentSessionID, transcript.IndexOptions{MaxPageBytes: TranscriptMaxReplyBytes - transcriptReplyMargin})
+	if err != nil {
+		return nil, err
+	}
+	if old := f.oc[sess.ID]; old != nil {
+		old.reader.close()
+	}
+	e := &ocEntry{key: key, reader: &ocReader{oc: r, path: path, session: sess.AgentSessionID, now: f.now}, used: now}
+	f.oc[sess.ID] = e
+	f.evictOC(now)
+	return e.reader, nil
+}
+
+// evictOC drops the least recently used OpenCode readers past the cap,
+// keeping any used within transcriptPinTTL, and closes their connections.
+func (f *fileTranscripts) evictOC(now time.Time) {
+	for len(f.oc) > transcriptLRUSize {
+		oldest := ""
+		var at time.Time
+		for id, e := range f.oc {
+			if now.Sub(e.used) < transcriptPinTTL {
+				continue
+			}
+			if oldest == "" || e.used.Before(at) {
+				oldest, at = id, e.used
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		f.oc[oldest].reader.close()
+		delete(f.oc, oldest)
+	}
+	for _, e := range f.oc {
+		e.reader.dropIdleFull(now)
+	}
+}
+
+// ocReader is an OpenCode session's TranscriptReader. It has no files: the
+// event poll asks Stamp, which moves only when this session's rows change.
+type ocReader struct {
+	oc      *transcript.OpenCode
+	path    string
+	session string
+	now     func() time.Time
+
+	mu       sync.Mutex
+	full     *transcript.OpenCode // full-size copy for transcript_item, built on demand
+	fullUsed time.Time
+}
+
+func (r *ocReader) Page(before *transcript.Cursor, limit int) (transcript.Page, error) {
+	return r.oc.Page(before, limit)
+}
+
+func (r *ocReader) After(c transcript.Cursor, limit int) (transcript.Page, error) {
+	return r.oc.After(c, limit)
+}
+
+// Item returns one item; a truncated one is read again at full size, so the
+// handler's 1 MiB cap applies to the row, not the 64 KiB page copy.
+func (r *ocReader) Item(id string) (transcript.Item, bool) {
+	it, ok := r.oc.Item(id)
+	if !ok || !it.Truncated {
+		return it, ok
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.full == nil {
+		full, err := transcript.NewOpenCode(r.path, r.session, transcript.IndexOptions{MaxFieldBytes: TranscriptItemMaxFieldBytes})
+		if err != nil {
+			return it, true
+		}
+		r.full = full
+	}
+	r.fullUsed = r.now()
+	if r.full.Refresh() != nil {
+		return it, true
+	}
+	if fi, found := r.full.Item(id); found {
+		return fi, true
+	}
+	return it, true
+}
+
+func (r *ocReader) dropIdleFull(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.full != nil && now.Sub(r.fullUsed) >= transcriptPinTTL {
+		_ = r.full.Close()
+		r.full = nil
+	}
+}
+
+func (r *ocReader) close() {
+	_ = r.oc.Close()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.full != nil {
+		_ = r.full.Close()
+		r.full = nil
+	}
+}
+
+func (r *ocReader) ProcessPath(string) (string, bool) { return "", false }
+func (r *ocReader) SessionDirs() []string             { return nil }
+func (r *ocReader) Files() []string                   { return nil }
+
+// Stamp is transcript.OpenCode.Stamp: the event poll's change signal.
+func (r *ocReader) Stamp() (int64, error) { return r.oc.Stamp() }

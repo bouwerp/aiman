@@ -1,0 +1,23 @@
+
+
+
+             What's new in 2.4.3                                esc
+
+
+             Automations in Desktop
+             Open Automations from the sidebar or Home to view
+             scheduled and event-driven automations across your
+             servers, see which session each one wakes, and pause,
+             resume, or delete them.
+
+   ┃         11 New Themes and Contrast Calibration
+   ┃  Ask    Desktop adds Modus, Alabaster, VS Code, Cyberdream,
+   ┃         Poimandres, Oxocarbon, Sakura, Espresso, Witch Hazel,
+   ┃  Buil   E-Ink, and Dune, and calibrates all 35 existing non-
+   ╹▀▀▀▀▀▀   default themes for WCAG 2.2 contrast.                    ▀▀▀▀▀▀▀▀
+   ~/.aima                                                            commands
+
+
+
+                                                           ok enter
+  ⊙ 2 plug                                                               2.4.3

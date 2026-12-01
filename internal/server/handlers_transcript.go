@@ -653,15 +653,56 @@ type transcriptPathWatcher interface {
 	WatchPath(sess domain.Session) (string, bool)
 }
 
-// collectTranscriptEvents stats the files of each pinned reader, and the
+// transcriptStamper is a reader whose changes are not file growth (OpenCode's
+// SQLite rows change in place and its WAL is shared by every session): Stamp
+// moves only when this reader's own content changed.
+type transcriptStamper interface {
+	Stamp() (int64, error)
+}
+
+// trStampPath is the file key a reader's stamp is recorded under. It is not a
+// path, so no file can collide with it.
+const trStampPath = "\x00stamp"
+
+type trObservation struct {
+	path string
+	st   trStamp
+}
+
+// observeTranscript reads what the poll compares for one reader: its stamp,
+// when it has one, as the size of trStampPath, and the size and mtime of each
+// file that exists.
+func observeTranscript(stamper transcriptStamper, files []string) []trObservation {
+	var out []trObservation
+	if stamper != nil {
+		if v, err := stamper.Stamp(); err == nil {
+			out = append(out, trObservation{path: trStampPath, st: trStamp{size: v}})
+		}
+	}
+	for _, path := range files {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		out = append(out, trObservation{path: path, st: trStamp{size: info.Size(), mtime: info.ModTime()}})
+	}
+	return out
+}
+
+// collectTranscriptEvents stats the files of each pinned reader (or asks its
+// Stamp, for a transcriptStamper), and the
 // AgentSessionPath of every other listed session when the source's
 // WatchPath accepts it, and returns a transcript
 // event per reader whose files moved in size or mtime, at most one per
 // TranscriptEventDebounce. A file seen for the first time is recorded quietly.
 func (s *Server) collectTranscriptEvents(listed []domain.Session, w *transcriptWatch, now time.Time) []transcriptPending {
 	watched := map[trReaderKey][]string{}
+	stamped := map[trReaderKey]transcriptStamper{}
 	for k, r := range s.livePins(now) {
 		watched[k] = r.Files()
+		if st, ok := r.(transcriptStamper); ok {
+			stamped[k] = st
+		}
 	}
 	if pw, ok := s.transcripts.(transcriptPathWatcher); ok {
 		for _, sess := range listed {
@@ -679,14 +720,10 @@ func (s *Server) collectTranscriptEvents(listed []domain.Session, w *transcriptW
 	for k, files := range watched {
 		var marks map[trFileKey]trStamp
 		var rev int64
-		for _, path := range files {
-			info, err := os.Stat(path)
-			if err != nil {
-				continue
-			}
-			fk := trFileKey{reader: k, path: path}
+		for _, o := range observeTranscript(stamped[k], files) {
+			fk := trFileKey{reader: k, path: o.path}
 			visited[fk] = struct{}{}
-			st := trStamp{size: info.Size(), mtime: info.ModTime()}
+			st := o.st
 			prev, known := w.seen[fk]
 			if !known {
 				w.seen[fk] = st

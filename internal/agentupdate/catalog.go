@@ -105,7 +105,10 @@ type Entry struct {
 	VersionFile string
 	Latest      LatestSource
 	// Update is the agent's own update command.
-	Update        Command
+	Update Command
+	// AllowScripts lets npm run the package's own install script, which npm
+	// 12 blocks by default. Only packages that need it, by name.
+	AllowScripts  bool
 	rules         []pathRule
 	defaultMethod Method
 }
@@ -262,6 +265,8 @@ var catalog = []Entry{
 		GuardEnv: map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"},
 		Latest:   LatestSource{Kind: LatestNPM, Package: "@opencode/cli"},
 		Update:   cmd("npm", "install", "-g", "@opencode/cli@latest"),
+		// The postinstall script places the platform binary.
+		AllowScripts: true,
 	},
 	{
 		Agent:   "deepcode",

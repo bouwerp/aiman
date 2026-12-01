@@ -88,7 +88,7 @@ func (f *fakeBoot) run(start string) (out string, keys []string) {
 	}
 	for state, screen := range f.screen {
 		write(state+".full.json", captureJSON(t, screen), 0o644)
-		write(state+".tail.json", captureJSON(t, tailRows(screen, infraAgent.UpdateDialogTailLines)), 0o644)
+		write(state+".tail.json", captureJSON(t, tailRows(screen)), 0o644)
 	}
 	for k, v := range f.next {
 		state, key, _ := strings.Cut(k, "/")
@@ -110,9 +110,11 @@ func (f *fakeBoot) run(start string) (out string, keys []string) {
 	return string(raw), keys
 }
 
-// tailRows mirrors the server's capture --lines N: trailing blank rows are
-// already gone from a rendered screen, then the last N rows are kept.
-func tailRows(screen string, n int) string {
+// tailRows mirrors the server's capture --lines N with N the dialog tail
+// (UpdateDialogTailLines): trailing blank rows are already gone from a
+// rendered screen, then the last N rows are kept.
+func tailRows(screen string) string {
+	n := infraAgent.UpdateDialogTailLines
 	rows := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	if len(rows) > n {
 		rows = rows[len(rows)-n:]
@@ -267,11 +269,10 @@ func TestUpdateDialogPatternsWithGrep(t *testing.T) {
 		}
 		live := bootFixture(t, c.live)
 		gone := bootFixture(t, c.gone)
-		n := infraAgent.UpdateDialogTailLines
-		if !grep(d.Re, captureJSON(t, tailRows(live, n))) {
+		if !grep(d.Re, captureJSON(t, tailRows(live))) {
 			t.Errorf("%s: grep -E %q misses the live dialog", c.live, d.Re)
 		}
-		if grep(d.Re, captureJSON(t, tailRows(gone, n))) {
+		if grep(d.Re, captureJSON(t, tailRows(gone))) {
 			t.Errorf("%s: grep -E %q matches the screen after esc", c.gone, d.Re)
 		}
 		for _, other := range infraAgent.UpdateDialogs {
