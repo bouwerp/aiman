@@ -131,10 +131,30 @@ func TestArtifactRPC(t *testing.T) {
 		t.Fatalf("list %+v", list)
 	}
 
-	// Share is the operator's.
-	resp = rpc(t, srv, "s1", "artifact.share", map[string]any{"id": id, "emails": []string{"a@b.com"}})
+	// The owning session shares and unshares its own artifact.
+	var share struct {
+		Share artifact.ShareList `json:"share"`
+	}
+	rpcOK(t, srv, "s1", "artifact.share", map[string]any{"id": id, "emails": []string{"A@b.com"}}, &share)
+	if len(share.Share.Emails) != 1 || share.Share.Emails[0] != "a@b.com" {
+		t.Fatalf("session share: %+v", share)
+	}
+	rpcOK(t, srv, "s1", "artifact.unshare", map[string]any{"id": id, "all": true}, &share)
+	if len(share.Share.Emails) != 0 {
+		t.Fatalf("session unshare: %+v", share)
+	}
+	// Another session may not, and delete stays the operator's.
+	s2 := todoSession("s2")
+	if err := srv.repo.Save(context.Background(), &s2); err != nil {
+		t.Fatal(err)
+	}
+	resp = rpc(t, srv, "s2", "artifact.share", map[string]any{"id": id, "emails": []string{"a@b.com"}})
+	if resp.Error == nil || resp.Error.Code != CodeSessionScope {
+		t.Fatalf("other session share: %+v", resp.Error)
+	}
+	resp = rpc(t, srv, "s1", "artifact.delete", map[string]any{"id": id})
 	if resp.Error == nil || resp.Error.Code != CodeNeedsOperator {
-		t.Fatalf("session share: %+v", resp.Error)
+		t.Fatalf("session delete: %+v", resp.Error)
 	}
 }
 

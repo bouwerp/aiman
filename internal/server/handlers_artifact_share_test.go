@@ -28,8 +28,8 @@ func TestArtifactShareLedgerHoldsNoAddresses(t *testing.T) {
 	}
 	rpcOK(t, srv, "s1", "artifact.publish", map[string]any{"page": "report/index.html"}, &pub)
 	id := pub.Artifact.ID
-	if resp := rpc(t, srv, "s1", "artifact.share", map[string]any{"id": id, "emails": []string{"x@y.z"}}); resp.Error == nil || resp.Error.Code != CodeNeedsOperator {
-		t.Fatalf("session share: %+v", resp.Error)
+	if resp := rpc(t, srv, "s1", "artifact.delete", map[string]any{"id": id}); resp.Error == nil || resp.Error.Code != CodeNeedsOperator {
+		t.Fatalf("session delete: %+v", resp.Error)
 	}
 	rpcOK(t, srv, "", "artifact.share", map[string]any{"id": id, "emails": []string{"lead@partner.com", " "}, "domains": []string{"partner.com"}}, nil)
 	rpcOK(t, srv, "", "artifact.unshare", map[string]any{"id": id, "emails": []string{"lead@partner.com"}}, nil)

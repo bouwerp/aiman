@@ -16,7 +16,7 @@ classDef removed stroke-dasharray:4,fill:#f9d0d0
 - Hosting: Cloudflare Worker + private R2 bucket on `aiman.fyi`.
 - Sign-in: Cloudflare Access with Google. The Worker decides who sees which artifact.
 - Isolation: each page runs in a CSP sandbox (opaque origin).
-- Sessions publish privately. Only the operator shares, unshares, deletes.
+- Sessions publish privately. The operator, or the owning session, shares and unshares; only the operator deletes.
 - Cost: $0 on free plans (under 50 viewers).
 
 ## The problem
@@ -61,8 +61,8 @@ flowchart LR
 ```text
 aiman artifact publish page.html [--file p=src …] [--title T] [--theme plex] [--id ID] [--expect-version N]
 aiman artifact list | get <id>
-aiman artifact share <id> --email a@x.com | --domain x.com      # operator
-aiman artifact unshare <id> [--email …] [--domain …] [--all]     # operator
+aiman artifact share <id> --email a@x.com | --domain x.com      # owner or operator
+aiman artifact unshare <id> [--email …] [--domain …] [--all]     # owner or operator
 aiman artifact delete <id>                                       # operator
 aiman artifact setup                                             # operator, once
 ```
@@ -103,7 +103,7 @@ flowchart LR
     S10 --> S9 --> S8
 ```
 
-- **S1–S3**: publish, list, get for any session; share, unshare, delete, setup are `needs_operator`.
+- **S1–S3**: publish, list, get for any session; share and unshare for the operator or a session that may write the artifact; delete and setup are `needs_operator`.
 - **S3**: confines files (any type), assigns versions, records ledger rows.
 - **S4**: minimal S3 client on the existing signer. No new dependency.
 - **S5**: source of truth for ids, versions, share lists.
@@ -262,7 +262,7 @@ flowchart LR
 3. Operator opens the link, signs in with Google, sees v1 (view flow 1–9).
 4. Agent republishes with `--id k3x9… --expect-version 1` → v2; `/v/1/` still serves v1.
 5. Operator: `aiman artifact share k3x9… --email lead@partner.com` → `meta.json` updated; partner sees this page only.
-6. A session running `share` gets `needs_operator`.
+6. The owning session may run `share`; another session gets `session_scope`, and `delete` from any session gets `needs_operator`.
 
 ## Alternatives considered
 
@@ -294,7 +294,7 @@ flowchart LR
 | Which zone | question | `aiman.fyi` | Operator registered it |
 | Paths vs subdomains | question | paths + sandbox | Operator: "yes" |
 | Google vs Workspace | question | plain Google | Operator choice |
-| Who shares | question | operator only | Operator choice |
+| Who shares | question | operator, or a session that may write the artifact (2026-12-01); delete stays the operator's | Operator choice |
 | Outside scripts | question | CDN list | Operator: "A fixed CDN list" |
 | Styles like Claude's artifacts | question | theme kit | Operator request |
 | Diagrams fit width | question | fit + click to enlarge | Operator: "must be scaled to fit" |

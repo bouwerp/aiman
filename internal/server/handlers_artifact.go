@@ -63,7 +63,7 @@ func (s *Server) dispatchArtifact(ctx context.Context, req Request) Response {
 	case "artifact.get":
 		return s.handleArtifactGet(ctx, req)
 	case "artifact.share", "artifact.unshare", "artifact.delete":
-		return s.handleArtifactOperator(ctx, req)
+		return s.handleArtifactShare(ctx, req)
 	}
 	return errResp(req.ID, CodeInvalidParams, "unknown method "+req.Method)
 }

@@ -33,8 +33,8 @@ func artifactUsage() error {
                          [--id ID] [--expect-version N] [--session NAME]
   aiman artifact list
   aiman artifact get <id>
-  aiman artifact share <id> [--email E ...] [--domain D ...]            (operator)
-  aiman artifact unshare <id> [--email E ...] [--domain D ...] [--all]  (operator)
+  aiman artifact share <id> [--email E ...] [--domain D ...]            (owner or operator)
+  aiman artifact unshare <id> [--email E ...] [--domain D ...] [--all]  (owner or operator)
   aiman artifact delete <id>                                            (operator)
   aiman artifact setup [--account ID] [--zone Z] [--host H] [--bucket B] [--team T]
                        [--idp ID] [--owner EMAIL ...] [--viewer EMAIL ...]

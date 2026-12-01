@@ -8,12 +8,19 @@ import (
 	"github.com/bouwerp/aiman/internal/domain"
 )
 
-// handleArtifactOperator answers share, unshare and delete, which only the
-// operator may call. Each success records a row on domain.ArtifactsLedger:
-// counts only, never the addresses.
-func (s *Server) handleArtifactOperator(ctx context.Context, req Request) Response {
-	if s.isSessionCall(ctx, req) {
+// handleArtifactShare answers share, unshare and delete. Delete is the
+// operator's. A session may share or unshare an artifact it may write (its
+// own or a descendant's); Cloudflare Access still admits only the viewers set
+// at setup, so a share cannot reach anyone outside them. Each success records
+// a row on domain.ArtifactsLedger: counts only, never the addresses.
+func (s *Server) handleArtifactShare(ctx context.Context, req Request) Response {
+	scope, isSession := s.sessionScopeOf(ctx, req)
+	if isSession && (req.Method == "artifact.delete" || scope.caller == "") {
 		return errResp(req.ID, CodeNeedsOperator, req.Method+" is the operator's")
+	}
+	actor := domain.EventActorUser
+	if isSession {
+		actor = domain.EventActorAgent
 	}
 	if s.artifacts == nil {
 		return errResp(req.ID, CodeUnavailable, "artifact publishing is not configured on this host")
@@ -54,12 +61,12 @@ func (s *Server) handleArtifactOperator(ctx context.Context, req Request) Respon
 		}
 		remove, all, action = list, p.All, "unshare"
 	}
-	m, err := s.artifacts.Share(ctx, p.ID, add, remove, all)
+	m, err := s.artifacts.Share(ctx, p.ID, scope.caller, add, remove, all)
 	if err != nil {
 		return artifactErr(req.ID, err)
 	}
-	s.appendEvent(ctx, domain.ArtifactsLedger, domain.EventActorUser, domain.EventArtifactShared, map[string]any{
-		"id": p.ID, "action": action, "all": all,
+	s.appendEvent(ctx, domain.ArtifactsLedger, actor, domain.EventArtifactShared, map[string]any{
+		"id": p.ID, "action": action, "all": all, "session": scope.caller,
 		"changed_emails": len(list.Emails), "changed_domains": len(list.Domains),
 		"emails": len(m.Share.Emails), "domains": len(m.Share.Domains),
 	})
