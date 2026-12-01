@@ -2324,7 +2324,8 @@ components:
           type: array
           items:
             type: object
-            additionalProperties: true
+            allOf:
+              - $ref: '#/components/schemas/LocalModelEndpoint'
     LocalModelResult:
       type: object
       description: >
@@ -2341,7 +2342,77 @@ components:
           const: local_model
         endpoint:
           type: object
-          additionalProperties: true
+          allOf:
+            - $ref: '#/components/schemas/LocalModelEndpoint'
+    LocalModelEntry:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        context:
+          type: integer
+        output:
+          type: integer
+    LocalModelEndpoint:
+      type: object
+      description: >
+        One local OpenAI-compatible endpoint the host owns, plus its runtime
+        apply status.
+      required: [id, name, base_url, kind, source, enabled, lean, reachable, provider, applied]
+      properties:
+        id:
+          type: string
+          description: Stable id; the provider key is aiman-<id>.
+        name:
+          type: string
+        base_url:
+          type: string
+        kind:
+          type: string
+          enum: [llamacpp, ollama, lmstudio, vllm, openai]
+        source:
+          type: string
+          enum: [detected, manual, imported]
+        enabled:
+          type: boolean
+        lean:
+          type: boolean
+        key_ref:
+          type: string
+          description: Name of a host secret. Host-only; devices cannot set it.
+        models:
+          type: array
+          description: Operator override of the model list.
+          items:
+            $ref: '#/components/schemas/LocalModelEntry'
+        observed:
+          type: array
+          description: Models seen at the last good discovery.
+          items:
+            $ref: '#/components/schemas/LocalModelEntry'
+        reachable:
+          type: boolean
+        provider:
+          type: string
+          description: aiman-<id>.
+        applied:
+          type: object
+          required: [ok, at]
+          properties:
+            ok:
+              type: boolean
+            error:
+              type: string
+            at:
+              type: string
+              format: date-time
+            conflicts:
+              type: array
+              items:
+                type: string
     LocalModelsRemovedResult:
       type: object
       description: >

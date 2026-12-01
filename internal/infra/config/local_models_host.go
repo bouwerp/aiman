@@ -22,17 +22,17 @@ var ErrInvalidURL = errors.New("invalid local model URL")
 
 // HostEndpoint is one local OpenAI-compatible endpoint the host owns.
 type HostEndpoint struct {
-	ID        string            `yaml:"id"`       // stable; provider key "aiman-"+ID
-	Name      string            `yaml:"name"`     // display, renamable
-	BaseURL   string            `yaml:"base_url"` // canonical
-	Kind      string            `yaml:"kind"`     // llamacpp | ollama | lmstudio | vllm | openai
-	Source    string            `yaml:"source"`   // detected | manual | imported
-	Enabled   bool              `yaml:"enabled"`
-	Lean      bool              `yaml:"lean"`
-	KeyRef    string            `yaml:"key_ref,omitempty"`
-	Models    []LocalModelEntry `yaml:"models,omitempty"`   // operator override
-	Observed  []LocalModelEntry `yaml:"observed,omitempty"` // last good discovery
-	Reachable bool              `yaml:"reachable"`
+	ID        string            `yaml:"id" json:"id"`             // stable; provider key "aiman-"+ID
+	Name      string            `yaml:"name" json:"name"`         // display, renamable
+	BaseURL   string            `yaml:"base_url" json:"base_url"` // canonical
+	Kind      string            `yaml:"kind" json:"kind"`         // llamacpp | ollama | lmstudio | vllm | openai
+	Source    string            `yaml:"source" json:"source"`     // detected | manual | imported
+	Enabled   bool              `yaml:"enabled" json:"enabled"`
+	Lean      bool              `yaml:"lean" json:"lean"`
+	KeyRef    string            `yaml:"key_ref,omitempty" json:"key_ref,omitempty"`
+	Models    []LocalModelEntry `yaml:"models,omitempty" json:"models,omitempty"`     // operator override
+	Observed  []LocalModelEntry `yaml:"observed,omitempty" json:"observed,omitempty"` // last good discovery
+	Reachable bool              `yaml:"reachable" json:"reachable"`
 }
 
 // HostLocalModels is the on-disk host store for local model endpoints.
