@@ -130,6 +130,14 @@ var UpdateDialogs = []UpdateDialog{
 	// quit". Both keys accept the replacement. Only the hint row identifies it:
 	// a transcript can say "no longer available", and steering holds on a match.
 	{Agent: "codex", Re: `enter/esc continue`, Key: "esc"},
+	// OpenCode 2 opens a "What's new in X" highlights modal on the first
+	// start after an upgrade (tui/highlights.json holds an older version). It
+	// draws over the home screen, so the composer shows through beside it and
+	// the boot wait would take it for ready. Esc closes it; enter does too, but
+	// esc is the key its header names. The title row can sit above the bottom
+	// UpdateDialogTailLines rows, so the rule keys on the footer: a right-
+	// aligned "ok enter" action after a long run of spaces.
+	{Agent: "opencode", Re: `[ ]{8,}ok enter`, Key: "esc"},
 }
 
 // UpdateDialogTailLines is how many rows at the bottom of a rendered screen
