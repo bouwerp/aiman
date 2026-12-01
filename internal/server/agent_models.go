@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -161,11 +163,15 @@ type modelSeer interface {
 //     LaunchCatalog while a listing runs;
 //   - Claude: its aliases, then the versioned ids its transcripts on this
 //     host used in the last 30 days, newest first;
+//   - Qwen: the ids in ~/.qwen/settings.json modelProviders, read on every
+//     call; none when the file is missing or unreadable;
 //   - any other agent: LaunchCatalog.
 func (s *Server) agentModelIDs(ctx context.Context, command string) []string {
 	base := agent.BaseOf(command)
 	static := agent.LaunchCatalogFor(base).Models
 	switch {
+	case base == "qwen":
+		return qwenSettingsModels()
 	case base == "claude":
 		ids := slices.Clone(static)
 		if seer, ok := s.reporter.(modelSeer); ok {
@@ -190,4 +196,40 @@ func (s *Server) agentModelIDs(ctx context.Context, command string) []string {
 		}
 	}
 	return static
+}
+
+// qwenSettingsModels lists the model ids under modelProviders in
+// ~/.qwen/settings.json (every provider group, sorted by group). It never
+// returns nil, so the answer encodes as an empty list.
+func qwenSettingsModels() []string {
+	ids := []string{}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ids
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".qwen", "settings.json")) //nolint:gosec // G304: fixed path under the user's home
+	if err != nil {
+		return ids
+	}
+	var settings struct {
+		ModelProviders map[string][]struct {
+			ID string `json:"id"`
+		} `json:"modelProviders"`
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		return ids
+	}
+	groups := make([]string, 0, len(settings.ModelProviders))
+	for g := range settings.ModelProviders {
+		groups = append(groups, g)
+	}
+	slices.Sort(groups)
+	for _, g := range groups {
+		for _, m := range settings.ModelProviders[g] {
+			if m.ID != "" && !slices.Contains(ids, m.ID) {
+				ids = append(ids, m.ID)
+			}
+		}
+	}
+	return ids
 }
