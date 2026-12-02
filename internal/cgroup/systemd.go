@@ -50,6 +50,13 @@ type Systemd struct {
 	// /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service.
 	Root string
 	run  Runner
+
+	// Seams for reapLeftovers; nil reads /proc and the cgroup tree.
+	procsFn  func(dir string) []int
+	holderFn func(pid int) bool
+	killFn   func(pid int) error
+	now      func() time.Time
+	sleepFn  func(time.Duration)
 }
 
 // Probe returns a Systemd when this is Linux, systemd-run is on PATH and the
@@ -147,11 +154,16 @@ func RunArgv(id string, l Limits) []string {
 
 // Launch says how to put a new holder in the session id's scope: the
 // command prefix that starts it in a fresh scope, or, when the scope still
-// exists (a restart whose old processes linger, or a second terminal of the
-// same session), the directory the holder joins, with the limits applied to
-// the running scope. It implements ptyruntime.Scoper.
+// exists (a second terminal of the same session), the directory the holder
+// joins, with the limits applied to the running scope. A scope with no
+// holder left in it (a restart whose old agent's jobs linger) has those
+// processes killed first, and is started fresh once systemd has dropped it.
+// It implements ptyruntime.Scoper.
 func (s *Systemd) Launch(id string, l Limits) (prefix []string, join string) {
 	if !s.Active(id) {
+		return RunArgv(id, l), ""
+	}
+	if s.reapLeftovers(id) && !s.Active(id) {
 		return RunArgv(id, l), ""
 	}
 	if err := s.SetLimits(context.Background(), id, l); err != nil {
