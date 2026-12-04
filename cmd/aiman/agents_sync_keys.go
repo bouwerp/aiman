@@ -16,7 +16,8 @@ import (
 	"github.com/bouwerp/aiman/internal/sharedkeys"
 )
 
-// syncKeysTimeout bounds one sync: the OpenCode launcher waits for it.
+// syncKeysTimeout bounds one sync: the OpenCode and FreeHand launchers wait
+// for it.
 const syncKeysTimeout = 30 * time.Second
 
 // runAgentsLocal runs the `aiman agents` subcommands that work on this host's
@@ -34,18 +35,26 @@ func runAgentsLocal(args []string, out io.Writer) (handled bool, err error) {
 	return false, nil
 }
 
-// runAgentsSyncKeys is `aiman agents sync-keys --agent opencode [--json]`:
-// Pi's Anthropic key into OpenCode's store. It prints only the counts.
+// syncKeysTargets maps --agent to the sync that copies keys into it.
+var syncKeysTargets = map[string]func(context.Context, string, sharedkeys.Runner) (sharedkeys.Summary, error){
+	"opencode": sharedkeys.Sync,
+	"freehand": sharedkeys.SyncFreehand,
+}
+
+// runAgentsSyncKeys is `aiman agents sync-keys --agent opencode|freehand
+// [--json]`: Pi's Anthropic key into that agent's store. It prints only the
+// counts.
 func runAgentsSyncKeys(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("agents sync-keys", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	agentName := fs.String("agent", "", "agent to copy keys into (opencode)")
+	agentName := fs.String("agent", "", "agent to copy keys into (opencode or freehand)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args); err != nil {
 		return errUsage
 	}
-	if *agentName != "opencode" || fs.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "Usage: aiman agents sync-keys --agent opencode [--json]")
+	sync, ok := syncKeysTargets[*agentName]
+	if !ok || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "Usage: aiman agents sync-keys --agent opencode|freehand [--json]")
 		return errUsage
 	}
 	home, err := os.UserHomeDir()
@@ -54,7 +63,7 @@ func runAgentsSyncKeys(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncKeysTimeout)
 	defer cancel()
-	sum, err := sharedkeys.Sync(ctx, home, execRunner{})
+	sum, err := sync(ctx, home, execRunner{})
 	if err != nil {
 		return err
 	}
@@ -93,7 +102,7 @@ func (execRunner) Run(ctx context.Context, stdin string, argv ...string) (string
 	if len(argv) == 0 {
 		return "", errors.New("empty command")
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: argv is one of sharedkeys' fixed opencode commands
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: argv is one of sharedkeys' fixed opencode and freehand commands
 	cmd.Stdin = strings.NewReader(stdin)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf

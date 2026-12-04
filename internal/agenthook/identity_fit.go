@@ -39,6 +39,8 @@ func NativeVendorFitsCommand(command, vendor string) bool {
 
 func nativePathVendor(path string) string {
 	switch {
+	case strings.Contains(path, "/.freehand/"):
+		return "freehand"
 	case strings.Contains(path, "/.claude/") || strings.HasSuffix(path, "/.claude"):
 		return "claude"
 	case strings.Contains(path, "/.codex/") || strings.HasSuffix(path, "/.codex"):
@@ -70,6 +72,8 @@ func nativeCommandVendor(base string) string {
 	switch {
 	case base == "qwen":
 		return "qwen"
+	case isFreehandBase(base):
+		return "freehand"
 	case isOpenCodeBase(base):
 		return "opencode"
 	case strings.Contains(base, "claude"):

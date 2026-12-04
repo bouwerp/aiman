@@ -11,7 +11,7 @@ import (
 	"github.com/bouwerp/aiman/internal/server"
 )
 
-const agentsUsage = "Usage: aiman agents status [--json] [--refresh]\n       aiman agents models <command> [--json] [--refresh]\n       aiman agents update <command>|--all [--json]\n       aiman agents sync-keys --agent opencode [--json]\n"
+const agentsUsage = "Usage: aiman agents status [--json] [--refresh]\n       aiman agents models <command> [--json] [--refresh]\n       aiman agents update <command>|--all [--json]\n       aiman agents sync-keys --agent opencode|freehand [--json]\n"
 
 // agentsCall is one parsed `aiman agents` invocation.
 type agentsCall struct {
