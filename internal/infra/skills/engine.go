@@ -292,6 +292,14 @@ func (e *Engine) PrepareSession(ctx context.Context, remote domain.RemoteExecuto
 		}
 		result = bareSession(agenthook.OpenCodeCommand(agent.Command))
 
+	case name == "freehand" || baseCommand == "freehand" || strings.Contains(baseCommand, "freehand-launch.sh"):
+		// The launcher syncs Pi's Anthropic key and adds --provider
+		// anthropic. Resume is the default --resume <id>.
+		if err = InstallFreehandLauncher(ctx, remote); err != nil {
+			return domain.PreparedSession{}, err
+		}
+		result = bareSession(agenthook.FreehandCommand(agent.Command))
+
 	case name == "deep code" || baseCommand == "deepcode":
 		// Deep Code rejects unknown flags. The launcher reports the session
 		// index; model and effort are env prefixes applied below. The script
