@@ -1,6 +1,8 @@
 # ART-STYLE: One page style for every aiman artifact and design page
 
-**Rev 6** · project · in review · task: "make the attached page style the standard for every aiman artifact and design page"; rev 2 adds "settings editable from the TUI (stored on the server) for default sharing of artifacts, domains and emails"; rev 4 adds "hand-drawing graphs with SVG, as mermaid's graphs don't allow custom legends/marks" · references: [Sleeve A Liquidity Bot](https://claude.ai/artifact/RCLfrAZD41WK3UJYyv4kSU), [CI-PERF design](https://aiman.fyi/a/etb6nlrovmamforpqxla/)
+**Rev:** 7 · **Size:** project · **Status:** as built
+
+Task: "make the attached page style the standard for every aiman artifact and design page"; rev 2 adds "settings editable from the TUI (stored on the server) for default sharing of artifacts, domains and emails"; rev 4 adds "hand-drawing graphs with SVG, as mermaid's graphs don't allow custom legends/marks" · references: [Sleeve A Liquidity Bot](https://claude.ai/artifact/RCLfrAZD41WK3UJYyv4kSU), [CI-PERF design](https://aiman.fyi/a/etb6nlrovmamforpqxla/)
 
 > Green = new · amber = changed · red = removed or risk
 
@@ -316,3 +318,18 @@ K, D, S share the style contract; P, U share the defaults contract. Groups 1 run
 4. The skill states the style once, in ASD-STE100, and every page section points to it.
 5. Delta colours keep their meaning; concern colours are separate.
 6. Each host keeps default share emails and domains in `artifacts.yaml`. The operator edits them in the TUI; new artifacts start shared with them unless `--private`. Access still admits only setup's viewers.
+
+## Deviations from the approved design
+
+| # | Deviation | Why |
+|---|---|---|
+| 1 | K and G ran as one child (`kit-style`). | The style test page holds a `kit-chart`, so K could not pass alone. |
+| 2 | The kit renders Mermaid off the page with `mermaid.render()`. | `mermaid.run()` lays out inside the `pre`, which broke the fit checks. |
+| 3 | `.c1`-`.c5`, `.new`, `.chg`, `.del`, `.acc` set the inherited properties `--k` and `--ks`. | One rule colours boxes, lines, legend swatches and chips. A plain chip inside such an element takes its colour. |
+| 4 | Plex dark `--c4` is `#b8a090`. Each mode uses one concern set for all 3 themes. | The first value was too close to grotesk dark `--del`. |
+| 5 | Chart bands are `{from, to, label?}`. The figure keeps its `figcaption` and `ol.notes` after the chart. `.val` shows the value as written. | Fixed by the acceptance tests; the design did not settle them. |
+| 6 | The colour distance test applies to the concern colour (stroke), not the soft fill. | Soft tints cannot be 40 apart; the reference's own are 10-15 apart. |
+| 7 | The kit tests share `testlib.mjs`, which also finds Playwright in the working directory. | ESM ignores `NODE_PATH`, so the old kit test always skipped. |
+| 8 | U was built in this session, not as a child. With more than one remote the page shows a remote list first. | Small piece; the remote pick was not in the design. |
+| 9 | Review briefs get the defaults through `design.publish`, the same switch. | A review brief is a design publish with key `pr-<n>`. |
+

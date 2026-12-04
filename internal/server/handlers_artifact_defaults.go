@@ -9,11 +9,6 @@ import (
 	"github.com/bouwerp/aiman/internal/infra/config"
 )
 
-// eventArtifactDefaultsSet records an operator change of the host's default
-// share list on domain.ArtifactsLedger: counts and the switch, never the
-// addresses.
-const eventArtifactDefaultsSet domain.EventKind = "artifact.defaults_set"
-
 // ArtifactDefaultsNote is the Access limit every defaults answer carries: a
 // stored default signs nobody in.
 const ArtifactDefaultsNote = "Cloudflare Access admits only the viewers set at setup. " +
@@ -120,7 +115,7 @@ func (s *Server) handleArtifactDefaults(ctx context.Context, req Request) Respon
 	if err != nil {
 		return errResp(req.ID, CodeUnavailable, err.Error())
 	}
-	s.appendEvent(ctx, domain.ArtifactsLedger, domain.EventActorUser, eventArtifactDefaultsSet, map[string]any{
+	s.appendEvent(ctx, domain.ArtifactsLedger, domain.EventActorUser, domain.EventArtifactDefaultsSet, map[string]any{
 		"set_emails": p.Emails != nil, "set_domains": p.Domains != nil, "set_design_pages": p.DesignPages != nil,
 		"emails": len(a.ShareEmails), "domains": len(a.ShareDomains), "design_pages": a.DesignPagesShared(),
 	})

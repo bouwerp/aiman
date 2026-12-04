@@ -50,6 +50,9 @@ const (
 	EventArtifactShared EventKind = "artifact.shared"
 	// EventArtifactDeleted records an operator delete: id.
 	EventArtifactDeleted EventKind = "artifact.deleted"
+	// EventArtifactDefaultsSet records an operator change of the host's
+	// default share list: counts and the switch, never the addresses.
+	EventArtifactDefaultsSet EventKind = "artifact.defaults_set"
 	// EventConsultFinished records a consult's report on its parent's ledger:
 	// objection counts by severity and the verdict.
 	EventConsultFinished EventKind = "consult.finished"
