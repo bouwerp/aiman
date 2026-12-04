@@ -282,6 +282,12 @@ var catalog = []Entry{
 		Update:        cmd("ageni", "update"),
 		defaultMethod: MethodStandalone,
 	},
+	{
+		Agent:   "freehand",
+		Package: "freehand-ai",
+		Latest:  LatestSource{Kind: LatestHTTPJSON, URL: "https://pypi.org/pypi/freehand-ai/json", Fields: []string{"info.version"}},
+		Update:  cmd("freehand", "update"),
+	},
 }
 
 // Catalog returns a copy of every supported agent.
