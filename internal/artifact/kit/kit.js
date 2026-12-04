@@ -1,5 +1,5 @@
-// aiman artifact kit: themes mermaid from the page's CSS tokens, draws legends,
-// wraps tables, and adds a theme switcher. Load as a module after the content.
+// aiman artifact kit: themes mermaid from the page's CSS tokens, draws data charts and legends,
+// wraps tables, and adds a theme switcher. Load after the content.
 // A sandboxed artifact has no storage, so the switcher does not persist.
 // Classic script (a sandboxed page cannot load a same-host module: no CORS).
 // It runs on DOMContentLoaded unless <html data-kit-auto="off">; window.aimanKit.init(scope) runs it by hand.
@@ -67,7 +67,38 @@ function mermaidTheme() {
     activationBorderColor: t("accent"),
     sequenceNumberColor: t("surface"),
     classText: t("fg"),
+    xyChart: xyTheme(TOKENS.slice(0, 5)),
   };
+}
+
+// Series tokens a chart may name, and the xychart colours for a list of them.
+const TOKENS = ["c1", "c2", "c3", "c4", "c5", "new", "chg", "del"];
+function xyTheme(series) {
+  const m = token("muted");
+  return {
+    backgroundColor: token("surface"), titleColor: token("fg"),
+    xAxisLabelColor: m, xAxisTitleColor: m, xAxisTickColor: m, xAxisLineColor: m,
+    yAxisLabelColor: m, yAxisTitleColor: m, yAxisTickColor: m, yAxisLineColor: m,
+    plotColorPalette: series.map((s) => token(s)).join(","),
+  };
+}
+
+// "%% series: today:del | proposed:new" in an xychart names each series and its token.
+function xySeries(src) {
+  if (!/^\s*xychart/m.test(src)) return null;
+  const m = src.match(/^\s*%%\s*series:(.*)$/m);
+  if (!m) return null;
+  return m[1].split("|").map((p) => {
+    const i = p.lastIndexOf(":");
+    const tk = p.slice(i + 1).trim();
+    return { name: (i < 0 ? p : p.slice(0, i)).trim(), token: TOKENS.includes(tk) ? tk : "" };
+  }).filter((x) => x.name);
+}
+
+// An %%{init}%% plotColorPalette in the source wins over the series tokens.
+function initPalette(src) {
+  const m = src.match(/plotColorPalette["']?\s*:\s*["']([^"']+)["']/);
+  return m ? m[1].split(",").map((x) => x.trim()) : null;
 }
 
 // The design template's delta classes and sequence rects are fixed colours in
@@ -78,6 +109,11 @@ function themeSource(src) {
     changed: `fill:${token("chg-soft")},stroke:${token("chg")},color:${token("fg")},stroke-width:1.6px`,
     removed: `fill:${token("del-soft")},stroke:${token("del")},color:${token("fg")},stroke-width:1.6px,stroke-dasharray:5 4`,
   };
+  const ser = xySeries(src);
+  if (ser && !initPalette(src)) {
+    const pal = ser.map((x, i) => x.token || TOKENS[i % 5]);
+    src = `%%{init: ${JSON.stringify({ themeVariables: { xyChart: xyTheme(pal) } })}}%%\n` + src;
+  }
   return src
     .replace(/^(\s*)classDef (new|changed|removed)\b.*$/gm, (_, ind, n) => `${ind}classDef ${n} ${cls[n]}`)
     .replace(/rect rgb\(212,\s*247,\s*212\)/g, `rect ${hexToRgb(token("new-soft"))}`)
@@ -107,16 +143,20 @@ async function renderOnce() {
     class: { useMaxWidth: true }, sequence: { useMaxWidth: true, wrap: true }, state: { useMaxWidth: true },
     er: { useMaxWidth: true },
   });
+  // render() builds each diagram off the page; the finished svg replaces the block in one step,
+  // so the block never holds a half-built svg (run() lays out inside the block).
   for (const b of blocks) {
-    b.el.removeAttribute("data-processed");
-    b.el.textContent = themeSource(b.src);
-  }
-  try {
-    await mermaidMod.run({ nodes: blocks.map((b) => b.el) });
-  } catch (e) {
-    console.warn("mermaid", e);
+    try {
+      const { svg, bindFunctions } = await mermaidMod.render("kit-mermaid-" + ++renders, themeSource(b.src));
+      b.el.innerHTML = svg;
+      bindFunctions?.(b.el);
+    } catch (e) {
+      console.warn("mermaid", e);
+      b.el.textContent = "mermaid: " + (e && e.message || e);
+    }
   }
 }
+let renders = 0;
 
 // Click a diagram to see it at the window's width.
 function zoom(scope) {
@@ -157,6 +197,22 @@ function legends(scope) {
   }
 }
 
+// xychart has no legend: draw a line legend under a chart that names its series.
+function xyLegend(b) {
+  const ser = xySeries(b.src);
+  if (!ser || b.legend) return;
+  const pal = initPalette(b.src);
+  b.legend = document.createElement("div");
+  b.legend.className = "legend";
+  ser.forEach((x, i) => {
+    const sp = document.createElement("span");
+    if (pal) { sp.className = "acc"; sp.style.color = pal[i % pal.length]; } else sp.className = x.token || TOKENS[i % 5];
+    sp.textContent = x.name;
+    b.legend.append(sp);
+  });
+  b.el.after(b.legend);
+}
+
 function tables(scope) {
   for (const t of scope.querySelectorAll("table")) {
     if (t.parentElement.classList.contains("scroll")) continue;
@@ -188,6 +244,136 @@ function switcher() {
   document.body.append(box);
 }
 
+// ---- data charts: <figure class="kit-chart"><script type="application/json">{spec}</script></figure>
+// Spec (docs/specs/ART-STYLE.md "Graphs"): type bar (grouped or stack), line or dot; x labels;
+// y {label, min, max}; series [{name, color, values}]; lines [{y, label}]; bands [{from, to, label}];
+// marks [{series, at, mark}]. Draws an svg.d with the chart classes, then a line legend.
+const SVG = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.append(e);
+  return e;
+}
+
+// Round a span to 1, 2, 2.5 or 5 times a power of ten.
+function niceStep(span, n) {
+  const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw);
+}
+
+function checkSpec(s) {
+  if (!s || typeof s !== "object") throw new Error("the spec is not a JSON object");
+  if (!["bar", "line", "dot"].includes(s.type)) throw new Error(`unknown type "${s.type}": use bar, line or dot`);
+  if (!Array.isArray(s.x) || !s.x.length) throw new Error('"x" must be a list of labels');
+  if (!Array.isArray(s.series) || !s.series.length) throw new Error('"series" must be a list');
+  s.series.forEach((se, i) => {
+    if (!se || !Array.isArray(se.values) || se.values.some((v) => typeof v !== "number")) throw new Error(`series ${i}: "values" must be a list of numbers`);
+    if (!TOKENS.includes(se.color)) se.color = TOKENS[i % 5];
+  });
+}
+
+function drawChart(fig, s) {
+  const W = 860, H = 330, L = 64, R = 24, T = 52, B = 46;
+  const n = s.x.length, pw = W - L - R, band = pw / n, yb = H - B;
+  const y = s.y || {}, stack = s.type === "bar" && !!s.stack;
+  const vals = s.series.flatMap((se) => se.values);
+  if (stack) s.x.forEach((_, i) => vals.push(s.series.reduce((a, se) => a + (se.values[i] || 0), 0)));
+  for (const l of s.lines || []) vals.push(+l.y);
+  for (const b of s.bands || []) vals.push(+b.from, +b.to);
+  let lo = y.min ?? (s.type === "bar" ? 0 : Math.min(0, ...vals));
+  let hi = y.max ?? Math.max(...vals);
+  if (!(hi > lo)) hi = lo + 1;
+  const step = niceStep(hi - lo, 5);
+  if (y.max == null) hi = Math.ceil(hi / step) * step;
+  const py = (v) => yb - ((v - lo) / (hi - lo)) * (yb - T);
+  const cx = (i) => L + band * (i + 0.5);
+
+  const svg = el("svg", { class: "d", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": s.title || "chart" });
+  if (s.title) el("text", { class: "ttl", x: 0, y: 18 }, svg, s.title);
+  if (y.label) el("text", { class: "ax", x: 0, y: 38 }, svg, y.label);
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step / 1e6; v += step) {
+    const yy = py(v), t = +v.toFixed(10);
+    if (Math.abs(v - lo) > 1e-9) el("line", { class: "grid", x1: L, x2: W - R, y1: yy, y2: yy }, svg);
+    el("text", { class: "ax", x: L - 8, y: yy + 4, "text-anchor": "end" }, svg, String(t));
+  }
+  for (const b of s.bands || []) {
+    const a = py(Math.max(+b.from, +b.to)), z = py(Math.min(+b.from, +b.to));
+    el("rect", { class: "band", x: L, y: a, width: pw, height: z - a }, svg);
+    if (b.label) el("text", { class: "ann", x: L + 6, y: a + 14 }, svg, b.label);
+  }
+  // top[k][i]: where series k draws category i (centre x, top y), for marks.
+  const top = s.series.map(() => []);
+  if (s.type === "bar") {
+    const gw = band * 0.62, ns = s.series.length, bw = stack ? gw * 0.75 : gw / ns;
+    const acc = s.x.map(() => lo);
+    s.series.forEach((se, k) => {
+      se.values.forEach((v, i) => {
+        if (i >= n) return;
+        const x = stack ? cx(i) - bw / 2 : cx(i) - gw / 2 + k * bw;
+        const from = stack ? acc[i] : lo;
+        const y0 = py(from), y1 = py(stack ? from + v : v);
+        if (stack) acc[i] += v;
+        el("rect", { class: "bar " + se.color, x: x + (stack ? 0 : 1), y: Math.min(y0, y1), width: Math.max(bw - (stack ? 0 : 2), 1), height: Math.abs(y0 - y1) }, svg);
+        top[k][i] = [x + bw / 2, Math.min(y0, y1)];
+        if (!stack) el("text", { class: "val", x: x + bw / 2, y: Math.min(y0, y1) - 5, "text-anchor": "middle" }, svg, String(v));
+      });
+    });
+    if (stack) acc.forEach((v, i) => el("text", { class: "val", x: cx(i), y: py(v) - 5, "text-anchor": "middle" }, svg, String(+v.toFixed(10))));
+  } else {
+    const ns = s.series.length;
+    s.series.forEach((se, k) => {
+      const dx = s.type === "dot" ? (k - (ns - 1) / 2) * 7 : 0;
+      const pts = se.values.slice(0, n).map((v, i) => [cx(i) + dx, py(v)]);
+      if (s.type === "line") el("path", { class: "ln " + se.color, d: pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(2)).join(" "), "stroke-width": 2.2 }, svg);
+      pts.forEach((p, i) => { el("circle", { class: "pt " + se.color, cx: p[0], cy: p[1], r: s.type === "dot" ? 5.5 : 3.5 }, svg); top[k][i] = p; });
+    });
+  }
+  el("line", { class: "ax", x1: L, x2: W - R, y1: py(lo), y2: py(lo) }, svg);
+  s.x.forEach((lab, i) => el("text", { class: "ax", x: cx(i), y: yb + 20, "text-anchor": "middle" }, svg, String(lab)));
+  for (const l of s.lines || []) {
+    const yy = py(+l.y);
+    el("line", { class: "tgt", x1: L, x2: W - R, y1: yy, y2: yy }, svg);
+    if (l.label) el("text", { class: "ann", x: W - R, y: yy - 6, "text-anchor": "end" }, svg, l.label);
+  }
+  for (const m of s.marks || []) {
+    const p = (top[m.series] || [])[m.at];
+    if (!p) continue;
+    const g = el("g", { class: "mk", transform: `translate(${p[0].toFixed(1)} ${(p[1] - (s.type === "bar" ? 26 : 18)).toFixed(1)})` }, svg);
+    el("circle", { r: 11 }, g);
+    el("text", {}, g, String(m.mark));
+  }
+  const lg = document.createElement("div");
+  lg.className = "legend";
+  for (const se of s.series) {
+    const sp = document.createElement("span");
+    sp.className = se.color;
+    sp.textContent = se.name || se.color;
+    lg.append(sp);
+  }
+  return [svg, lg];
+}
+
+function charts(scope) {
+  for (const fig of scope.querySelectorAll("figure.kit-chart:not([data-kit])")) {
+    fig.dataset.kit = "1";
+    const js = fig.querySelector('script[type="application/json"]');
+    let out;
+    try {
+      const s = JSON.parse(js ? js.textContent : "");
+      checkSpec(s);
+      out = drawChart(fig, s);
+    } catch (e) {
+      const p = document.createElement("p");
+      p.className = "kit-chart-error";
+      p.textContent = "chart: " + (e && e.message || e);
+      out = [p];
+    }
+    if (js) js.after(...out); else fig.prepend(...out);
+  }
+}
+
 async function init(scope = document) {
   for (const code of scope.querySelectorAll("pre > code.language-mermaid")) {
     const el = document.createElement("pre");
@@ -200,6 +386,8 @@ async function init(scope = document) {
     el.dataset.kit = "1";
     blocks.push({ el, src: el.textContent });
   }
+  for (const b of blocks) xyLegend(b);
+  charts(scope);
   legends(scope);
   tables(scope);
   zoom(scope);

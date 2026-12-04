@@ -856,6 +856,8 @@ components:
             - artifact.share
             - artifact.unshare
             - artifact.delete
+            - artifact.defaults
+            - artifact.defaults_set
             - local_models.list
             - local_models.detect
             - local_models.add
@@ -3142,9 +3144,11 @@ components:
       type: object
       description: >
         artifact.publish {session?, page, files? [{path?, from}], title?, id?,
-        expect_version?, theme?}: publishes page as index.html (and each file
-        at path, else its path relative to the page's directory) as a new
-        version on aiman.fyi. Every file must resolve, symlinks followed,
+        expect_version?, theme?, private?}: publishes page as index.html (and
+        each file at path, else its path relative to the page's directory) as
+        a new version on aiman.fyi. A new artifact starts shared with the
+        host's default share list (artifact.defaults) unless private; a new
+        version keeps the artifact's own list. Every file must resolve, symlinks followed,
         inside the session's working directory or worktree. Records
         artifact.published. Refusals: artifact_conflict (stale
         expect_version or a concurrent write), invalid_params (a path outside
@@ -3168,6 +3172,45 @@ components:
             url:
               type: string
               description: https://<host>/a/<id>/, the latest version.
+            share:
+              $ref: '#/components/schemas/ArtifactShareList'
+    ArtifactShareList:
+      type: object
+      description: Who besides the owners may view an artifact; lower case.
+      properties:
+        emails:
+          type: array
+          items:
+            type: string
+        domains:
+          type: array
+          items:
+            type: string
+    ArtifactDefaultsResult:
+      type: object
+      description: >
+        artifact.defaults {} (any caller) and artifact.defaults_set {emails?,
+        domains?, design_pages?} (operator only: needs_operator for a
+        session) answer the host's default share list, kept in
+        ~/.aiman/artifacts.yaml (share_emails, share_domains,
+        share_design_pages). In defaults_set a key left out keeps its value
+        and an empty list clears it; a bad email or domain is
+        invalid_params. Each set records artifact.defaults_set (counts,
+        never addresses) on the ledger id artifacts. Defaults apply to new
+        artifacts only, and to new design pages while design_pages is on.
+        note says that Access admits only the viewers set at setup. Off the
+        device allowlist.
+      required: [type, share, design_pages, note]
+      properties:
+        type:
+          type: string
+          const: artifact_defaults
+        share:
+          $ref: '#/components/schemas/ArtifactShareList'
+        design_pages:
+          type: boolean
+        note:
+          type: string
     ArtifactListResult:
       type: object
       description: >

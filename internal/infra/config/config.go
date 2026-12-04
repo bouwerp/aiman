@@ -559,6 +559,30 @@ type ArtifactsConfig struct {
 	// when the host has its R2 key file, else cf_oauth when it has the cf
 	// CLI's config.
 	Auth string `yaml:"auth,omitempty"`
+
+	// ShareEmails and ShareDomains are the host's default share list: serve
+	// copies them into each new artifact unless it is published private.
+	// They are the operator's, changed through artifact.defaults_set.
+	ShareEmails  []string `yaml:"share_emails,omitempty"`
+	ShareDomains []string `yaml:"share_domains,omitempty"`
+	// ShareDesignPages gives design pages (and review briefs) the default
+	// share list too. Nil is on.
+	ShareDesignPages *bool `yaml:"share_design_pages,omitempty"`
+}
+
+// DesignPagesShared reports whether design pages take the default share
+// list; unset is on.
+func (a ArtifactsConfig) DesignPagesShared() bool {
+	return a.ShareDesignPages == nil || *a.ShareDesignPages
+}
+
+// MergeArtifactsSetup is what aiman artifact setup saves: setup's fields over
+// old, keeping old's share defaults, which setup never sets.
+func MergeArtifactsSetup(old, setup ArtifactsConfig) ArtifactsConfig {
+	setup.ShareEmails = old.ShareEmails
+	setup.ShareDomains = old.ShareDomains
+	setup.ShareDesignPages = old.ShareDesignPages
+	return setup
 }
 
 // Configured reports whether host, account and bucket are all set.

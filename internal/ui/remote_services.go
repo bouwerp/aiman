@@ -364,6 +364,8 @@ func (m *Model) routeRemoteServiceMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.routeAgentUpdatesMsg(msg)
 	case localModelsMsg:
 		return m.routeLocalModelsMsg(msg)
+	case artifactDefaultsMsg:
+		return m.routeArtifactDefaultsMsg(msg)
 	case overviewMsg, overviewStartedMsg, overviewStatusMsg:
 		return m.routeOverviewMsg(msg)
 	case feedReadMsg, feedActedMsg, feedPageMsg, feedMemoryMsg:

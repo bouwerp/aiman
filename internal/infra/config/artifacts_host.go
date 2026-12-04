@@ -77,3 +77,34 @@ func SaveHostArtifacts(home string, a ArtifactsConfig) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// HostArtifactsStore reads and changes ~/.aiman/artifacts.yaml under Home.
+// Serve and aiman artifact setup both change the file through Update, so
+// neither loses the other's fields.
+type HostArtifactsStore struct{ Home string }
+
+// Load reads the host file; a missing file is the zero value.
+func (s HostArtifactsStore) Load() (ArtifactsConfig, error) {
+	return LoadHostArtifacts(s.Home)
+}
+
+// Update reads the file, runs fn and writes the result (0600) while it holds
+// the flock ~/.aiman/artifacts.yaml.lock. An error from fn writes nothing.
+func (s HostArtifactsStore) Update(fn func(*ArtifactsConfig) error) (ArtifactsConfig, error) {
+	unlock, err := lockArtifactsFile(HostArtifactsPath(s.Home) + ".lock")
+	if err != nil {
+		return ArtifactsConfig{}, err
+	}
+	defer unlock()
+	a, err := LoadHostArtifacts(s.Home)
+	if err != nil {
+		return ArtifactsConfig{}, err
+	}
+	if err := fn(&a); err != nil {
+		return ArtifactsConfig{}, err
+	}
+	if err := SaveHostArtifacts(s.Home, a); err != nil {
+		return ArtifactsConfig{}, err
+	}
+	return a, nil
+}
