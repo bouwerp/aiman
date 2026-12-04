@@ -265,6 +265,8 @@ func (m *Model) handleHostPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleFeedSettingsUpdate(msg)
 	case viewStateLocalModels:
 		return m.handleLocalModelsUpdate(msg)
+	case viewStateArtifactDefaults:
+		return m.handleArtifactDefaultsUpdate(msg)
 	}
 	return m.handleAgentUpdatesUpdate(msg)
 }
@@ -282,6 +284,8 @@ func (m *Model) renderHostPage() string {
 		return m.renderFeedSettings()
 	case viewStateLocalModels:
 		return m.renderLocalModelsView()
+	case viewStateArtifactDefaults:
+		return m.renderArtifactDefaultsView()
 	}
 	return m.renderAgentUpdatesView()
 }
