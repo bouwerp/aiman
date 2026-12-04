@@ -14,6 +14,7 @@ import (
 	"github.com/bouwerp/aiman/internal/artifact"
 	"github.com/bouwerp/aiman/internal/artifact/kit"
 	"github.com/bouwerp/aiman/internal/infra/config"
+	"github.com/bouwerp/aiman/internal/server"
 )
 
 // cfRESTBase is the Cloudflare API the cf_oauth publisher writes through.
@@ -109,4 +110,10 @@ func cfRefresher(cf, account string) func(ctx context.Context) error {
 		cmd.Stderr = io.Discard
 		return cmd.Run()
 	}
+}
+
+// wireArtifactDefaults gives serve the host's default share list, kept in
+// ~/.aiman/artifacts.yaml under its lock.
+func wireArtifactDefaults(srv *server.Server, home string) {
+	srv.SetArtifactDefaults(config.HostArtifactsStore{Home: home})
 }

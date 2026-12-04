@@ -472,6 +472,7 @@ func runServe() error {
 	} else if artifacts.Configured() {
 		log.Printf("artifacts: publishing off: %s", why)
 	}
+	wireArtifactDefaults(srv, home)
 	srv.SetTranscripts(server.NewTranscriptSource(home))
 
 	childTracker := &coordinator.Tracker{

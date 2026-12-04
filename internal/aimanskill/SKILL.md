@@ -513,16 +513,18 @@ Use `aiman artifact publish` for every page, in every agent. Do not use Claude's
 ```bash
 aiman artifact publish report/index.html --title "Load test" [--file chart.svg] [--file data/x.json=out/x.json] [--theme plex|grotesk|signal]
 aiman artifact publish report/index.html --id ID --expect-version 1
+aiman artifact publish brief/index.html --private
 aiman artifact list
 aiman artifact get ID
 ```
 
 - Give the operator the URL from the result (`https://<host>/a/<id>/`). They sign in with Google. `/a/<id>/v/<n>/` pins one version.
+- A new page starts shared with the host's default share list (the operator sets it with `aiman artifact defaults`). Use `--private` to keep a new page owners-only, for example when it holds something only the operator should read. A new version keeps the artifact's own share list. Design pages take the defaults too, unless the operator turned that off.
 - The page is published as `index.html`. Files must resolve inside your worktree. Any file type is allowed.
 - `--id` adds a version to an artifact you own, or one a session below you owns. `--expect-version N` fails with `artifact_conflict` when another write landed. Re-read, then retry.
 - Limits: 255 files (the kit does not count), 25 MiB each, 64 MiB in all. A path under `kit/` is refused.
-- Share a page you own (or one a session below you owns) when the operator asks: `aiman artifact share ID --email a@x.com` or `--domain x.com`, and `aiman artifact unshare ID --email a@x.com` or `--all`. Only viewers the operator admitted at setup can sign in, so a share with anyone else has no effect; tell the operator. Another session's artifact is `session_scope`.
-- `delete` and `setup` are the operator's. A session gets `needs_operator`. Tell the operator if you need one. `unavailable` means this host has no artifact publishing set up.
+- To widen one page when the operator asks, share a page you own (or one a session below you owns): `aiman artifact share ID --email a@x.com` or `--domain x.com`, and `aiman artifact unshare ID --email a@x.com` or `--all`. Cloudflare Access admits only the viewers the operator gave at setup, so a share or default with anyone else has no effect; tell the operator to run `aiman artifact setup --viewer`. Another session's artifact is `session_scope`.
+- `delete`, `setup` and changes to the defaults are the operator's. A session gets `needs_operator`. Tell the operator if you need one. `unavailable` means this host has no artifact publishing set up.
 
 Page rules (the page runs in a CSP sandbox with an opaque origin):
 
