@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-kit-theme="plex">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>xychart series</title>
+<!-- docs/specs/ART-STYLE.md: "%% series: name:token" colours xychart series and draws a line legend under the chart. -->
+<script>var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.kitTheme = t;</script>
+<link rel="stylesheet" href="kit/theme.css">
+</head>
+<body>
+<main class="kit-page">
+<h1>Kit size per version</h1>
+<p class="lede">Two bar series, coloured by the <code>%% series:</code> line.</p>
+<pre class="mermaid" id="xy">
+xychart-beta
+    %% series: today:del | proposed:new
+    title "Kit size (KB)"
+    x-axis [theme.css, kit.js, total]
+    y-axis "KB" 0 --> 420
+    bar [345, 8, 353]
+    bar [372, 25, 397]
+</pre>
+<p class="meta">Bars overlap in xychart: the second series draws over the first.</p>
+</main>
+<script src="kit/kit.js"></script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-kit-theme="plex">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>kit charts</title>
+<!-- One figure per chart case for chart_test.mjs (docs/specs/ART-STYLE.md piece G). -->
+<script>var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.kitTheme = t;</script>
+<link rel="stylesheet" href="kit/theme.css">
+</head>
+<body>
+<main class="kit-page">
+<h1>Kit charts</h1>
+
+<h2>Grouped bar</h2>
+<figure class="kit-chart" id="grouped">
+<script type="application/json">
+{"type": "bar", "stack": false, "title": "Slowest PR check (min)",
+ "x": ["Offchain", "Backend", "Hardhat"],
+ "y": {"label": "minutes", "min": 0, "max": 22},
+ "series": [{"name": "before", "color": "del", "values": [20.4, 18.8, 15.9]},
+            {"name": "after", "color": "new", "values": [2.8, 2.4, 5.8]},
+            {"name": "budget", "color": "c1", "values": [10, 8, 12]}]}
+</script>
+<figcaption>Three series side by side, from zero.</figcaption>
+</figure>
+
+<h2>Stacked bar</h2>
+<figure class="kit-chart" id="stacked">
+<script type="application/json">
+{"type": "bar", "stack": true, "title": "CI minutes per day",
+ "x": ["Mon", "Tue", "Wed", "Thu"],
+ "y": {"label": "minutes", "min": 0},
+ "series": [{"name": "build", "color": "c1", "values": [4, 6, 3, 5]},
+            {"name": "test", "color": "c2", "values": [8, 7, 9, 6]},
+            {"name": "deploy", "color": "c3", "values": [2, 1, 3, 2]}]}
+</script>
+</figure>
+
+<h2>Line</h2>
+<figure class="kit-chart" id="line">
+<script type="application/json">
+{"type": "line", "title": "Queue depth",
+ "x": ["00", "04", "08", "12", "16", "20"],
+ "y": {"label": "jobs", "min": 0},
+ "series": [{"name": "eu", "color": "c1", "values": [3, 5, 9, 12, 8, 4]},
+            {"name": "us", "color": "c2", "values": [6, 4, 3, 7, 11, 9]},
+            {"name": "ap", "color": "c4", "values": [9, 11, 7, 4, 3, 5]}]}
+</script>
+</figure>
+
+<h2>Dot</h2>
+<figure class="kit-chart" id="dot">
+<script type="application/json">
+{"type": "dot", "title": "p95 latency (ms)",
+ "x": ["login", "search", "checkout", "profile"],
+ "y": {"label": "ms", "min": 0},
+ "series": [{"name": "v1", "color": "c3", "values": [120, 340, 510, 90]},
+            {"name": "v2", "color": "c5", "values": [110, 220, 300, 95]}]}
+</script>
+</figure>
+
+<h2>Bar with a target line, a band and a mark</h2>
+<figure class="kit-chart" id="annot">
+<script type="application/json">
+{"type": "bar", "stack": false, "title": "Slowest PR check (min)",
+ "x": ["Offchain", "Backend", "Hardhat"],
+ "y": {"label": "minutes", "min": 0, "max": 22},
+ "series": [{"name": "before", "color": "del", "values": [20.4, 18.8, 15.9]},
+            {"name": "after", "color": "new", "values": [2.8, 2.4, 5.8]}],
+ "lines": [{"y": 6, "label": "target"}],
+ "bands": [{"from": 12, "to": 16, "label": "noisy"}],
+ "marks": [{"series": 1, "at": 2, "mark": "1"}]}
+</script>
+<figcaption>The line is the target. Numbers match the notes.</figcaption>
+<ol class="notes">
+<li><b class="mk">1</b> <b>Hardhat</b> stays over the target after the change.</li>
+</ol>
+</figure>
+
+<h2>Bad JSON</h2>
+<figure class="kit-chart" id="bad">
+<script type="application/json">
+{"type": "bar", "x": ["a", "b"], "series": [{"name": "s", "values": [1, 2]}
+</script>
+</figure>
+
+<h2>Unknown type</h2>
+<figure class="kit-chart" id="unknown">
+<script type="application/json">
+{"type": "pie", "x": ["a", "b"], "series": [{"name": "s", "color": "c1", "values": [1, 2]}]}
+</script>
+</figure>
+
+</main>
+<script src="kit/kit.js"></script>
+</body>
+</html>
