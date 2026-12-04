@@ -128,7 +128,12 @@ The page exists so the engineer can explain the work, review its PRs and maintai
 
 ### The page
 
-Pages are terse and diagram-led. Copy `design-template.md` (beside this skill file) to `.aiman_design.md` in your working directory and fill it in order. Lead each section with a diagram or table, give each a one-line caption, and keep every paragraph to two lines. Use the Mermaid type that fits: flowchart (today vs proposed), `sequenceDiagram` (flow, new steps in a green `rect`), `stateDiagram-v2` (lifecycles), `gantt` (lifetimes), a trust-boundary flowchart (credentials). Mark new, changed and removed with the legend `classDef` lines. Sections: Problem, Today vs proposed, Flow, States, Contract, Open questions (only when some remain), Decisions, Breakdown, Explain it back.
+Pages are terse and figure-led, in the Page style under Artifacts. Copy `design-template.md` (beside this skill file) to `.aiman_design.md` in your working directory and fill it in order. Lead each section with a figure, graph or table, give each a one-line caption, and keep every paragraph to two lines.
+
+- Draw the architecture and Today vs proposed as a hand SVG figure: `box` parts in delta mode (`new`, `chg`, `del`), a marker on each part, one note per marker under the figure.
+- Show numbers that compare as a graph in `## Numbers` (a `kit-chart` figure). A table alone is not enough.
+- Use Mermaid for `sequenceDiagram` (flow, new steps in a green `rect`), `stateDiagram-v2` (lifecycles) and `gantt` (lifetimes).
+- Sections: Problem, Today vs proposed, Flow, States, Numbers (when the page has numbers), Contract, Open questions (only when some remain), Decisions, Breakdown, Explain it back.
 
 ```bash
 aiman design publish .aiman_design.md
@@ -223,10 +228,10 @@ Run phases 1 to 5, coverage, the brief and the findings without pausing for the 
 
 Write `.aiman_review/reading-order.txt` (one `path:line` per line, the order to read) with the brief, and offer `aiman review debug` to the operator so they can step the staged worktree from the laptop.
 
-Publish the brief and the findings together, once, with `aiman design publish --key pr-<n>` (n is the PR number). Keep it terse and diagram-led: tables and Mermaid first, one-line captions, no paragraph over two lines. The page holds, in order:
+Publish the brief and the findings together, once, with `aiman design publish --key pr-<n>` (n is the PR number). Keep it terse and figure-led, in the Page style under Artifacts: figures, graphs and tables first, one-line captions, no paragraph over two lines. The page holds, in order:
 
 1. **Why**: the problem the PR solves, in one or two lines.
-2. **How**: a diagram of the approach (flowchart or `sequenceDiagram`), one-line caption.
+2. **How**: a hand SVG figure of the approach with markers and notes, or a `sequenceDiagram` for a flow, one-line caption.
 3. **Most critical fixes**: file:line links with one line each.
 4. **Most far-reaching changes**: changed contracts and their callers (the blast radius), with counts.
 5. **Reading order**: files or chunks in the order to read them, plus the coverage totals.
@@ -539,10 +544,51 @@ Theme kit (copied into every version):
 
 - Load `kit.js` as a classic script, not `type="module"`.
 - Pick a theme with `<html data-kit-theme="plex|grotesk|signal">` or `--theme`. Light and dark follow the OS.
-- Use the tokens (`--bg`, `--fg`, `--accent`, the `--new`, `--chg`, `--del` pairs) for every colour, so diagrams match the page.
-- Hand-drawn SVG: put `class="d"` on the `<svg>` and use the role classes (`box`, `ln`, `lab`, `ttl`, with `new`, `chg`, `del` or `acc`), never colours. Define one `<marker>` per arrow colour with `fill="currentColor"`.
-- Mermaid: write `<pre class="mermaid">…</pre>`. The kit themes it from the tokens. Mark delta nodes with the `new`, `changed` and `removed` classes.
-- Diagrams fit the page width. Do not make them scroll sideways.
+- Use the tokens (`--bg`, `--fg`, `--accent`, the `--new`, `--chg`, `--del` pairs, `--c1` to `--c5` and their `-soft` pairs) for every colour, so figures match the page.
+- Hand-drawn SVG: put `class="d"` on the `<svg>` and use the role classes (`box`, `ln`, `lab`, `ttl`, with `new`, `chg`, `del`, `acc` or `c1` to `c5`), never colours. Define one `<marker>` per arrow colour, with the same class (`<marker class="c2">`).
+- Mermaid: write `<pre class="mermaid">…</pre>`. The kit themes it from the tokens. Mark delta nodes with the `new`, `changed` and `removed` classes, and concern nodes with `c1` to `c5`.
+
+### Page style
+
+Every page and every design page uses this style. `kit/testdata/style.html` in the aiman repository is the look to match.
+
+1. **R1 Column.** Write one reading column. Give each section an `h2`, a one-line lead, then a figure, a graph or a table.
+2. **R2 Figure.** Put each architecture or flow in a `<figure>`: the drawing, a `<div class="legend">`, then `<ol class="notes">`.
+3. **R3 Markers.** Number the parts (1, 2, 3) or letter them (A, B): `<g class="mk" transform="translate(x y)"><circle r="11"/><text>1</text></g>`. Give each marker one note: `<li><b class="mk">1</b> <b>Part.</b> One line.</li>`.
+4. **R4 Colour modes.** Use concern mode or delta mode in a figure, never both. Concern mode: give each concern one colour, `c1` to `c5`, on its boxes, lines, arrows, legend and chips, and name the concerns in the legend (`<span class="c2">Signing</span>`). Delta mode: `new`, `chg`, `del` only.
+5. **R5 Chips.** Give a table row that belongs to a figure part a chip with its marker or concern: `<span class="chip c2">S2</span>`, or `chip n` for no concern.
+6. **R6 Graphs.** Show numbers that compare across time or categories as a graph. A table may follow the graph; it never replaces it. Use a `kit-chart` figure (below). Draw a chart by hand only for a shape the kit cannot draw. Use Mermaid `xychart-beta` only for a quick chart that needs no legend or marks.
+7. **R7 Delta.** Use `new`, `chg` and `del` only for design deltas and for before and after.
+8. **R8 Words.** Keep captions and notes to one line where possible. Write all prose in ASD-STE100.
+9. **R9 Tokens.** Do not write a colour literal in page styles. Light and dark come from the tokens.
+10. **R10 SVG first.** Draw architecture, flow and graphs as SVG figures. Use Mermaid for sequence, state and gantt diagrams.
+11. **R11 Size.** Draw for a 900-wide `viewBox`. A figure shrinks to 720 px, then scrolls inside its panel. The page never scrolls sideways.
+
+Status pills go under the title: `<div class="status"><span class="pill">Schedule <b>every 1 min</b></span><span class="pill off">Gate <b>off</b></span></div>`. In a design page, the meta line `**Rev:** 3 · **Size:** project · **Status:** in review` becomes pills. Put a risk in `<div class="callout"><p>…</p></div>`.
+
+A graph is a figure with its data as JSON. The kit draws the bars or lines, the axes, the legend, value labels, target lines, bands and markers:
+
+```html
+<figure class="kit-chart">
+<script type="application/json">
+{"type": "bar", "stack": false, "title": "Slowest PR check (min)",
+ "x": ["Offchain", "Backend", "Hardhat"],
+ "y": {"label": "minutes", "min": 0, "max": 22},
+ "series": [{"name": "before", "color": "del", "values": [20.4, 18.8, 15.9]},
+            {"name": "after", "color": "new", "values": [2.8, 2.4, 5.8]}],
+ "lines": [{"y": 6, "label": "target"}],
+ "bands": [{"from": 0, "to": 6, "label": "goal"}],
+ "marks": [{"series": 1, "at": 2, "mark": "1"}]}
+</script>
+<figcaption>Bars side by side, from zero.</figcaption>
+<ol class="notes"><li><b class="mk">1</b> One line on the marked bar.</li></ol>
+</figure>
+```
+
+- `type` is `bar` (`stack` true or false), `line` or `dot`. `color` is a token name: `c1` to `c5`, `new`, `chg` or `del`.
+- A spec the kit cannot read shows an error line in the figure. Open the page and check every figure before you give the link.
+- For an `xychart-beta`, add `%% series: today:del | proposed:new` to colour the series and get a legend. Two `bar` lines overlap from zero; say so in the caption.
+- Everything above works the same in a `.md` design page: write the HTML blocks as they are.
 
 ## Before you open a pull request
 
