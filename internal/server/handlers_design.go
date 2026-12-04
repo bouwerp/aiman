@@ -124,8 +124,14 @@ func (s *Server) publishDesignArtifact(ctx context.Context, id string, sess doma
 			break
 		}
 	}
+	// A first revision takes the host's defaults while share_design_pages is
+	// on; a later one keeps the artifact's list.
+	var share artifact.ShareList
+	if prev == "" {
+		share = s.newArtifactShare(true)
+	}
 	pub, err := s.artifacts.Publish(ctx, artifact.PublishRequest{
-		ID: prev, Title: title, Session: sess.ID,
+		ID: prev, Title: title, Session: sess.ID, Share: share,
 		Files: []artifact.File{{Path: "index.html", Data: design.ArtifactPage(md, title)}},
 	})
 	if err != nil {

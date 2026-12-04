@@ -186,6 +186,9 @@ type Server struct {
 	designer *design.Publisher
 	// artifacts publishes artifact pages; nil until SetArtifactPublisher.
 	artifacts *artifact.Publisher
+	// artifactDefaults is the host's default share list; nil until
+	// SetArtifactDefaults.
+	artifactDefaults ArtifactDefaultsStore
 	// transcripts opens vendor transcripts; nil until SetTranscripts.
 	transcripts TranscriptSource
 	// trPins are the readers session.transcript opened lately, which the
@@ -533,7 +536,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchHarnessShare(ctx, req)
 	case "design.publish":
 		return s.handleDesignPublish(ctx, req)
-	case "artifact.publish", "artifact.list", "artifact.get", "artifact.share", "artifact.unshare", "artifact.delete":
+	case "artifact.publish", "artifact.list", "artifact.get", "artifact.share", "artifact.unshare", "artifact.delete",
+		"artifact.defaults", "artifact.defaults_set":
 		return s.dispatchArtifact(ctx, req)
 	case "local_models.list", "local_models.detect", "local_models.add", "local_models.set", "local_models.remove":
 		return s.dispatchLocalModels(ctx, req)
