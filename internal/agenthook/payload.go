@@ -62,6 +62,13 @@ func walkNative(v any, depth int) Native {
 	if n.ID != "" {
 		return n
 	}
+	// FreeHand sends its session id as a string under "session".
+	if s, ok := t["session"].(string); ok {
+		if s = strings.TrimSpace(s); s != "" {
+			n.ID = s
+			return n
+		}
+	}
 	for _, key := range []string{"session", "conversation", "thread", "data", "payload"} {
 		nested, exists := t[key]
 		if !exists {

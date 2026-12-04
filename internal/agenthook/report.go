@@ -125,6 +125,21 @@ func inferFromEvent(r *Report) {
 		if r.Source == "" {
 			r.Source = SourceLifecycle
 		}
+	case ev == "onsessionstart" || ev == "postturn":
+		// FreeHand: the session is at its prompt, whatever the turn's status.
+		if r.State == "" {
+			r.State = domain.AgentStateIdle
+		}
+		if r.Source == "" {
+			r.Source = SourceLifecycle
+		}
+	case ev == "prebash":
+		if r.State == "" {
+			r.State = domain.AgentStateWorking
+		}
+		if r.Source == "" {
+			r.Source = SourceLifecycle
+		}
 	case ev == "userpromptsubmit":
 		if r.State == "" {
 			r.State = domain.AgentStateWorking
