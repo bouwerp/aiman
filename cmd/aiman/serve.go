@@ -501,11 +501,21 @@ func runServe() error {
 		// A review session's consults get review.consult_timeout instead.
 		ConsultTimeoutFor: coordinator.ConsultTimeouts(cfg.Review.ConsultTimeoutOrDefault(), cfg.Handover.ChildTimeout()),
 		FixTimeout:        cfg.Review.FixTimeoutOrDefault(),
+
+		Care: func() coordinator.CareConfig { return childCareConfig(cfg) },
+		Probe: srv.ChildProbe(server.ChildCareDeps{
+			Report: coordinator.ExecReport(localExec),
+			PR:     coordinator.GHPR,
+		}),
+		Sample:     srv.ChildSample,
+		OnVerdicts: srv.SetChildVerdicts,
+		LastSent:   srv.ChildLastSent,
 	}
 	if rec := srv.NotifyRecorder(); rec != nil {
 		childTracker.Notify = rec
 	}
 	go childTracker.Run(ctx, coordinator.TrackInterval)
+	go childTracker.RunChildCare(ctx, coordinator.ChildInterval)
 
 	log.Printf("aiman serve listening on %s", filepath.Join(dir, "aiman.sock"))
 	return srv.Serve(ctx)
@@ -694,6 +704,22 @@ func runScopeLauncher(sd *cgroup.Systemd, cfg config.ResourcesConfig) cigate.Lau
 
 // landedChildFinisher terminates a child once the tracker marks its item done,
 // unless coordinator.keep_landed_children is set.
+// childCareConfig is coordinator.child_care with its defaults applied.
+func childCareConfig(cfg *config.Config) coordinator.CareConfig {
+	var cc config.ChildCareConfig
+	if cfg != nil {
+		cc = cfg.Coordinator.ChildCare
+	}
+	v := cc.Resolve()
+	return coordinator.CareConfig{
+		Auto:          v.Auto,
+		BlockedAfter:  v.BlockedAfter,
+		StalledAfter:  v.StalledAfter,
+		SilentAfter:   v.SilentAfter,
+		FinishedAfter: v.FinishedAfter,
+	}
+}
+
 func landedChildFinisher(cfg *config.Config, srv *server.Server) func(context.Context, domain.Session) error {
 	if cfg != nil && cfg.Coordinator.KeepLandedChildren {
 		return nil

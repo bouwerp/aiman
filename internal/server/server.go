@@ -179,6 +179,8 @@ type Server struct {
 	verifier *verify.Manager
 	// land holds session.land's lock directory and local gate.
 	land landDeps
+	// children holds the child-care pass's verdicts and the probe's memo.
+	children childCare
 	// handovers runs handover child agents; nil until SetHandovers, and then
 	// writeHandover keeps the mechanical write and enqueues the memory job.
 	handovers *handoverchild.Manager
@@ -471,10 +473,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 			"version":  s.version,
 			"protocol": ProtocolVersion,
 		}}
-	case "session.list":
-		return s.handleList(ctx, req)
-	case "session.get":
-		return s.handleGet(ctx, req)
+	case "session.list", "session.get", "session.children":
+		return s.dispatchSessionReads(ctx, req)
 	case "session.read":
 		return s.handleRead(ctx, req)
 	case "session.log":
