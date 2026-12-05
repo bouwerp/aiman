@@ -44,7 +44,9 @@ var selfUpdateGuards = map[string]SelfUpdateGuard{
 	"muse":     {Env: map[string]string{"MUSE_NO_AUTO_UPDATE": "1"}},
 	"deepcode": {},
 	// qwen's guard is a settings key written at launch preparation.
-	"qwen":     {},
+	"qwen": {},
+	// FreeHand has no auto-updater.
+	"freehand": {},
 	"opencode": {Env: map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"}},
 }
 
@@ -64,6 +66,8 @@ func canonicalBase(base string) string {
 		return "deepcode"
 	case base == "opencode-launch.sh":
 		return "opencode"
+	case base == "freehand-launch.sh":
+		return "freehand"
 	}
 	return base
 }

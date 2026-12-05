@@ -60,6 +60,8 @@ func LaunchCatalogFor(base string) LaunchCatalog {
 		return qwenCatalog
 	case "opencode":
 		return opencodeCatalog
+	case "freehand":
+		return freehandCatalog
 	default:
 		return LaunchCatalog{}
 	}
@@ -200,4 +202,13 @@ var piCatalog = LaunchCatalog{
 	},
 	Efforts:    []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
 	EffortFlag: "--thinking",
+}
+
+// freehand takes --model and --effort like Claude Code; its default is the
+// first model.
+var freehandCatalog = LaunchCatalog{
+	Models:     []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"},
+	Cheap:      "claude-sonnet-5-5",
+	Efforts:    []string{"low", "medium", "high", "xhigh", "max"},
+	EffortFlag: "--effort",
 }
