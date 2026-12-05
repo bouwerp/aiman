@@ -41,12 +41,15 @@ func PiAuthPath(home string) string {
 }
 
 type ledgerEntry struct {
-	ID     string `json:"id"`
+	ID     string `json:"id,omitempty"`
 	SHA256 string `json:"sha256"`
 }
 
+// ledger keeps one map per target agent. Each sync rewrites the whole file,
+// so every target is a field here or another sync would drop it.
 type ledger struct {
 	OpenCode map[string]ledgerEntry `json:"opencode,omitempty"`
+	Freehand map[string]ledgerEntry `json:"freehand,omitempty"`
 }
 
 // Sync copies Pi's Anthropic API key into OpenCode's credential store. The
@@ -99,6 +102,51 @@ func Sync(ctx context.Context, home string, run Runner) (Summary, error) {
 		led.OpenCode = map[string]ledgerEntry{}
 	}
 	led.OpenCode["anthropic"] = ledgerEntry{ID: CredentialID, SHA256: hash}
+	if err := saveLedger(home, led); err != nil {
+		return sum, err
+	}
+	sum.Imported++
+	return sum, nil
+}
+
+// SyncFreehand copies Pi's Anthropic API key into FreeHand's store with
+// `freehand login anthropic`, the key on stdin. The ledger's freehand entry
+// holds the key's sha256, so an unchanged key runs nothing. A non-empty
+// ANTHROPIC_API_KEY is what FreeHand uses then, so the sync is skipped. The
+// key never goes on argv, into Summary, an error or a log; the login output is
+// dropped because it can echo stdin. No Pi auth file, or no Anthropic entry,
+// is nothing to do; an entry that is not an API key is skipped.
+func SyncFreehand(ctx context.Context, home string, run Runner) (Summary, error) {
+	var sum Summary
+	if os.Getenv("ANTHROPIC_API_KEY") != "" {
+		sum.Skipped++
+		return sum, nil
+	}
+	key, found, err := readPiAnthropic(home)
+	if err != nil || !found {
+		return sum, err
+	}
+	if key == "" {
+		sum.Skipped++
+		return sum, nil
+	}
+	led, err := loadLedger(home)
+	if err != nil {
+		return sum, err
+	}
+	digest := sha256.Sum256([]byte(key))
+	hash := hex.EncodeToString(digest[:])
+	if prev, had := led.Freehand["anthropic"]; had && prev.SHA256 == hash {
+		sum.Unchanged++
+		return sum, nil
+	}
+	if _, err := run.Run(ctx, key+"\n", "freehand", "login", "anthropic"); err != nil {
+		return sum, errors.New("freehand login anthropic failed")
+	}
+	if led.Freehand == nil {
+		led.Freehand = map[string]ledgerEntry{}
+	}
+	led.Freehand["anthropic"] = ledgerEntry{SHA256: hash}
 	if err := saveLedger(home, led); err != nil {
 		return sum, err
 	}

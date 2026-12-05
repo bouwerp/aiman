@@ -249,6 +249,9 @@ func ensureInteractiveFlags(cmd, worktree string) string {
 	if base == "opencode" || strings.Contains(base, "opencode-launch.sh") {
 		return agenthook.OpenCodeCommand(cmd)
 	}
+	if base == "freehand" || strings.Contains(base, "freehand-launch.sh") {
+		return agenthook.FreehandCommand(cmd)
+	}
 	if base == "deepcode" || strings.Contains(base, "deepcode-launch.sh") {
 		return agenthook.DeepcodeCommand(cmd)
 	}

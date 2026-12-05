@@ -21,11 +21,12 @@ type modelLister struct {
 // Copilot, Muse and Deep Code have none, and Cursor's needs a login the host
 // may not have, so their pickers read LaunchCatalog.
 var modelListers = map[string]modelLister{
-	"pi":    {args: "--list-models", parse: ParsePiModels},
-	"kilo":  {args: "models", parse: ParseProviderModels},
-	"codex": {args: "debug models", parse: ParseCodexModels},
-	"grok":  {args: "models", parse: ParseGrokModels},
-	"agy":   {args: "models", parse: ParseAgyModels},
+	"pi":       {args: "--list-models", parse: ParsePiModels},
+	"kilo":     {args: "models", parse: ParseProviderModels},
+	"codex":    {args: "debug models", parse: ParseCodexModels},
+	"grok":     {args: "models", parse: ParseGrokModels},
+	"agy":      {args: "models", parse: ParseAgyModels},
+	"freehand": {args: "models --provider anthropic", parse: ParseFreehandModels},
 	// opencode lists its own providers' models; aiman's local-model providers
 	// reach it only through the launcher's config, so providers.json follows.
 	"opencode": {args: `models --standalone 2>/dev/null; cat "$HOME/.aiman/opencode/providers.json"`, parse: ParseOpenCodeModels},
@@ -237,6 +238,21 @@ func ParseOpenCodeModels(out string) []ModelOption {
 			}
 			opts = append(opts, ModelOption{Provider: p, ID: full, Label: label})
 		}
+	}
+	return opts
+}
+
+// ParseFreehandModels reads `freehand models --provider anthropic`: one
+// `slug  (Display Name)` line per model. Blank lines are dropped.
+func ParseFreehandModels(out string) []ModelOption {
+	var opts []ModelOption
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		id := strings.Fields(line)[0]
+		opts = append(opts, ModelOption{ID: id, Label: line})
 	}
 	return opts
 }

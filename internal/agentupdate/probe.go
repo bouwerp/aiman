@@ -248,9 +248,24 @@ func jsonVersion(e Entry, b []byte, fields []string) (string, error) {
 		return "", err
 	}
 	for _, f := range fields {
-		if s, ok := obj[f].(string); ok && s != "" {
+		if s, ok := jsonPath(obj, f); ok && s != "" {
 			return e.ParseVersion(s)
 		}
 	}
 	return "", fmt.Errorf("%w in fields %v", errNoVersion, fields)
+}
+
+// jsonPath reads a string at a dotted path ("info.version"); a name with no
+// dot is a top-level field.
+func jsonPath(obj map[string]any, path string) (string, bool) {
+	var cur any = obj
+	for _, part := range strings.Split(path, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		cur = m[part]
+	}
+	s, ok := cur.(string)
+	return s, ok
 }

@@ -88,6 +88,7 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensurePi(home))
 	record(ensureMuse(home))
 	record(ensureQwen(home, script, opts))
+	record(ensureFreehand(home))
 	return out, first
 }
 

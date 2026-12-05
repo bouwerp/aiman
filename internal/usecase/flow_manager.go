@@ -729,8 +729,10 @@ const workspaceTrustRe = `[Dd]o you trust|[Tt]rust this folder|[Tt]rust the cont
 // composerReadyRe matches a screen where the agent is past boot and ready for
 // input: a prompt glyph, a Codex, Grok or OpenCode placeholder, Qwen's hint,
 // Claude's shortcut hint, or Pi's footer context gauge ("0.0%/1.0M"), which
-// Pi draws only once its composer is up.
-const composerReadyRe = `[›❯]|Ask Codex|Ask Grok|Ask anything|Type your message|\? for shortcuts|[0-9]%/[0-9.]+[kKM]`
+// Pi draws only once its composer is up. FreeHand's empty composer shows
+// `› ` and the placeholder "Ask anything · / commands · @ files"
+// (microsoft/FreeHand v0.1.1, src/freehand/tui.py, placeholder()).
+const composerReadyRe = `[›❯]|Ask Codex|Ask Grok|Ask anything|Type your message|/ commands · @ files|\? for shortcuts|[0-9]%/[0-9.]+[kKM]`
 
 // codexSplashRe and codexFooterRe tell Codex's splash from its ready
 // composer. The splash already shows "› Ask Codex to do anything", for about

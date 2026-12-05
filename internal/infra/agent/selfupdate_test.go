@@ -26,6 +26,7 @@ func TestGuardForEachAgent(t *testing.T) {
 		{"muse", map[string]string{"MUSE_NO_AUTO_UPDATE": "1"}, nil},
 		{"deepcode", nil, nil},
 		{"qwen", nil, nil},
+		{"freehand", nil, nil},
 		{"opencode", map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"}, nil},
 	}
 	seen := map[string]bool{}
