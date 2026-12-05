@@ -183,6 +183,7 @@ const (
 	viewStateGatewayPair        // pairing QR for the phone gateway on a remote
 	viewStateFeed               // the Feed page (F): actions, digest, batches, memory
 	viewStateFeedSettings       // Admin Menu → Feed
+	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
 )
 
 type mainTab int
@@ -359,37 +360,38 @@ func (i tunnelItem) FilterValue() string {
 }
 
 type Model struct {
-	version         string
-	cfg             *config.Config
-	db              domain.SessionRepository
-	Program         *tea.Program
-	state           viewState
-	list            list.Model
-	daemonList      list.Model
-	daemons         map[string]domain.Daemon       // Keyed by domain.DaemonKey(host, kind)
-	agentAPICursor  int                            // selected remote on the Agent API settings page
-	agentAPIProbing map[string]bool                // host → probe SSH call in flight
-	localModels     *localModelsView               // "Local models on <host>" page state
-	agentUpdates    *agentUpdatesView              // "Agents on <host>" page state
-	overview        *overviewView                  // Overview page state
-	overviewStatus  map[string]*overviewHostStatus // host → newest overview run, for the header banner
-	feed            map[string]*feedHostState      // host → feed status, open actions and their events
-	feedCursor      int                            // selected action in the feed panel
-	feedExpanded    bool                           // v: the panel lists more rows
-	feedTrace       bool                           // t: the detail shows the whole trace
-	feedMenu        *feedDismissMenu               // D: dismiss reason menu
-	feedEdit        *feedEditState                 // e: option text editor
-	feedPage        *feedPageView                  // Feed page state
-	feedSettings    *feedSettingsView              // Feed settings page state
-	gatewayPair     *gatewayPairView               // phone pairing page state
-	currentTab      mainTab
-	menu            list.Model
-	remotes         RemotesModel
-	setup           SetupModel
-	gitSetup        GitSetupModel
-	generalSetup    GeneralSetupModel
-	agentDefaults   AgentDefaultsModel
-	agentPreferred  AgentPreferredModel
+	version          string
+	cfg              *config.Config
+	db               domain.SessionRepository
+	Program          *tea.Program
+	state            viewState
+	list             list.Model
+	daemonList       list.Model
+	daemons          map[string]domain.Daemon       // Keyed by domain.DaemonKey(host, kind)
+	agentAPICursor   int                            // selected remote on the Agent API settings page
+	agentAPIProbing  map[string]bool                // host → probe SSH call in flight
+	localModels      *localModelsView               // "Local models on <host>" page state
+	artifactDefaults *artifactDefaultsView          // "Artifact sharing on <host>" page state
+	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
+	overview         *overviewView                  // Overview page state
+	overviewStatus   map[string]*overviewHostStatus // host → newest overview run, for the header banner
+	feed             map[string]*feedHostState      // host → feed status, open actions and their events
+	feedCursor       int                            // selected action in the feed panel
+	feedExpanded     bool                           // v: the panel lists more rows
+	feedTrace        bool                           // t: the detail shows the whole trace
+	feedMenu         *feedDismissMenu               // D: dismiss reason menu
+	feedEdit         *feedEditState                 // e: option text editor
+	feedPage         *feedPageView                  // Feed page state
+	feedSettings     *feedSettingsView              // Feed settings page state
+	gatewayPair      *gatewayPairView               // phone pairing page state
+	currentTab       mainTab
+	menu             list.Model
+	remotes          RemotesModel
+	setup            SetupModel
+	gitSetup         GitSetupModel
+	generalSetup     GeneralSetupModel
+	agentDefaults    AgentDefaultsModel
+	agentPreferred   AgentPreferredModel
 	// agentModelLister lists agent models on a remote for the preferred
 	// agents page; nil uses SSH through the shared model cache.
 	agentModelLister     func(config.Remote) modelLister
@@ -952,6 +954,7 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 		menuItem{title: "Manage Remote Servers", desc: "Add, edit, or remove remote dev servers", action: viewStateRemotes},
 		menuItem{title: "Agent API", desc: "Install, monitor, restart, and update aiman serve on remotes", action: viewStateAgentAPI},
 		menuItem{title: "Feed", desc: "Event feed: interval, caps, agent, Slack and GitHub sources", action: viewStateFeedSettings},
+		menuItem{title: "Artifacts", desc: "Default sharing of new artifacts on each remote", action: viewStateArtifactDefaults},
 		menuItem{title: "Provision Remote Server", desc: "100% setup: install gh, agents, node, and skills", action: viewStateProvisioningRemotePicker},
 		menuItem{title: "Auth Setup Wizard", desc: "Guided auth checks and instructions per remote tool", action: viewStateAuthRemotePicker},
 		menuItem{title: "JIRA Configuration", desc: "Update URL, Email, and Token", action: viewStateSetup},
@@ -3167,7 +3170,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applySyncHealthMsg(msg, cmds)
 	case sessionCreateMsg:
 		return m.applySessionCreateMsg(msg, cmds)
-	case daemonProbeMsg, serviceOpMsg, rtkInstallMsg, agentsStatusMsg, agentsUpdateMsg, agentsPollMsg, agentsMoveMsg, localModelsMsg,
+	case daemonProbeMsg, serviceOpMsg, rtkInstallMsg, agentsStatusMsg, agentsUpdateMsg, agentsPollMsg, agentsMoveMsg, localModelsMsg, artifactDefaultsMsg,
 		gatewayPairMsg, gatewayPairTickMsg, githubReleaseMsg, githubReleaseDueMsg, resourcesMsg, resourcesTickMsg,
 		sessionIdentitySyncMsg, overviewMsg, overviewStartedMsg, overviewStatusMsg,
 		feedReadMsg, feedActedMsg, feedPageMsg, feedMemoryMsg,
@@ -3269,7 +3272,7 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels:
+	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
 
@@ -3712,7 +3715,7 @@ func (m *Model) renderView() string {
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels:
+	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults:
 		return m.renderHostPage()
 
 	case viewStateSnapshotBrowser:
@@ -5764,6 +5767,9 @@ func (m *Model) handleMenuUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				if i.action == viewStateFeedSettings {
 					return m, m.enterFeedSettings()
+				}
+				if i.action == viewStateArtifactDefaults {
+					return m, m.enterArtifactDefaults()
 				}
 				if i.action == viewStateSelfUpdate {
 					tag := ""

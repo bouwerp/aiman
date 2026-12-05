@@ -50,8 +50,28 @@ func ArtifactPage(md []byte, title string) []byte {
     eb.textContent = "aiman · design";
     h1.before(eb);
     for (var n = h1.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
-      if (n.tagName === "P") n.classList.add(n.querySelector("strong") ? "meta" : "lede");
+      if (n.tagName !== "P") continue;
+      if (!n.querySelector("strong")) { n.classList.add("lede"); continue; }
+      if (!pills(n)) n.classList.add("meta");
     }
+  }
+  // A meta line of labelled parts ("**Rev:** 3 · **Size:** project ·
+  // **Status:** in review") becomes status pills. Any other line stays text.
+  function pills(p) {
+    var parts = p.innerHTML.split(/\s+·\s+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var m = parts[i].match(/^<strong>([^<]+?):<\/strong>\s*(.+)$/);
+      if (!m) return false;
+      var value = m[2].trim();
+      var off = /^(off|paused|draft)$/i.test(value.replace(/<[^>]*>/g, ""));
+      out.push('<span class="pill' + (off ? " off" : "") + '">' + m[1] + " <b>" + value + "</b></span>");
+    }
+    var box = document.createElement("div");
+    box.className = "status";
+    box.innerHTML = out.join("");
+    p.replaceWith(box);
+    return true;
   }
   window.aimanKit.init(doc);
 })();

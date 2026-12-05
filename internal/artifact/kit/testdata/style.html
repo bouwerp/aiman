@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en" data-kit-theme="plex">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sleeve A Liquidity Bot</title>
+<!-- The reference page (docs/specs/ART-STYLE.md) ported to kit classes only: no page colours, no colour literals. -->
+<script>var t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.kitTheme = t;</script>
+<link rel="stylesheet" href="kit/theme.css">
+</head>
+<body>
+<main class="kit-page">
+
+<p class="eyebrow">RealFi · Ethereum mainnet · balances read 10 Nov 2026 · architecture read 4 Dec 2026</p>
+<h1>Sleeve A Liquidity Bot</h1>
+<p class="lede">The bot <code>mainnet-realfi--evm-sleeve-a-automation</code> runs every minute. Each tick it reads four balances, compares them with its thresholds, and takes at most one action to restore the targets.</p>
+<div class="status">
+  <span class="pill off">Mint gate <b>off</b></span>
+  <span class="pill off">Redemption gate <b>off</b></span>
+  <span class="pill off">Ondo gate <b>off</b></span>
+  <span class="pill">Schedule <b>every 1 min</b></span>
+  <span class="pill off">Protocol <b>paused</b></span>
+</div>
+
+<h2 id="flows">How USDC moves</h2>
+<p>Four places hold the money. The mint leg pushes surplus USDC out to OUSG; the redemption leg pulls it back so the mint controller can pay holders.</p>
+<figure id="fig-flows">
+<svg class="d" viewBox="0 0 900 380" role="img" aria-label="Sleeve A fund flows: mint leg above, redemption leg below">
+<defs>
+<marker id="fl-c3" class="c3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="fl-c4" class="c4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="fl-mute" class="mute" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="box" x="20" y="10" width="170" height="44" rx="8"/><text x="105" y="37" text-anchor="middle">Holders mint / redeem</text>
+<line class="ln" x1="80" y1="56" x2="80" y2="128" marker-end="url(#fl-mute)"/>
+<line class="ln" x1="130" y1="128" x2="130" y2="58" marker-end="url(#fl-mute)"/>
+<text class="lab" x="74" y="96" text-anchor="end">USDC in</text><text class="lab" x="136" y="96">USDC out</text>
+<rect class="box" x="20" y="130" width="170" height="110" rx="10"/>
+<text class="ttl" x="105" y="158" text-anchor="middle">Mint controller</text><text class="lab" x="105" y="180" text-anchor="middle">P4 · 0x1a4c…E783</text>
+<text x="105" y="210" text-anchor="middle">5.00 USDC</text><text class="lab" x="105" y="228" text-anchor="middle">target 5,000</text>
+<rect class="box" x="250" y="130" width="170" height="110" rx="10"/>
+<text class="ttl" x="335" y="158" text-anchor="middle">Reserve Safe</text><text class="lab" x="335" y="180" text-anchor="middle">0xcCa2…7025</text>
+<text x="335" y="210" text-anchor="middle">0.00027 USDC</text><text class="lab" x="335" y="228" text-anchor="middle">float 0</text>
+<rect class="box" x="480" y="130" width="170" height="110" rx="10"/>
+<text class="ttl" x="565" y="158" text-anchor="middle">Sleeve A Safe</text><text class="lab" x="565" y="180" text-anchor="middle">0x5475…e204</text>
+<text x="565" y="205" text-anchor="middle">0.002 USDC</text><text x="565" y="224" text-anchor="middle">1,539.95 OUSG</text>
+<rect class="box" x="710" y="130" width="170" height="110" rx="10" stroke-dasharray="5 4"/>
+<text class="ttl" x="795" y="158" text-anchor="middle">Ondo</text><text class="lab" x="795" y="180" text-anchor="middle">OUSG manager</text>
+<text class="lab" x="795" y="210" text-anchor="middle">buys and redeems</text><text class="lab" x="795" y="226" text-anchor="middle">OUSG for USDC</text>
+<line class="ln c3" x1="192" y1="150" x2="246" y2="150" marker-end="url(#fl-c3)"/>
+<text class="ttl" x="220" y="118" text-anchor="middle">d · sweep</text><text class="lab" x="220" y="134" text-anchor="middle">100–100</text>
+<line class="ln c3" x1="422" y1="150" x2="476" y2="150" marker-end="url(#fl-c3)"/>
+<text class="ttl" x="450" y="118" text-anchor="middle">e · transfer</text><text class="lab" x="450" y="134" text-anchor="middle">100–100</text>
+<line class="ln c3" x1="652" y1="150" x2="706" y2="150" marker-end="url(#fl-c3)"/>
+<text class="ttl" x="680" y="118" text-anchor="middle">f · subscribe</text><text class="lab" x="680" y="134" text-anchor="middle">5,000–5,000</text>
+<line class="ln c4" x1="706" y1="220" x2="652" y2="220" marker-end="url(#fl-c4)"/>
+<text class="ttl" x="680" y="268" text-anchor="middle">c · redeem OUSG</text><text class="lab" x="680" y="284" text-anchor="middle">≤ 5,000, only if owed</text>
+<line class="ln c4" x1="476" y1="220" x2="422" y2="220" marker-end="url(#fl-c4)"/>
+<text class="ttl" x="450" y="268" text-anchor="middle">b · transfer back</text><text class="lab" x="450" y="284" text-anchor="middle">≤ 100</text>
+<line class="ln c4" x1="246" y1="220" x2="192" y2="220" marker-end="url(#fl-c4)"/>
+<text class="ttl" x="220" y="268" text-anchor="middle">a · replenish</text><text class="lab" x="220" y="284" text-anchor="middle">≤ 100</text>
+<text class="lab" x="450" y="330" text-anchor="middle">One action per tick. The redemption leg runs first whenever the controller is below its buffer.</text>
+<text class="lab" x="450" y="352" text-anchor="middle">Amounts in USDC per tick (minimum–maximum). Letters match the decision order below.</text>
+</svg>
+<div class="legend"><span class="c3">Mint leg: surplus out to OUSG</span><span class="c4">Redemption leg: USDC back to the controller</span></div>
+</figure>
+
+<h2 id="arch">How the bot is built</h2>
+<p>One Lambda, one tick a minute, one action at most. Numbers in the diagram match the notes.</p>
+<figure id="fig-arch">
+<svg class="d" viewBox="0 0 900 500" role="img" aria-label="Sleeve A bot runtime architecture">
+<defs>
+<marker id="ar-c1" class="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="ar-c2" class="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="ar-c5" class="c5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="ar-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="box c1" x="20" y="40" width="180" height="70" rx="10"/>
+<text class="ttl" x="110" y="70" text-anchor="middle">EventBridge</text><text class="lab" x="110" y="92" text-anchor="middle">rate(1 minute)</text>
+<line class="ln c1" x1="202" y1="75" x2="246" y2="75" marker-end="url(#ar-c1)"/>
+<rect class="box c1" x="250" y="20" width="310" height="310" rx="12"/>
+<text class="ttl" x="405" y="45" text-anchor="middle">Lambda · Node 22 · concurrency 1</text>
+<rect class="box" x="266" y="70" width="278" height="32" rx="6"/><text x="278" y="91">gates.ts · read 3 gates, uncached</text>
+<rect class="box" x="266" y="108" width="278" height="32" rx="6"/><text x="278" y="129">journal.ts · lease, resolve in-flight</text>
+<rect class="box" x="266" y="146" width="278" height="32" rx="6"/><text x="278" y="167">chain.ts · snapshot at one block</text>
+<rect class="box c3" x="266" y="184" width="278" height="32" rx="6"/><text class="ttl" x="278" y="205">planner.ts · plan ≤ 1 action (a–f)</text>
+<rect class="box" x="266" y="222" width="278" height="32" rx="6"/><text x="278" y="243">action.ts · build tx, eth_call it</text>
+<rect class="box c4" x="266" y="260" width="278" height="32" rx="6"/><text class="ttl" x="278" y="281">handler.ts · sign, journal, broadcast</text>
+<text class="lab" x="405" y="316" text-anchor="middle">stops at the first failed check</text>
+<rect class="box c1" x="610" y="20" width="270" height="60" rx="10"/>
+<text class="ttl" x="626" y="44">SSM Parameter Store</text><text class="lab" x="626" y="65">config JSON · 3 gates</text>
+<rect class="box c1" x="610" y="95" width="270" height="60" rx="10"/>
+<text class="ttl" x="626" y="119">Secrets Manager</text><text class="lab" x="626" y="140">hot-key · rpc-url · slack-webhook</text>
+<rect class="box c1" x="610" y="170" width="270" height="70" rx="10"/>
+<text class="ttl" x="626" y="194">DynamoDB journal</text><text class="lab" x="626" y="214">sleeve-a: lease, in-flight</text><text class="lab" x="626" y="231">sleeve-a#decisions: log</text>
+<rect class="box" x="610" y="262" width="270" height="208" rx="10"/>
+<text class="ttl" x="626" y="287">Ethereum (RPC + fallback)</text>
+<rect class="box" x="626" y="300" width="238" height="28" rx="6"/><text x="638" y="319">Mint controller</text>
+<rect class="box c2" x="626" y="334" width="238" height="28" rx="6"/><text x="638" y="353">Reserve Safe + Roles mod</text>
+<rect class="box c2" x="626" y="368" width="238" height="28" rx="6"/><text x="638" y="387">Sleeve A Safe + Roles mod</text>
+<rect class="box" x="626" y="402" width="238" height="28" rx="6" stroke-dasharray="4 3"/><text x="638" y="421">Ondo manager · oracle</text>
+<text class="lab" x="638" y="454">reads pinned to one block</text>
+<line class="ln c1" x1="562" y1="50" x2="606" y2="50" marker-end="url(#ar-c1)"/>
+<line class="ln c1" x1="562" y1="125" x2="606" y2="125" marker-end="url(#ar-c1)"/>
+<line class="ln c1" x1="564" y1="205" x2="606" y2="205" marker-start="url(#ar-c1)" marker-end="url(#ar-c1)"/>
+<line class="ln" x1="564" y1="300" x2="606" y2="300" marker-start="url(#ar-fg)" marker-end="url(#ar-fg)"/>
+<line class="ln c5" x1="300" y1="332" x2="300" y2="370" marker-end="url(#ar-c5)"/>
+<line class="ln c5" x1="405" y1="332" x2="405" y2="370" marker-end="url(#ar-c5)"/>
+<line class="ln c5" x1="510" y1="332" x2="510" y2="370" marker-end="url(#ar-c5)"/>
+<rect class="box c5" x="250" y="374" width="98" height="56" rx="8"/><text class="ttl" x="299" y="398" text-anchor="middle">Slack</text><text class="lab" x="299" y="417" text-anchor="middle">alerts, debounced</text>
+<rect class="box c5" x="356" y="374" width="98" height="56" rx="8"/><text class="ttl" x="405" y="398" text-anchor="middle">CloudWatch</text><text class="lab" x="405" y="417" text-anchor="middle">metrics, 8 alarms</text>
+<rect class="box c5" x="462" y="374" width="98" height="56" rx="8"/><text class="ttl" x="511" y="398" text-anchor="middle">Sentry · DLQ</text><text class="lab" x="511" y="417" text-anchor="middle">errors, failed runs</text>
+<rect class="box c2" x="20" y="160" width="180" height="270" rx="10"/>
+<text class="ttl" x="110" y="188" text-anchor="middle">Treasury admin</text><text class="lab" x="110" y="206" text-anchor="middle">Sleeve A page</text>
+<text x="34" y="236">GET  /status</text><text x="34" y="258">PUT  /gates/{id}</text><text x="34" y="280">POST /gates/close-all</text>
+<text x="34" y="302">PUT  /mode · /limits</text><text x="34" y="324">POST /fence</text>
+<text x="34" y="356">reads 3 5 6</text><text x="34" y="376">writes gates, dryRun,</text><text x="34" y="393">limits in 3</text>
+<path class="ln c2" d="M110 432 V480 H595 V50 H606" stroke-dasharray="5 4" marker-end="url(#ar-c2)"/>
+<text class="lab" x="350" y="474" text-anchor="middle">operator writes gates and mode, never signs for the bot</text>
+<g class="mk" transform="translate(20 40)"><circle r="11"/><text>1</text></g>
+<g class="mk" transform="translate(250 20)"><circle r="11"/><text>2</text></g>
+<g class="mk" transform="translate(610 20)"><circle r="11"/><text>3</text></g>
+<g class="mk" transform="translate(610 95)"><circle r="11"/><text>4</text></g>
+<g class="mk" transform="translate(610 170)"><circle r="11"/><text>5</text></g>
+<g class="mk" transform="translate(610 262)"><circle r="11"/><text>6</text></g>
+<g class="mk" transform="translate(250 374)"><circle r="11"/><text>7</text></g>
+<g class="mk" transform="translate(20 160)"><circle r="11"/><text>8</text></g>
+</svg>
+<div class="legend"><span class="c1">AWS runtime</span><span class="c2">Operator and permissions</span><span class="c3">Decision</span><span class="c4">Signing</span><span class="c5">Outputs</span></div>
+<ol class="notes">
+<li><b class="mk">1</b> <b>Trigger.</b> Off on a new stack. The deploy workflow keeps, enables or disables the schedule.</li>
+<li><b class="mk">2</b> <b>Lambda</b> <code>{env}-realfi--evm-sleeve-a-automation</code>: 512 MB, 120 s, reserved concurrency 1. A DynamoDB lease also stops two ticks from signing at once.</li>
+<li><b class="mk">3</b> <b>SSM.</b> <code>/{env}/sleeve-a-automation/config</code> is strict JSON. Each gate opens only on the exact string <code>true</code>.</li>
+<li><b class="mk">4</b> <b>Secrets</b> under <code>{env}/sleeve-a-automation/</code>. IAM allows that prefix only.</li>
+<li><b class="mk">5</b> <b>Journal.</b> The signed bytes are written before broadcast, so a crash leaves a rebroadcast, never a second signature.</li>
+<li><b class="mk">6</b> <b>Chain.</b> Chain id checked first. Address-book drift is fatal. Only controller releases 0.8.0, 0.9.0 and 0.10.0 are accepted.</li>
+<li><b class="mk">7</b> <b>Outputs.</b> Metrics in <code>Realfi/SleeveAAutomation</code>. Eight alarms.</li>
+<li><b class="mk">8</b> <b>Treasury admin</b> reads the same stores and writes gates and limits.</li>
+</ol>
+</figure>
+
+<h2 id="sign">Who signs what</h2>
+<p>One hot key signs every action. It reaches the custody Safes only through Zodiac Roles mods, which limit it to fixed calls and amounts.</p>
+<figure id="fig-sign">
+<svg class="d" viewBox="0 0 900 300" role="img" aria-label="Signing paths from the bot hot key">
+<defs>
+<marker id="sg-fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="sg-c2" class="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="sg-c4" class="c4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="box c4" x="20" y="110" width="150" height="80" rx="10"/>
+<text class="ttl" x="95" y="143" text-anchor="middle">Bot hot key</text><text class="lab" x="95" y="164" text-anchor="middle">EOA, secret 4</text>
+<path class="ln" d="M172 135 C210 135 210 45 246 45" stroke-dasharray="5 4" marker-end="url(#sg-fg)"/>
+<rect class="box" x="250" y="22" width="210" height="46" rx="8" stroke-dasharray="5 4"/>
+<text class="ttl" x="355" y="42" text-anchor="middle">Sweeper / Replenisher Safe</text><text class="lab" x="355" y="59" text-anchor="middle">Safe mode only · threshold 1</text>
+<line class="ln" x1="462" y1="45" x2="636" y2="45" stroke-dasharray="5 4" marker-end="url(#sg-fg)"/>
+<path class="ln c4" d="M172 125 C215 125 215 92 260 92 H636" marker-end="url(#sg-c4)"/>
+<text class="ttl" x="420" y="85" text-anchor="middle">direct mode (mainnet config)</text>
+<rect class="box" x="640" y="20" width="240" height="90" rx="10"/>
+<text class="ttl" x="656" y="46">Mint controller</text><text x="656" y="68">sweep · SWEEPER_ROLE</text><text x="656" y="88">replenish · REPLENISHER_ROLE</text>
+<line class="ln c2" x1="172" y1="160" x2="246" y2="178" marker-end="url(#sg-c2)"/>
+<rect class="box c2" x="250" y="152" width="170" height="50" rx="8"/>
+<text class="ttl" x="335" y="173" text-anchor="middle">Reserve Roles mod</text><text class="lab" x="335" y="191" text-anchor="middle">reserve_automation</text>
+<line class="ln c2" x1="422" y1="177" x2="456" y2="177" marker-end="url(#sg-c2)"/>
+<rect class="box" x="460" y="152" width="140" height="50" rx="8"/><text class="ttl" x="530" y="182" text-anchor="middle">Reserve Safe</text>
+<line class="ln c2" x1="602" y1="177" x2="636" y2="177" marker-end="url(#sg-c2)"/>
+<rect class="box" x="640" y="146" width="240" height="62" rx="8"/>
+<text x="656" y="171"><tspan class="ttl">R1</tspan> USDC transfer → Sleeve A</text><text x="656" y="193"><tspan class="ttl">R2</tspan> USDC approve → controller</text>
+<path class="ln c2" d="M172 180 C210 180 210 252 246 252" marker-end="url(#sg-c2)"/>
+<rect class="box c2" x="250" y="227" width="170" height="50" rx="8"/>
+<text class="ttl" x="335" y="248" text-anchor="middle">Sleeve A Roles mod</text><text class="lab" x="335" y="266" text-anchor="middle">sleeve_a_automation</text>
+<line class="ln c2" x1="422" y1="252" x2="456" y2="252" marker-end="url(#sg-c2)"/>
+<rect class="box" x="460" y="227" width="140" height="50" rx="8"/><text class="ttl" x="530" y="257" text-anchor="middle">Sleeve A Safe</text>
+<line class="ln c2" x1="602" y1="252" x2="636" y2="252" marker-end="url(#sg-c2)"/>
+<rect class="box" x="640" y="220" width="240" height="66" rx="8"/>
+<text x="656" y="242"><tspan class="ttl">S2</tspan> subscribe USDC → OUSG</text><text x="656" y="261"><tspan class="ttl">S4</tspan> redeem OUSG → USDC</text><text x="656" y="280"><tspan class="ttl">S5</tspan> USDC transfer → Reserve</text>
+<g class="mk" transform="translate(20 110)"><circle r="11"/><text>K</text></g>
+<g class="mk" transform="translate(640 146)"><circle r="11"/><text>R</text></g>
+</svg>
+<div class="legend"><span class="c4">Signing</span><span class="c2">Roles mod</span><span>dashed: Safe mode only</span></div>
+<ol class="notes">
+<li><b class="mk c4">K</b> <b>Direct mode</b> is the mainnet config: the key holds both controller roles. <b>Safe mode</b> routes them through a threshold-1 Safe that the key owns.</li>
+<li><b class="mk c4">R</b> <b>Allowance keys</b> R1, R2, S2, S4, S5 cap each move at what the Roles allowance has left.</li>
+<li><b class="mk c4">!</b> The bot never calls <code>executeRedemption</code>. <code>evm-execute-redemptions</code> pays holders.</li>
+<li><b class="mk c4">✓</b> Every action is simulated as the exact outer transaction.</li>
+</ol>
+</figure>
+
+<h2 id="ta">Treasury admin: watch and control the bot</h2>
+<p>The treasury admin page reads the same SSM parameters, journal and chain as the bot, and it changes the bot only by writing SSM. It never signs a transaction.</p>
+<figure id="fig-ta">
+<svg class="d" viewBox="0 0 900 470" role="img" aria-label="Treasury admin Sleeve A page architecture">
+<defs>
+<marker id="ta-c1" class="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="ta-c2" class="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="box c2" x="20" y="20" width="190" height="330" rx="12"/>
+<text class="ttl" x="115" y="45" text-anchor="middle">Sleeve A Bot page</text>
+<rect class="box c2" x="32" y="70" width="166" height="28" rx="6"/><text x="42" y="89"><tspan class="ttl">Header</tspan> · gates, mode</text>
+<rect class="box" x="32" y="104" width="166" height="28" rx="6"/><text x="42" y="123"><tspan class="ttl">Money</tspan> · balances</text>
+<rect class="box" x="32" y="138" width="166" height="28" rx="6"/><text x="42" y="157"><tspan class="ttl">Custody</tspan> · vs owed</text>
+<rect class="box c3" x="32" y="172" width="166" height="28" rx="6"/><text x="42" y="191"><tspan class="ttl">Next</tspan> · planned action</text>
+<rect class="box" x="32" y="206" width="166" height="28" rx="6"/><text x="42" y="225"><tspan class="ttl">Activity</tspan> · decision log</text>
+<rect class="box c2" x="32" y="240" width="166" height="28" rx="6"/><text x="42" y="259"><tspan class="ttl">Limits</tspan> · admin edits</text>
+<text class="lab" x="115" y="296" text-anchor="middle">/treasury/sleeve-a-bot</text>
+<line class="ln c1" x1="212" y1="110" x2="286" y2="110" marker-end="url(#ta-c1)"/>
+<text class="lab" x="250" y="101" text-anchor="middle">GET /status</text><text class="lab" x="250" y="127" text-anchor="middle">every 10 s</text>
+<line class="ln c2" x1="212" y1="254" x2="286" y2="254" marker-end="url(#ta-c2)"/>
+<text class="lab" x="250" y="245" text-anchor="middle">PUT · POST</text><text class="lab" x="250" y="271" text-anchor="middle">with reason</text>
+<rect class="box c1" x="290" y="20" width="272" height="330" rx="12"/>
+<text class="ttl" x="426" y="45" text-anchor="middle">API Lambda · /api/sleeve-a</text>
+<rect class="box c2" x="302" y="70" width="248" height="28" rx="6"/><text x="312" y="89">1 · flag sleeveABot, else 404</text>
+<rect class="box c2" x="302" y="104" width="248" height="28" rx="6"/><text x="312" y="123">2 · operator role to view</text>
+<rect class="box c2" x="302" y="138" width="248" height="28" rx="6"/><text x="312" y="157">3 · EVM session to write</text>
+<rect class="box c2" x="302" y="172" width="248" height="28" rx="6"/><text x="312" y="191">4 · admin: mode, limits, fence</text>
+<rect class="box c1" x="302" y="206" width="248" height="28" rx="6"/><text x="312" y="225">sleeve-a.service.ts reads ∥</text>
+<rect class="box c4" x="302" y="240" width="248" height="28" rx="6"/><text x="312" y="259">control lock + version check</text>
+<rect class="box c4" x="302" y="274" width="248" height="28" rx="6"/><text x="312" y="293">audit: reason, before, after</text>
+<text class="lab" x="426" y="330" text-anchor="middle">rows 1–4 run before any read or write</text>
+<rect class="box c1" x="630" y="20" width="250" height="62" rx="10"/><text class="ttl" x="646" y="44">SSM config + 3 gates</text><text class="lab" x="646" y="66">the bot's own parameters</text>
+<rect class="box c1" x="630" y="96" width="250" height="56" rx="10"/><text class="ttl" x="646" y="119">SSM health cost-gas</text><text class="lab" x="646" y="140">bot key address, 5 min cache</text>
+<rect class="box c1" x="630" y="166" width="250" height="62" rx="10"/><text class="ttl" x="646" y="190">DynamoDB journal</text><text class="lab" x="646" y="212">decision log, in-flight, lease</text>
+<rect class="box" x="630" y="242" width="250" height="56" rx="10"/><text class="ttl" x="646" y="265">Ethereum</text><text class="lab" x="646" y="286">balances, bot key ETH</text>
+<line class="ln c2" x1="566" y1="51" x2="626" y2="51" marker-start="url(#ta-c2)" marker-end="url(#ta-c2)"/>
+<line class="ln c1" x1="626" y1="124" x2="566" y2="124" marker-end="url(#ta-c1)"/>
+<line class="ln c2" x1="566" y1="197" x2="626" y2="197" stroke-dasharray="5 4" marker-start="url(#ta-c2)" marker-end="url(#ta-c2)"/>
+<line class="ln c1" x1="626" y1="270" x2="566" y2="270" marker-end="url(#ta-c1)"/>
+<line class="ln c2" x1="426" y1="352" x2="426" y2="386" marker-end="url(#ta-c2)"/>
+<rect class="box c2" x="290" y="390" width="272" height="60" rx="10"/>
+<text class="ttl" x="426" y="415" text-anchor="middle">Postgres</text><text class="lab" x="426" y="436" text-anchor="middle">advisory lock per env · audit rows</text>
+<rect class="box" x="20" y="390" width="190" height="60" rx="10" stroke-dasharray="5 4"/>
+<text class="ttl" x="115" y="414" text-anchor="middle">Not editable here</text><text class="lab" x="115" y="434" text-anchor="middle">enabled, chainId, addresses</text>
+<g class="mk" transform="translate(20 20)"><circle r="11"/><text>A</text></g>
+<g class="mk" transform="translate(290 20)"><circle r="11"/><text>B</text></g>
+<g class="mk" transform="translate(630 20)"><circle r="11"/><text>C</text></g>
+<g class="mk" transform="translate(630 166)"><circle r="11"/><text>D</text></g>
+<g class="mk" transform="translate(630 96)"><circle r="11"/><text>E</text></g>
+<g class="mk" transform="translate(630 242)"><circle r="11"/><text>E</text></g>
+<g class="mk" transform="translate(290 390)"><circle r="11"/><text>F</text></g>
+</svg>
+<div class="legend"><span class="c2">Write or permission</span><span class="c1">Read</span><span class="c4">Write safety</span><span>dashed: fence takes the lease</span></div>
+<ol class="notes">
+<li><b class="mk">A</b> <b>Page</b> at <code>/treasury/sleeve-a-bot</code>, hidden unless <code>featureFlags.sleeveABot</code> is on. It polls <code>GET /status</code> every 10 s.</li>
+<li><b class="mk">B</b> <b>API</b>: Hono OpenAPI routes. Rows 1–4 are middleware. <code>readSleeveAStatus</code> reads C, D and E in parallel.</li>
+<li><b class="mk">C</b> <b>Gate writes</b> put the exact string <code>true</code> or <code>false</code>. <b>Config writes</b> change only the version that was read.</li>
+<li><b class="mk">D</b> <b>Journal</b>: reads the decision log, never the signed bytes. Fence takes the bot's lease for 4 min.</li>
+<li><b class="mk">E</b> <b>Chain</b>: balances at one block. The bot key address comes from the health <code>cost-gas</code> parameter.</li>
+<li><b class="mk">F</b> <b>Postgres</b>: one advisory lock per env serialises writes. Every write, and every refused write, gets an audit row.</li>
+</ol>
+</figure>
+
+<div class="scroll"><table>
+<thead><tr><th>Control</th><th>Route</th><th>Who</th><th>Writes</th><th>Refused when</th></tr></thead>
+<tbody>
+<tr><td>Open or close a gate</td><td><code>PUT /gates/{id}</code></td><td><span class="chip c2">operator</span></td><td>one gate parameter</td><td>Ondo opens while mint and redemption are both closed</td></tr>
+<tr><td>Close all gates</td><td><code>POST /gates/close-all</code></td><td><span class="chip c2">operator</span></td><td><code>false</code> to all 3</td><td>never</td></tr>
+<tr><td>Go live or watch-only</td><td><code>PUT /mode</code></td><td><span class="chip c4">admin</span></td><td>config <code>dryRun</code></td><td>config changed since read</td></tr>
+<tr><td>Fence to balances</td><td><code>POST /fence</code></td><td><span class="chip c4">admin</span></td><td>buffer target and floats</td><td>any gate open, or a tx in flight</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="code">Where the code lives</h2>
+<div class="scroll"><table>
+<thead><tr><th>Path</th><th>Part</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>src/lambda.ts</code> · <code>src/handler.ts</code></td><td><span class="chip c1">2</span></td><td>Entry point and the tick pipeline.</td></tr>
+<tr><td><code>src/planner.ts</code></td><td><span class="chip c3">plan</span></td><td>Decision order a–f, shortfall and buffer sums.</td></tr>
+<tr><td><code>src/chain.ts</code> · <code>src/abi.ts</code></td><td><span class="chip n">6</span></td><td>Pinned-block snapshot.</td></tr>
+<tr><td><code>src/action.ts</code> · <code>src/safe.ts</code></td><td><span class="chip c4">sign</span></td><td>Builds the transaction, decodes reverts.</td></tr>
+<tr><td><code>src/journal.ts</code> · <code>src/decisionLog.ts</code></td><td><span class="chip c1">5</span></td><td>Lease, in-flight row, decision log.</td></tr>
+<tr><td><code>src/slack.ts</code> · <code>metrics.ts</code> · <code>sentry.ts</code></td><td><span class="chip c5">7</span></td><td>Alerts, EMF metrics, secret scrubbing.</td></tr>
+<tr><td><code>src/rolesAllowance.ts</code></td><td><span class="chip c2">roles</span></td><td>Roles 2.1.1 allowance accrual.</td></tr>
+<tr><td><code>scripts/run.ts</code></td><td><span class="chip n">CLI</span></td><td><code>bun run dry-run</code>: no key, no writes.</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="when">When each action fires</h2>
+<p>“Free USDC” is the controller’s balance minus USDC held for mints still waiting for approval. “Owed” is USDrf escrowed by redemption requests not yet paid.</p>
+<div class="scroll"><table>
+<thead><tr><th>Action</th><th>Fires when</th><th>Also needs</th></tr></thead>
+<tbody>
+<tr><td><span class="chip c4">a</span> Replenish</td><td>Owed + 5,000 &gt; free USDC, and Reserve holds any USDC. Up to 100</td><td>Redemption gate</td></tr>
+<tr><td><span class="chip c4">b</span> Transfer back</td><td>Same gap as a, but Reserve has no USDC and Sleeve A does. Up to 100</td><td>Redemption gate</td></tr>
+<tr><td><span class="chip c4">c</span> Sell OUSG</td><td>Only when owed &gt; free USDC. Up to 5,000 plus 1%</td><td>Redemption and Ondo gates</td></tr>
+<tr><td><span class="chip c3">d</span> Sweep</td><td>No gap, and free USDC − owed − 5,000 ≥ 100. Moves 100</td><td>Mint gate, controller not paused</td></tr>
+<tr><td><span class="chip c3">e</span> Transfer out</td><td>No gap, and Reserve USDC ≥ 100. Moves 100</td><td>Mint gate</td></tr>
+<tr><td><span class="chip c3">f</span> Buy OUSG</td><td>Sleeve A USDC ≥ 5,000</td><td>Mint and Ondo gates</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="caps">Amounts per tick</h2>
+<p>Each tick moves at most these amounts, in USDC. Redemption runs first.</p>
+<figure class="kit-chart" id="fig-caps">
+<script type="application/json">
+{"type": "bar", "stack": false, "title": "USDC per tick",
+ "x": ["Sweep", "Transfer", "Replenish", "Subscribe", "Redeem"],
+ "y": {"label": "USDC", "min": 0, "max": 6000},
+ "series": [{"name": "minimum", "color": "c3", "values": [100, 100, 1, 5000, 1]},
+            {"name": "maximum", "color": "c4", "values": [100, 100, 100, 5000, 5000]}],
+ "lines": [{"y": 5000, "label": "buffer target"}],
+ "marks": [{"series": 1, "at": 4, "mark": "1"}]}
+</script>
+<figcaption>Bars side by side, from zero. The line is the controller buffer target.</figcaption>
+<ol class="notes">
+<li><b class="mk">1</b> <b>Redeem</b> sells OUSG only while holders are owed, up to 5,000 plus 1% headroom.</li>
+</ol>
+</figure>
+
+<h2 id="readout">What the bot would do now</h2>
+<div class="scroll"><table>
+<thead><tr><th>Quantity</th><th>Value</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Shortfall (owed minus free USDC)</td><td>0</td><td>Nobody waiting, so no OUSG sale</td></tr>
+<tr><td>Buffer deficit (5,000 minus 5.00)</td><td>4,995</td><td>Redemption leg runs, steps <span class="chip c4">a</span> then <span class="chip c4">b</span></td></tr>
+<tr><td>Surplus above buffer</td><td>−4,995</td><td>No sweep, mint leg idle</td></tr>
+</tbody>
+</table></div>
+<div class="callout">
+<p><strong>Today it would only plan dust.</strong> Reserve and Sleeve A hold 0.00027 and 0.002 USDC. All three gates are off, so nothing is sent.</p>
+<p><strong>Check the buffer target before opening the redemption gate.</strong> 5,000 USDC is a thousand times what the controller holds.</p>
+</div>
+
+<p class="meta">Gates: <code>/mainnet/sleeve-a-automation/gates/{mint,redemption,ondo}-execution-enabled</code>. Status pills and balances are the 10 Nov reading; the architecture is from realfi <code>main</code> at <code>b3d8a5eab</code>.</p>
+
+</main>
+<script src="kit/kit.js"></script>
+</body>
+</html>

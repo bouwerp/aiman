@@ -64,6 +64,8 @@ func (s *Server) dispatchArtifact(ctx context.Context, req Request) Response {
 		return s.handleArtifactGet(ctx, req)
 	case "artifact.share", "artifact.unshare", "artifact.delete":
 		return s.handleArtifactShare(ctx, req)
+	case "artifact.defaults", "artifact.defaults_set":
+		return s.handleArtifactDefaults(ctx, req)
 	}
 	return errResp(req.ID, CodeInvalidParams, "unknown method "+req.Method)
 }
@@ -112,6 +114,7 @@ func (s *Server) handleArtifactPublish(ctx context.Context, req Request) Respons
 		ID            string `json:"id"`
 		ExpectVersion int    `json:"expect_version"`
 		Theme         string `json:"theme"`
+		Private       bool   `json:"private"`
 	}
 	if bad := decodeParams(req, &p); bad != nil {
 		return *bad
@@ -185,9 +188,15 @@ func (s *Server) handleArtifactPublish(ctx context.Context, req Request) Respons
 	if p.ID == "" {
 		owner = sess.ID
 	}
+	// A new artifact starts shared with the host's defaults unless private;
+	// a version of one that exists keeps its own list.
+	var share artifact.ShareList
+	if strings.TrimSpace(p.ID) == "" && !p.Private {
+		share = s.newArtifactShare(false)
+	}
 	res, err := s.artifacts.Publish(ctx, artifact.PublishRequest{
 		ID: strings.TrimSpace(p.ID), Title: strings.TrimSpace(p.Title), Session: owner,
-		ExpectVersion: p.ExpectVersion, Files: files,
+		ExpectVersion: p.ExpectVersion, Files: files, Share: share,
 	})
 	if err != nil {
 		return artifactErr(req.ID, err)

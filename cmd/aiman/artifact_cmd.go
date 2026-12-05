@@ -30,18 +30,23 @@ import (
 func artifactUsage() error {
 	fmt.Fprint(os.Stderr, `Usage:
   aiman artifact publish <page.html> [--file [PATH=]SRC ...] [--title T] [--theme plex|grotesk|signal]
-                         [--id ID] [--expect-version N] [--session NAME]
+                         [--id ID] [--expect-version N] [--session NAME] [--private]
   aiman artifact list
   aiman artifact get <id>
   aiman artifact share <id> [--email E ...] [--domain D ...]            (owner or operator)
   aiman artifact unshare <id> [--email E ...] [--domain D ...] [--all]  (owner or operator)
   aiman artifact delete <id>                                            (operator)
+  aiman artifact defaults                                               (any caller)
+  aiman artifact defaults add|remove [--email E ...] [--domain D ...]   (operator)
+  aiman artifact defaults clear                                         (operator)
+  aiman artifact defaults --design-pages on|off                         (operator)
   aiman artifact setup [--account ID] [--zone Z] [--host H] [--bucket B] [--team T]
                        [--idp ID] [--owner EMAIL ...] [--viewer EMAIL ...]
                        [--viewer-domain D ...] [--cf-oauth]            (operator, once)
   aiman artifact setup --host-key                                       (operator, per host)
 --session defaults to $AIMAN_ID. The page is published as index.html; a --file
-without PATH= keeps its path relative to the page's directory.
+without PATH= keeps its path relative to the page's directory. A new artifact
+starts shared with the host's default share list; --private skips it.
 setup reads the Cloudflare API token from stdin, or with --cf-oauth the cf
 CLI's OAuth token; missing flags come from the artifacts config. --host-key
 reads {"access_key_id","secret_access_key"} from stdin into
@@ -87,6 +92,8 @@ func runArtifact(args []string, getenv func(string) string) error {
 		return nil
 	case "setup":
 		return runArtifactSetup(args[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "defaults":
+		return runArtifactDefaults(args[1:])
 	}
 	return artifactUsage()
 }
@@ -120,6 +127,10 @@ func artifactPublishParams(args []string, getenv func(string) string) (map[strin
 			continue
 		}
 		key, val, inline := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+		if key == "private" && !inline {
+			params["private"] = true
+			continue
+		}
 		if !inline {
 			if len(args) == 0 {
 				return nil, fmt.Errorf("--%s needs a value", key)
@@ -477,7 +488,12 @@ func runArtifactSetup(args []string, in io.Reader, out, errOut io.Writer) error 
 		return err
 	}
 	saved := hostArtifactsFrom(parsed, conf.Auth)
-	if err := config.SaveHostArtifacts(home, saved); err != nil {
+	// Load, merge and save under the file's lock, so the share defaults serve
+	// keeps there survive setup.
+	if _, err := (config.HostArtifactsStore{Home: home}).Update(func(a *config.ArtifactsConfig) error {
+		*a = config.MergeArtifactsSetup(*a, saved)
+		return nil
+	}); err != nil {
 		writeCLIError(server.CodePublishFailed, "save "+config.HostArtifactsPath(home)+": "+err.Error())
 		return err
 	}

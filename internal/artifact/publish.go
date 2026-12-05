@@ -103,13 +103,17 @@ type PublishRequest struct {
 	Session       string // caller's session id; "" is the operator
 	ExpectVersion int    // 0: no check
 	Files         []File // must hold "index.html"
+	// Share is the share list of a new artifact (serve passes the host's
+	// defaults). A new version keeps the artifact's own list and ignores it.
+	Share ShareList
 }
 
 // Published is what a publish made.
 type Published struct {
-	ID      string `json:"id"`
-	Version int    `json:"version"`
-	URL     string `json:"url"`
+	ID      string    `json:"id"`
+	Version int       `json:"version"`
+	URL     string    `json:"url"`
+	Share   ShareList `json:"share"`
 }
 
 var idRe = regexp.MustCompile(`^[a-z2-7]{20}$`)
@@ -166,11 +170,15 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (Published, e
 		isNew = r.ID == ""
 	)
 	if isNew {
+		share := r.Share.normal()
+		if err := share.check(); err != nil {
+			return Published{}, err
+		}
 		rec, err = p.freshRecord(ctx, r)
 		if err != nil {
 			return Published{}, err
 		}
-		meta = Meta{Title: rec.Title, Share: ShareList{}.normal()}
+		meta = Meta{Title: rec.Title, Share: share}
 	} else {
 		if !ValidID(r.ID) {
 			return Published{}, fmt.Errorf("%w: id %q is not 20 lower-case base32 characters", ErrInvalid, r.ID)
@@ -225,7 +233,7 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (Published, e
 	if err := p.Store.AddVersion(ctx, rec.ID, Version{N: n, Session: r.Session, Created: p.now().UTC(), Files: infos}); err != nil {
 		return Published{}, fmt.Errorf("artifact %s v%d is live but not recorded: %w", rec.ID, n, err)
 	}
-	return Published{ID: rec.ID, Version: n, URL: p.URL(rec.ID)}, nil
+	return Published{ID: rec.ID, Version: n, URL: p.URL(rec.ID), Share: rec.Share}, nil
 }
 
 // freshRecord picks an id no record and no meta.json holds yet.
@@ -431,6 +439,13 @@ func (s ShareList) normal() ShareList {
 		return slices.Compact(out)
 	}
 	return ShareList{Emails: clean(s.Emails), Domains: clean(s.Domains)}
+}
+
+// Clean returns s lower-cased, trimmed, sorted and de-duplicated, or an
+// ErrInvalid error naming the first entry that is not an email or a domain.
+func (s ShareList) Clean() (ShareList, error) {
+	s = s.normal()
+	return s, s.check()
 }
 
 func (s ShareList) check() error {
