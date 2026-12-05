@@ -130,16 +130,52 @@ New fields:
 
 ## Piece B: serve and CLI
 
-- `coordinator.child_care` in `config.CoordinatorConfig`: `auto` (unset is on), `blocked_after`, `stalled_after`, `silent_after`, `finished_after` (durations; unset or unreadable keeps the default). `CoordinatorConfig.ChildCare() coordinator.CareConfig`-equivalent accessor without an import cycle. `MarshalServeConfig` pushes it.
-- serve wires `Probe`, `Sample` (a fresh `sampleState`), `OnVerdicts` (kept in memory; `session_created`/`session_activity` carry `SessionInfo.child {verdict, reason, since}` for a child) and `LastSent` (newest `child.verdict` row for the child on the parent's ledger), and runs `RunChildCare(ctx, coordinator.ChildInterval)`.
-- `session.children {session?}` answers `{"type":"children","children":[{id,name,role,state,verdict,reason,since,last_output,report,pr,todo}]}`: the caller's descendants for a session caller, the named session's (else every child) for the operator. A device read method; on `aiman rpc`'s allowlist; in `api/openapi.yaml`.
-- `aiman session children [--json]`: one line per child, `<name>  <verdict>  <reason>  <age>`.
-- `session.forget`, a discard terminate and review abandon retire the session's consults before `dropSession`.
+Owns `internal/server/handlers_children.go` (new), `server.go` (dispatch), `handlers_session.go`, `handlers_events.go`, `handlers_lifecycle.go` and the forget path, `internal/infra/config/coordinator.go`, `cmd/aiman/serve.go`, `cmd/aiman/session_children_cmd.go` (new), `cmd/aiman/rpc_cmd.go`, `internal/gateway/allowlist.go`, `api/openapi.yaml`.
+
+### Config
+
+```go
+type ChildCareConfig struct {
+	Auto          *bool  `yaml:"auto,omitempty"`           // nil is on
+	BlockedAfter  string `yaml:"blocked_after,omitempty"`  // Go duration; unset or bad keeps 5m
+	StalledAfter  string `yaml:"stalled_after,omitempty"`  // 15m
+	SilentAfter   string `yaml:"silent_after,omitempty"`   // 45m
+	FinishedAfter string `yaml:"finished_after,omitempty"` // 10m
+}
+
+type ChildCareValues struct {
+	Auto                                                   bool
+	BlockedAfter, StalledAfter, SilentAfter, FinishedAfter time.Duration
+}
+
+func (c ChildCareConfig) Resolve() ChildCareValues
+```
+
+`CoordinatorConfig.ChildCare ChildCareConfig` (`yaml:"child_care,omitempty"`). `MarshalServeConfig` pushes it with the rest of `coordinator`. `keep_landed_children: true` keeps `Tracker.Finish` nil, so landed children stay; orphan consults still go.
+
+### Server
+
+- `func (s *Server) SetChildVerdicts(map[string]coordinator.ChildVerdict)` stores a copy. Serve wires it as `Tracker.OnVerdicts`.
+- `SessionInfo.Child *coordinator.ChildVerdict` (`json:"child,omitempty"`): set for a session with a `ParentID`; a child with no verdict yet has none. `session.list`, `session.get`, `session_created` and `session_activity` carry it.
+- `collectRepoCreatedEventsWith(sessions, announced, verdicts)` is `collectRepoCreatedEvents` with verdicts: a verdict change announces `session_created` again. `collectRepoCreatedEvents` calls it with the stored verdicts.
+- Serve wires `Probe` (sampled state and its start from `sessionStates`, `agenthook.TurnOpen`, the holder's `activity.json` `last_output`, `pane.AsksQuestion` on the last capture, `ValidateReport` of the child's `.aiman_report.md`, `GHPR` merged for a child with no open linking item (cached 10 minutes per child), the CI runner's queued or running record, holder running), `Sample` (a fresh `sampleState`), `LastSent` (the newest `child.verdict` row for the child on the parent's ledger), `Care` (from `coordinator.child_care`), and runs `RunChildCare(ctx, coordinator.ChildInterval)`.
+- `session.children {session?}` answers `{"type":"children","children":[{id,name,role,state,verdict,reason,since,last_output,report,pr,todo}]}` for every descendant (recursively) of the target. The target is `session` (id or name). With no `session`, a session caller gets its own descendants and the operator gets every session that has a `ParentID`. A session caller naming a session outside its own tree (itself and its descendants) gets `session_scope`. A child with no verdict reads `working`. `todo` is the parent's linking item id; `pr` is a merged PR's state when known.
+- `session.forget` and a `session.terminate` retire the target's consults (`RetireConsult`) before `dropSession`, as do review abandon paths.
+- `session.children` is a device read method (`internal/gateway/allowlist.go`), on `aiman rpc`'s allowlist (`rpcMethods`) and in `api/openapi.yaml`.
+
+### CLI
+
+`aiman session children [--session NAME] [--json]`. `--json` prints the reply. Text is `formatSessionChildren(w io.Writer, raw []byte, now time.Time) error`: one line per child, fields `<name> <verdict> [<reason>] [<age>]` separated by two spaces, with `<age>` as `now - since` in the piece A format and left out when `since` is zero.
 
 ## Piece C: TUI
 
-- A child row shows `finished?`, `stalled` or `blocked` from `SessionInfo.child`.
-- `X` on the sessions list opens a confirm that lists every `finished_guess` leaf (a row with no child that is not a guess). Enter runs `startBackgroundTerminate` per leaf, deepest first, with `terminateViaServe` and `keep_children: true`.
+Owns `internal/ui/children_care.go` (new), `session_events.go`, `a1_rows.go`, `terminate_workspace.go`, and the sessions-list key handler for `X`.
+
+- `Model.childCare map[string]coordinator.ChildVerdict`, set from `SessionInfo.Child` on `session_created` and `session_activity`.
+- `func childCareBadge(v coordinator.Verdict) string`: `finished?` for `finished_guess`, `stalled`, `blocked`; empty for anything else. A child row shows it.
+- `func finishedGuessLeaves(sessions []domain.Session, care map[string]coordinator.ChildVerdict) []domain.Session`: every `finished_guess` session whose descendants are all `finished_guess` too, ordered so a child comes before its parent. A guess with any other descendant is left out.
+- `X` on the sessions list sets `Model.finishedGuessConfirm` to those leaves and shows a confirm that lists their names. With none, nothing opens. `enter` runs `startBackgroundTerminate` for each in order; `esc` clears it. Each of these teardowns uses serve's `session.terminate` with `keep_children: true` (the workspace teardown steps, `terminateViaServe` true for them), so `runTerminateStep(workspaceServeStep, s, false)` calls serve.
+- `x` in the to-do panel is unchanged.
 
 ## Piece D: skill and AGENTS.md
 
