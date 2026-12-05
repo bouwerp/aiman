@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/bouwerp/aiman/internal/infra/remotefile"
 	"path"
 	"strings"
 
@@ -83,7 +84,7 @@ func EnsureFreehandWorkspaceTrusted(ctx context.Context, remote workspaceTrustRe
 		return err
 	}
 	dest := path.Join(home, ".freehand", "config.json")
-	if err := remote.WriteFile(ctx, dest, append(body, '\n')); err != nil {
+	if _, err := remotefile.WriteIfChanged(ctx, remote, dest, append(body, '\n')); err != nil {
 		return fmt.Errorf("write %s: %w", dest, err)
 	}
 	return nil
