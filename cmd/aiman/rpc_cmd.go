@@ -30,6 +30,7 @@ var rpcMethods = map[string]bool{
 	"session.rename":        true,
 	"session.terminate":     true,
 	"session.get":           true,
+	"session.children":      true,
 	"session.log":           true,
 	"todo.get":              true,
 	"todo.summary":          true,

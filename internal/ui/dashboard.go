@@ -23,6 +23,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/bouwerp/aiman/internal/coordinator"
 	"github.com/bouwerp/aiman/internal/debuglog"
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/infra/agent"
@@ -136,6 +137,7 @@ const (
 	viewStateSummary
 	viewStateLoading
 	viewStateTerminateConfirm
+	viewStateFinishedGuessConfirm
 	viewStateWorktreeExists
 	viewStateBranchPicker
 	viewStatePRPicker
@@ -272,7 +274,8 @@ type item struct {
 	todoDone    int
 	todoTotal   int
 	hasTodos    bool
-	escalated   bool // CI failure that needs the user; the row glyph treats it like waiting
+	escalated   bool                // CI failure that needs the user; the row glyph treats it like waiting
+	care        coordinator.Verdict // child-care verdict; childCareBadge draws it
 }
 
 func (i item) Title() string {
@@ -516,11 +519,17 @@ type Model struct {
 	// the session's descendants. Reset each time the dialog opens, so the
 	// default is always that children go with their parent.
 	terminateKeepChildren bool
-	consoleOpen           bool
-	consoleLog            []string
-	consoleViewport       viewport.Model
-	gitStatus             domain.GitStatus
-	lastGitStatusUpdate   time.Time
+
+	// childCare is each child's verdict from serve (session_created and
+	// session_activity); finishedGuessConfirm is what X would terminate.
+	childCare            map[string]coordinator.ChildVerdict
+	finishedGuessConfirm []domain.Session
+
+	consoleOpen         bool
+	consoleLog          []string
+	consoleViewport     viewport.Model
+	gitStatus           domain.GitStatus
+	lastGitStatusUpdate time.Time
 	// metaExtras is per-session cost, token, cache, and review state.
 	// usage.get fills the cost fields.
 	metaExtras        map[string]detailMetaExtras
@@ -683,6 +692,7 @@ func (m *Model) makeItem(s domain.Session) item {
 	}
 	st, ok := m.ciStatus[s.ID]
 	it.escalated = ciNeedsUser(st, ok)
+	it.care = m.childCare[s.ID].Verdict
 	if cs, ok := m.creatingSessions[s.ID]; ok {
 		if cs.failed {
 			it.activity = "create-failed"
@@ -929,6 +939,7 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 			key.NewBinding(key.WithKeys("`"), key.WithHelp("`", "toggle debug console")),
 			key.NewBinding(key.WithKeys("$"), key.WithHelp("$", "usage and cost")),
 			key.NewBinding(key.WithKeys("O"), key.WithHelp("O", "overview of the host's sessions")),
+			key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "terminate children guessed finished")),
 			key.NewBinding(key.WithKeys("ctrl+e"), key.WithHelp("ctrl+e", "feed actions")),
 			key.NewBinding(key.WithKeys("F"), key.WithHelp("F", "feed page")),
 			key.NewBinding(key.WithKeys("U"), key.WithHelp("U", "update aiman (when a release is shown)")),
@@ -1221,7 +1232,7 @@ func (m *Model) toggleTunnelCmd(s domain.Session, t domain.Tunnel, start bool) t
 func (m *Model) validateTerminationPreconditions(s domain.Session) error {
 	// A workspace directory is not a git checkout; serve's session.terminate
 	// checks every member worktree before it stops anything.
-	if s.WorktreePath == "" || terminateViaServe(s) {
+	if s.WorktreePath == "" || m.viaServe(s) {
 		return nil
 	}
 
@@ -2471,7 +2482,7 @@ func (m *Model) runTerminateStepCmd(s domain.Session, forced bool, index int) te
 // A forced termination inserts a "discard local changes" step at index 1 and shifts the
 // rest down by one, which is why the index is remapped before dispatch.
 func (m *Model) runTerminateStep(index int, s domain.Session, forced bool) error {
-	if terminateViaServe(s) {
+	if m.viaServe(s) {
 		return m.runWorkspaceTerminateStep(index, s, forced)
 	}
 	ctx := context.Background()
@@ -3349,8 +3360,8 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleSummaryUpdate(msg)
 		return model, cmd, true
 
-	case viewStateTerminateConfirm:
-		model, cmd := m.handleTerminateConfirmUpdate(msg)
+	case viewStateTerminateConfirm, viewStateFinishedGuessConfirm:
+		model, cmd := m.handleTerminateConfirmsUpdate(msg)
 		return model, cmd, true
 
 	case viewStateQuitConfirm:
@@ -3828,8 +3839,8 @@ func (m *Model) renderView() string {
 	case viewStateSummary:
 		return m.summary.viewString()
 
-	case viewStateTerminateConfirm:
-		return m.renderTerminateConfirm()
+	case viewStateTerminateConfirm, viewStateFinishedGuessConfirm:
+		return m.renderTerminateConfirms()
 	case viewStateQuitConfirm:
 		return m.renderQuitConfirm()
 	case viewStateWorktreeExists:
@@ -5646,6 +5657,10 @@ func (m *Model) handleSessionManageKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool
 			m.state = viewStateArchiveProgress
 			return m, tea.Batch(loadArchivePreviewCmd(m.cfg, m.snapshotManager, s), m.provisionSpinner.Tick), true
 		}
+	}
+	if msg.String() == "X" && m.currentTab == tabSessions {
+		m.openFinishedGuessConfirm()
+		return m, nil, true
 	}
 	if msg.String() == "ctrl+k" {
 		if sel := m.list.SelectedItem(); sel != nil {

@@ -83,7 +83,10 @@ type SessionInfo struct {
 	// agent runs on. Only session.get fills it, and it is absent when the agent
 	// has no source or the source has not finished its first run.
 	Limits *limits.Reading `json:"limits,omitempty"`
-	Self   bool            `json:"self"`
+	// Child is the child-care verdict of a session with a parent; absent
+	// before the first pass has classified it.
+	Child *coordinator.ChildVerdict `json:"child,omitempty"`
+	Self  bool                      `json:"self"`
 }
 
 func sessionInfo(s domain.Session, callerID string) SessionInfo {
@@ -639,6 +642,7 @@ func (s *Server) handleList(ctx context.Context, req Request) Response {
 		}
 		info := sessionInfo(sess, req.Caller)
 		s.decorateState(ctx, &info, sess)
+		info.Child = s.childVerdictFor(sess)
 		out = append(out, info)
 	}
 	return Response{ID: req.ID, Result: map[string]any{
@@ -665,6 +669,7 @@ func (s *Server) handleGet(ctx context.Context, req Request) Response {
 	info := sessionInfo(sess, req.Caller)
 	s.decorateState(ctx, &info, sess)
 	info.Limits = s.sessionLimits(sess)
+	info.Child = s.childVerdictFor(sess)
 	return Response{ID: req.ID, Result: map[string]any{
 		"type":    "session",
 		"session": info,
@@ -1612,6 +1617,7 @@ func (s *Server) handleForget(ctx context.Context, req Request) Response {
 		return fail
 	}
 	s.noteForgetHandover(ctx, sess)
+	s.retireConsultsOf(ctx, sess)
 	if err := s.dropSession(ctx, sess, "forget"); err != nil {
 		return errResp(req.ID, CodeInvalidParams, err.Error())
 	}
@@ -1621,6 +1627,24 @@ func (s *Server) handleForget(ctx context.Context, req Request) Response {
 		"id":   sess.ID,
 		"name": sess.Name,
 	}}
+}
+
+// retireConsultsOf retires the consults of sess, which would otherwise be
+// left with no parent.
+func (s *Server) retireConsultsOf(ctx context.Context, sess domain.Session) {
+	if s.repo == nil {
+		return
+	}
+	list, err := s.repo.List(ctx)
+	if err != nil {
+		log.Printf("session.forget %s: list consults: %v", sess.ID, err)
+		return
+	}
+	for _, kid := range list {
+		if kid.ParentID == sess.ID && kid.Role == domain.SessionRoleConsult {
+			s.RetireConsult(ctx, kid)
+		}
+	}
 }
 
 func (s *Server) handleMove(ctx context.Context, req Request) Response {

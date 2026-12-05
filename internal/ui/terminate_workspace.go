@@ -28,9 +28,19 @@ const terminateServeTimeout = 4 * time.Minute
 const workspaceServeStep = 1
 
 // terminateViaServe reports whether s is torn down by serve's session.terminate
-// rather than the TUI's own steps: true only for a workspace session.
+// rather than the TUI's own steps by default: true only for a workspace
+// session. X sends guessed-finished children there too (startServeTerminate).
 func terminateViaServe(s domain.Session) bool {
 	return s.IsWorkspace()
+}
+
+// viaServe is terminateViaServe for a teardown in progress: a running one
+// keeps the path it started on, which X sets to serve for any session.
+func (m *Model) viaServe(s domain.Session) bool {
+	if ts, ok := m.terminatingSessions[s.ID]; ok {
+		return ts.viaServe
+	}
+	return terminateViaServe(s)
 }
 
 // terminateServeParams is the session.terminate call for s. A forced terminate
@@ -118,7 +128,7 @@ func (m *Model) terminateOnServe(ctx context.Context, s domain.Session, forced b
 // step failed: serve stopped nothing, so the session stays listed and the
 // later laptop steps do not run. It reports whether it handled msg.
 func (m *Model) abortWorkspaceTerminate(ts *terminatingSession, msg terminateStepMsg) (tea.Cmd, bool) {
-	if !terminateViaServe(ts.session) || msg.index != workspaceServeStep || msg.err == nil {
+	if !ts.viaServe || msg.index != workspaceServeStep || msg.err == nil {
 		return nil, false
 	}
 	var skip skipReason

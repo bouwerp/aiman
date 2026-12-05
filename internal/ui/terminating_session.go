@@ -18,6 +18,9 @@ type terminatingSession struct {
 	errs    []string // one slot per step; "" = no error
 	skips   []string // safety-skip notes (e.g. worktree left in place)
 	idx     int      // index of the step currently running
+	// viaServe: serve's session.terminate does the host side (a workspace
+	// session, or a guessed-finished child X tears down).
+	viaServe bool
 }
 
 // skipReason marks a terminate step that was deliberately skipped by a
@@ -107,12 +110,23 @@ func terminateStepLabels(forced bool) []string {
 // startBackgroundTerminate registers the termination, keeps the user on the
 // dashboard, and kicks off the first cleanup step in the background.
 func (m *Model) startBackgroundTerminate(s domain.Session, forced bool) tea.Cmd {
+	return m.beginTerminate(s, forced, terminateViaServe(s))
+}
+
+// startServeTerminate is startBackgroundTerminate through serve's
+// session.terminate with keep_children, whatever kind of session s is.
+func (m *Model) startServeTerminate(s domain.Session) tea.Cmd {
+	return m.beginTerminate(s, false, true)
+}
+
+func (m *Model) beginTerminate(s domain.Session, forced, viaServe bool) tea.Cmd {
 	ts := &terminatingSession{
-		session: s,
-		forced:  forced,
-		steps:   terminateStepLabels(forced),
+		session:  s,
+		forced:   forced,
+		steps:    terminateStepLabels(forced),
+		viaServe: viaServe,
 	}
-	if terminateViaServe(s) {
+	if viaServe {
 		ts.steps = workspaceTerminateStepLabels(forced)
 	}
 	ts.errs = make([]string, len(ts.steps))

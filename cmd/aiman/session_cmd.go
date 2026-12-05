@@ -71,7 +71,7 @@ func writeCLIError(code, msg string) {
 
 func runSession(args []string) error {
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "Usage: aiman session <list|get|create|rename|move|pin|unpin|forget|restart|terminate|prompt|wait|read|log|replay|report-agent-session|deepcode-watch> …\n")
+		fmt.Fprintf(os.Stderr, "Usage: aiman session <list|get|children|create|rename|move|pin|unpin|forget|restart|terminate|prompt|wait|read|log|replay|report-agent-session|deepcode-watch> …\n")
 		fmt.Fprintf(os.Stderr, "Are you an AI? Run: aiman --skill\n")
 		return errUsage
 	}
@@ -93,12 +93,8 @@ func runSession(args []string) error {
 			params["group"] = g
 		}
 		return callAndPrint(sock, "session.list", params)
-	case "get":
-		if len(args) < 2 {
-			writeCLIError(server.CodeInvalidParams, "session get requires a target")
-			return errUsage
-		}
-		return callAndPrint(sock, "session.get", map[string]any{"id": args[1]})
+	case "get", "children":
+		return runSessionLookup(sock, args)
 	case "read":
 		if len(args) < 2 {
 			writeCLIError(server.CodeInvalidParams, "session read requires a target")
