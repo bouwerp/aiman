@@ -8,6 +8,8 @@ import (
 	"charm.land/bubbles/v2/list"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/bouwerp/aiman/internal/coordinator"
 )
 
 // rowGlyph is the session mark. Failure uses the wait color too: a failed
@@ -65,6 +67,9 @@ func renderA1Row(it item, selected bool, width int) string {
 	if badge != "" && nameShown != "" {
 		badgeText = a1Pad(1, selected) + a1Text(badge, a1Child, true, selected)
 	}
+	if care := childCareBadge(it.care); care != "" && nameShown != "" {
+		badgeText += a1Pad(1, selected) + a1Text(care, careColor(it.care), false, selected)
+	}
 
 	line := a1Text(indent, a1Dim, false, selected) +
 		a1Text(glyph, gCol, false, selected) +
@@ -103,15 +108,28 @@ func rowName(it item) string {
 	return name
 }
 
-// rowBadgeWidth is the room the child badge takes after the name: a space,
-// the glyph and the count. renderA1Row draws it bold in a1Child, apart from
+// rowBadgeWidth is the room the badges take after the name: for the child
+// badge a space, the glyph and the count; for the child-care badge a space
+// and its word. renderA1Row draws it bold in a1Child, apart from
 // the name, so truncation never cuts it.
 func rowBadgeWidth(it item) int {
-	b := strings.TrimSpace(it.childBadge())
-	if b == "" {
-		return 0
+	w := 0
+	if b := strings.TrimSpace(it.childBadge()); b != "" {
+		w += 1 + lipgloss.Width(b)
 	}
-	return 1 + lipgloss.Width(b)
+	if care := childCareBadge(it.care); care != "" {
+		w += 1 + lipgloss.Width(care)
+	}
+	return w
+}
+
+// careColor colours the child-care badge: a guessed finish like done, a
+// stalled or blocked child like waiting.
+func careColor(v coordinator.Verdict) color.Color {
+	if v == coordinator.VerdictFinishedGuess {
+		return a1Done
+	}
+	return a1Wait
 }
 
 func rowNameFit(name string, width int, indent string, it item) (shown string, gap int) {
