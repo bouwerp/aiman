@@ -60,6 +60,10 @@ linters:
         linters:
           - gocritic
         text: "stringXbytes:"
+      # A pinned acceptance test may keep a pre-1.22 loop variable copy.
+      - path: _acceptance_test\.go
+        linters:
+          - copyloopvar
       # A pinned acceptance helper may return a value only some tests read.
       - path: _acceptance_test\.go
         linters:

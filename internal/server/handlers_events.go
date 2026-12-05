@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bouwerp/aiman/internal/coordinator"
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 )
@@ -63,6 +64,8 @@ type SessionEvent struct {
 	// Action and Batch name the feed action or batch that changed on feed.
 	Action int64 `json:"action,omitempty"`
 	Batch  int64 `json:"batch,omitempty"`
+	// Child is a child's child-care verdict on session_activity.
+	Child *coordinator.ChildVerdict `json:"child,omitempty"`
 }
 
 // isSessionEvents reports whether a request opens the event stream, which like
@@ -168,7 +171,7 @@ func (s *Server) announceRows(ctx context.Context, st *eventStream) ([]domain.Se
 	if err != nil {
 		return nil, nil
 	}
-	for _, ev := range collectRepoCreatedEvents(listed, st.announced) {
+	for _, ev := range collectRepoCreatedEventsWith(listed, st.announced, s.childVerdicts()) {
 		if err := st.send(ev); err != nil {
 			return nil, err
 		}
@@ -181,7 +184,7 @@ func (s *Server) announceRows(ctx context.Context, st *eventStream) ([]domain.Se
 func (s *Server) pollEvents(ctx context.Context, st *eventStream) error {
 	sentBefore := st.lastSent
 	if s.pty != nil {
-		for _, ev := range collectSessionEvents(s.pty, st.seen, s.cachedSessionState) {
+		for _, ev := range collectSessionEventsWith(s.pty, st.seen, s.cachedSessionState, s.childVerdicts()) {
 			if err := st.send(ev); err != nil {
 				return err
 			}
@@ -217,6 +220,13 @@ type ptyLister interface {
 // from states, the sweep's cache: this runs every EventPollInterval per
 // subscriber, so it never captures a screen itself.
 func collectSessionEvents(pty ptyLister, seen map[string]SessionEvent, states func(string) (cachedState, bool)) []SessionEvent {
+	return collectSessionEventsWith(pty, seen, states, nil)
+}
+
+// collectSessionEventsWith is collectSessionEvents with child-care verdicts: a
+// child's session_activity carries its verdict, and a verdict change is an
+// activity change.
+func collectSessionEventsWith(pty ptyLister, seen map[string]SessionEvent, states func(string) (cachedState, bool), verdicts map[string]coordinator.ChildVerdict) []SessionEvent {
 	var out []SessionEvent
 	live := map[string]struct{}{}
 
@@ -238,7 +248,10 @@ func collectSessionEvents(pty ptyLister, seen map[string]SessionEvent, states fu
 		if st, ok := states(info.ID); ok {
 			ev.State, ev.StateConfidence = st.State, st.Confidence
 		}
-		if prev, ok := seen[info.ID]; ok && prev == ev {
+		if v, ok := verdicts[info.ID]; ok {
+			ev.Child = &v
+		}
+		if prev, ok := seen[info.ID]; ok && sameActivity(prev, ev) {
 			continue
 		}
 		seen[info.ID] = ev
@@ -261,17 +274,41 @@ func collectSessionEvents(pty ptyLister, seen map[string]SessionEvent, states fu
 // name, group or pin changed is announced again: a helper first stored without its role
 // must still reach the dashboard as hidden.
 func collectRepoCreatedEvents(sessions []domain.Session, announced map[string]string) []SessionEvent {
+	return collectRepoCreatedEventsWith(sessions, announced, nil)
+}
+
+// sameActivity compares two session_activity events by value, the verdict
+// included.
+func sameActivity(a, b SessionEvent) bool {
+	ac, bc := a.Child, b.Child
+	a.Child, b.Child = nil, nil
+	if a != b || (ac == nil) != (bc == nil) {
+		return false
+	}
+	return ac == nil || *ac == *bc
+}
+
+// collectRepoCreatedEventsWith is collectRepoCreatedEvents with child-care
+// verdicts: a child's session_created carries its verdict, and a verdict
+// change announces the row again.
+func collectRepoCreatedEventsWith(sessions []domain.Session, announced map[string]string, verdicts map[string]coordinator.ChildVerdict) []SessionEvent {
 	var out []SessionEvent
 	for _, s := range sessions {
 		if s.ID == "" {
 			continue
 		}
 		fp := string(s.Role) + "\x00" + s.ParentID + "\x00" + s.Name + "\x00" + s.Group + "\x00" + strconv.FormatBool(s.Pinned)
+		var child *coordinator.ChildVerdict
+		if v, ok := verdicts[s.ID]; ok && s.ParentID != "" {
+			child = &v
+			fp += "\x00" + string(v.Verdict) + "\x00" + v.Reason + "\x00" + v.Since.UTC().Format(time.RFC3339Nano)
+		}
 		if prev, ok := announced[s.ID]; ok && prev == fp {
 			continue
 		}
 		announced[s.ID] = fp
 		info := sessionInfo(s, "")
+		info.Child = child
 		out = append(out, SessionEvent{
 			Type:    "session_created",
 			ID:      s.ID,

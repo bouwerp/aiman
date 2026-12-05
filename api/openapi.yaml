@@ -315,6 +315,12 @@ components:
         parent_id:
           type: string
           description: The session that created this one; empty for a top-level session.
+        child:
+          $ref: "#/components/schemas/ChildVerdict"
+          description: >
+            The child-care verdict of a session with a parent_id, from serve's
+            last pass (each minute). Absent for a session with no parent and
+            for a child the pass has not classified yet.
         role:
           type: string
           description: >
@@ -754,6 +760,7 @@ components:
             - ping
             - session.list
             - session.get
+            - session.children
             - session.read
             - session.transcript
             - session.transcript_item
@@ -1265,6 +1272,7 @@ components:
             - $ref: "#/components/schemas/PongResult"
             - $ref: "#/components/schemas/SessionListResult"
             - $ref: "#/components/schemas/SessionGetResult"
+            - $ref: "#/components/schemas/SessionChildrenResult"
             - $ref: "#/components/schemas/PaneReadResult"
             - $ref: "#/components/schemas/TranscriptPage"
             - $ref: "#/components/schemas/TranscriptItemResult"
@@ -1327,6 +1335,71 @@ components:
           type: string
         protocol:
           type: integer
+    ChildVerdict:
+      type: object
+      required: [verdict]
+      properties:
+        verdict:
+          type: string
+          enum: [working, blocked, stalled, finished_guess, finished]
+        reason:
+          type: string
+          description: >
+            Why: orphan_helper, landed, closed_by_hand, merged_pr,
+            ended_with_report, report_idle, question, dead_no_report,
+            idle_no_report or silent. Absent for working.
+        since:
+          type: string
+          format: date-time
+          description: When the condition began; absent when unknown.
+    SessionChildrenResult:
+      type: object
+      required: [type, children]
+      description: >
+        session.children {session?}: every descendant of the target (id or
+        name), recursively, that is visible or a consult. With no session, a
+        session caller gets its own descendants and the operator every
+        session with a parent. A session caller naming a session outside its
+        own tree gets session_scope.
+      properties:
+        type:
+          type: string
+          const: children
+        children:
+          type: array
+          items:
+            type: object
+            required: [id, name, verdict, report]
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              role:
+                type: string
+              state:
+                $ref: "#/components/schemas/AgentState"
+              verdict:
+                type: string
+                description: As ChildVerdict.verdict; working before the first pass.
+              reason:
+                type: string
+              since:
+                type: string
+                format: date-time
+              last_output:
+                type: string
+                format: date-time
+                description: When the holder last saw output; absent when unknown.
+              report:
+                type: boolean
+                description: The child's .aiman_report.md passed validation at the last pass.
+              pr:
+                type: string
+                description: merged when the child's branch PR is known to be merged.
+              todo:
+                type: string
+                description: The parent's to-do item linking this child.
     SessionListResult:
       type: object
       required: [type, sessions]
@@ -4683,7 +4756,12 @@ components:
           description: Sent beside state on session_activity.
         session:
           $ref: "#/components/schemas/Session"
-          description: The new or changed session on session_created.
+          description: >
+            The new or changed session on session_created, sent again when a
+            child's verdict changes.
+        child:
+          $ref: "#/components/schemas/ChildVerdict"
+          description: On session_activity, a child's child-care verdict.
         rev:
           type: integer
           format: int64
