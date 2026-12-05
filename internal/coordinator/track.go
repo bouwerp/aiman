@@ -91,10 +91,28 @@ type Tracker struct {
 	// Now is the clock. nil is time.Now.
 	Now func() time.Time
 
+	// Care reads the child-care settings. nil is DefaultCareConfig().
+	Care func() CareConfig
+	// Probe fills the runtime facts of one child. An error skips the child
+	// this pass. nil skips the child-care pass.
+	Probe func(ctx context.Context, child domain.Session) (ChildFacts, error)
+	// Sample takes a fresh state sample just before a terminate. nil never
+	// terminates.
+	Sample func(ctx context.Context, child domain.Session) (domain.AgentState, error)
+	// OnVerdicts gets every child's verdict, keyed by child id, after each
+	// pass.
+	OnVerdicts func(map[string]ChildVerdict)
+	// LastSent reads the last class sent for a child from the parent's
+	// ledger (child.verdict). nil, or "", is none. Read once per child per
+	// serve run.
+	LastSent func(ctx context.Context, parentID, childID string) Verdict
+
 	// asked holds the notes already sent (a missing report, surprises), so
 	// each goes out once per serve run.
 	mu    sync.Mutex
 	asked map[string]bool
+	// care is the child-care pass's memory for this serve run.
+	care careState
 }
 
 // Run calls TrackOnce now and then every interval until ctx ends.
@@ -191,7 +209,7 @@ func (t *Tracker) finish(ctx context.Context, parent, child domain.Session) {
 	err := t.Finish(ctx, child)
 	if err == nil {
 		if t.Ledger != nil {
-			t.Ledger(ctx, parent.ID, domain.EventChildFinished, map[string]any{"child": child.ID})
+			t.Ledger(ctx, parent.ID, domain.EventChildFinished, map[string]any{"child": child.ID, "reason": ReasonLanded})
 		}
 		return
 	}
