@@ -149,6 +149,9 @@ func waitForSessionEvent(st *sessionStream) tea.Cmd {
 
 // applySessionEvent reacts to one event and queues the wait for the next.
 func (m *Model) applySessionEvent(msg sessionEventMsg) tea.Cmd {
+	// A child's verdict rides on session_created and session_activity. It is
+	// state, so it is kept even from a stream that was just stopped.
+	m.applyChildCareEvent(msg.event)
 	st, ok := m.streams[msg.host]
 	if !ok {
 		return nil // the stream was stopped; stop consuming it
