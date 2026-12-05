@@ -10,7 +10,7 @@ Aiman is a **terminal UI (TUI) orchestrator** written in Go. It manages the full
 
 - Turns a JIRA ticket into a git worktree + terminal session + mutagen sync + AI agent in one flow
 - Tracks active sessions, provides live pane previews, git status, and AI summaries
-- Supports Claude Code, Antigravity CLI, GitHub Copilot, Kilo Code, Cursor, Pi, Muse Code, Deep Code, Qwen Code and OpenCode 2 as agents
+- Supports Claude Code, Antigravity CLI, GitHub Copilot, Kilo Code, Cursor, Pi, Muse Code, Deep Code, Qwen Code, OpenCode 2 and FreeHand as agents
 
 Binary: `aiman` — built from `./cmd/aiman/main.go`  
 Module: `github.com/bouwerp/aiman`  
@@ -438,6 +438,19 @@ Spec: `docs/specs/local-agents.md`; design rev 7 (as built) at https://aiman.fyi
 - **OpenCode transcript**: `transcript` reads OpenCode 2 sessions read-only from `opencode.db` (`OPENCODE_DB` rules, `:memory:` unsupported): parts then inline content per message, revisions for in-place updates, cursors bound to database and session, change detection by `PRAGMA data_version`.
 - `agents.models qwen` in serve reads `~/.qwen/settings.json`.
 - `agent.FamilyQwen`: family from the model id (`qwen…`) for any multi-model agent.
+
+## FreeHand
+
+Design (as approved, rev 3): https://aiman.fyi/a/ytppctxz62taulbaik4a/. FreeHand is microsoft/FreeHand (`freehand`, PyPI `freehand-ai`), a Python TUI with one bash tool and no sandbox; aiman's session scope and nice level are its only limits. Anthropic only for now.
+
+- **Launch**: every launch goes through `~/.aiman/hooks/freehand-launch.sh` (`agenthook.WriteFreehandLauncher`, `FreehandLauncherPath`, `FreehandCommand`), written by the hook install, and by prepare and revive on the remote (`skills/freehand_install.go`). It runs `aiman agents sync-keys --agent freehand` (a missing or failing aiman never stops the launch, and its output is dropped), then `exec freehand --provider anthropic "$@"`. `--model` and `--effort` (low…max) pass through. Resume is `--resume <id>`.
+- **Catalog**: `claude-opus-5-5` (default), `claude-sonnet-5-5`, `claude-fable-5-2`; `Cheap` `claude-sonnet-5-5`. `agents.models freehand` runs `freehand models --provider anthropic` (`ParseFreehandModels`, first token of `slug  (name)`). No family of its own: `agent.Family` reads the model id. No auto-updater, so the update guard is empty.
+- **Key**: `sharedkeys.SyncFreehand` copies Pi's Anthropic API key with `freehand login anthropic` (no `--default`) on stdin; FreeHand stores it in `~/.freehand/auth.json`. The ledger `~/.aiman/shared-keys.json` keeps a `freehand` map beside `opencode` (sha256 only; OpenCode's `Sync` keeps it). A non-empty `ANTHROPIC_API_KEY` skips the sync. The key never goes on argv, into output, an error or a log.
+- **Hooks**: `ensureFreehand` (`internal/agenthook/freehand.go`) runs when `freehand` is on PATH or `~/.freehand` exists, creating `config.json` if needed, and merges `{command, timeout_s}` entries for `on_session_start`, `pre_bash` (`timeout_s` 2) and `post_turn` into `hooks`, keeping user entries in any form (string, object, list). An invalid `config.json` is never rewritten: FreeHand refuses to start with one. The entries call `~/.aiman/hooks/freehand-report.sh` (`FreehandReporterPath`), which stamps `vendor: freehand`, `source: lifecycle` and a monotonic `seq` (below 2^53), sends the report through `aiman session report-agent-session --from-stdin` in the background with stdout and stderr closed, and exits 0 at once: `pre_bash` blocks, and FreeHand refuses the bash command on a timeout or non-zero exit. A string `session` in any hook payload is a native id (`payload.go`); `on_session_start` and `post_turn` are idle, `pre_bash` working, `post_bash` no state. There is no end hook: ended comes from the holder exit, and a turn with no bash command stays idle.
+- **Trust**: `TrustWorkspacePaths` calls `EnsureFreehandWorkspaceTrusted` (`usecase/freehand_trust.go`), which writes `projects[<resolved git root, else resolved dir>] = "trusted"` into `~/.freehand/config.json` when `~/.freehand` exists, never changing `"untrusted"` and leaving an invalid file alone. Without trust FreeHand asks a dialog and does not load `AGENTS.md`.
+- **Ready**: `composerReadyRe` matches the composer placeholder `/ commands · @ files` (FreeHand v0.1.1 `src/freehand/tui.py`). The fixture's footer row is not from a live capture.
+- **Updates**: `agentupdate` entry `freehand`: latest from `https://pypi.org/pypi/freehand-ai/json` field `info.version` (`LatestHTTPJSON` accepts dotted fields), update `freehand update`.
+- Not built: transcript and usage readers.
 
 ## Session Restart
 
