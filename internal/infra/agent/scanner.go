@@ -72,6 +72,11 @@ var knownAgents = []domain.Agent{
 		Description: "OpenCode 2 CLI (@opencode/cli)",
 	},
 	{
+		Name:        "FreeHand",
+		Command:     "freehand",
+		Description: "FreeHand coding agent (freehand-ai)",
+	},
+	{
 		Name:        "Ageni",
 		Command:     "ageni",
 		Description: "Ageni multi-provider coding agent (github.com/bouwerp/ageni)",
