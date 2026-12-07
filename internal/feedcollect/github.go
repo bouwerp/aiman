@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/feedsources"
 	"github.com/bouwerp/aiman/internal/redact"
 )
 
@@ -40,14 +41,19 @@ var ghReasons = map[string]bool{
 	"comment":          false,
 }
 
-type githubSource struct{ gh GHFunc }
+type githubSource struct {
+	sub feedsources.Subscription
+	gh  GHFunc
+}
 
-// NewGitHubSource reads the member's GitHub notifications through the host's
-// gh, conditionally on the last ETag.
-func NewGitHubSource(gh GHFunc) Source { return &githubSource{gh: gh} }
+// NewGitHubSource reads the member's GitHub notifications for sub through
+// the host's gh, conditionally on the last ETag.
+func NewGitHubSource(sub feedsources.Subscription, gh GHFunc) Source {
+	return &githubSource{sub: sub, gh: gh}
+}
 
-func (g *githubSource) Name() domain.FeedSource { return "github" }
-func (g *githubSource) Every() time.Duration    { return GitHubEvery }
+func (g *githubSource) Sub() feedsources.Subscription { return g.sub }
+func (g *githubSource) Every() time.Duration          { return everyOr(g.sub, GitHubEvery) }
 
 type ghNotification struct {
 	ID        string `json:"id"`
@@ -70,7 +76,7 @@ const ghMaxPages = 10
 // Poll asks for notifications updated since the cursor, sending the last
 // ETag with the first page. A 304 returns no events and the cursors it was
 // given. Pages are read until a short one, at most ghMaxPages.
-func (g *githubSource) Poll(ctx context.Context, cursors map[string]string, mutes []domain.FeedMute) ([]domain.FeedEvent, map[string]string, error) {
+func (g *githubSource) Poll(ctx context.Context, cursors map[string]string) ([]domain.FeedEvent, map[string]string, error) {
 	next := maps.Clone(cursors)
 	if next == nil {
 		next = map[string]string{}
@@ -122,7 +128,7 @@ func (g *githubSource) Poll(ctx context.Context, cursors map[string]string, mute
 			}
 			ev := ghEvent(n, urgent)
 			g.enrich(ctx, n, &ev)
-			evs = append(evs, finish(ev, g.Name()))
+			evs = append(evs, finish(ev, g.sub))
 		}
 		if len(ns) < ghPerPage {
 			break
@@ -131,7 +137,7 @@ func (g *githubSource) Poll(ctx context.Context, cursors map[string]string, mute
 	if since != "" {
 		next[ghSinceCursor] = since
 	}
-	return unmuted(evs, mutes), next, nil
+	return evs, next, nil
 }
 
 const (

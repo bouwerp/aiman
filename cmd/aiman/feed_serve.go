@@ -16,6 +16,7 @@ import (
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/feed"
 	"github.com/bouwerp/aiman/internal/feeddb"
+	"github.com/bouwerp/aiman/internal/feedsources"
 	"github.com/bouwerp/aiman/internal/harness/images"
 	"github.com/bouwerp/aiman/internal/infra/config"
 	"github.com/bouwerp/aiman/internal/infra/slack"
@@ -173,6 +174,7 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		srv.SetFeed(server.FeedDeps{Settings: f})
 		return nil
 	}
+	importFeedSources(dir, f)
 	fdir := filepath.Join(dir, "feed")
 	lazy := &lazyFeedDB{path: feeddb.Path(dir)}
 	if _, _, err := lazy.handles(); errors.Is(err, feeddb.ErrNoDatabase) {
@@ -236,6 +238,29 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		go m.Run(ctx)
 	}
 	return lazy.Close
+}
+
+// importFeedSources turns feed.sessions, feed.github and feed.slack into
+// subscriptions in ~/.aiman/feed-sources.yaml once (feedsources.ImportLegacy),
+// and after that warns once per start when those blocks are still set.
+func importFeedSources(dir string, f config.FeedConfig) {
+	store := feedsources.Store{Path: feedsources.Path(filepath.Dir(dir))}
+	file, err := store.Load()
+	if err != nil {
+		log.Printf("feed: read subscriptions: %v", err)
+		return
+	}
+	if file.Imported {
+		if feedsources.LegacySet(f) {
+			log.Printf("feed: feed.sessions, feed.github and feed.slack were imported into %s once and no longer apply", store.Path)
+		}
+		return
+	}
+	if err := feedsources.ImportLegacy(store, f, slackConfigured(slack.TokenPath(dir))); err != nil {
+		log.Printf("feed: import feed sources: %v", err)
+		return
+	}
+	log.Printf("feed: imported feed.sessions, feed.github and feed.slack into %s", store.Path)
 }
 
 // feedOffSources is the config's switched-off sources as feed sources.

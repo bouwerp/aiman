@@ -65,7 +65,7 @@ func enrichNote(id, updated string) map[string]any {
 
 func TestGitHubSourceEnrichesPullRequests(t *testing.T) {
 	gh := &enrichGH{notes: []map[string]any{enrichNote("901", "2026-11-20T09:00:00Z")}}
-	evs, _, err := feedcollect.NewGitHubSource(gh.run).Poll(context.Background(), map[string]string{}, nil)
+	evs, _, err := feedcollect.NewGitHubSource(ghSub, gh.run).Poll(context.Background(), map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestGitHubSourceEnrichesPullRequests(t *testing.T) {
 
 func TestGitHubSourceEnrichmentFailureKeepsTheEvent(t *testing.T) {
 	gh := &enrichGH{notes: []map[string]any{enrichNote("901", "2026-11-20T09:00:00Z")}, failPulls: true}
-	evs, _, err := feedcollect.NewGitHubSource(gh.run).Poll(context.Background(), map[string]string{}, nil)
+	evs, _, err := feedcollect.NewGitHubSource(ghSub, gh.run).Poll(context.Background(), map[string]string{})
 	if err != nil {
 		t.Fatalf("a failed enrichment failed the poll: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestGitHubSourceReadsEveryPage(t *testing.T) {
 		notes = append(notes, n)
 	}
 	gh := &enrichGH{notes: notes}
-	evs, _, err := feedcollect.NewGitHubSource(gh.run).Poll(context.Background(), map[string]string{}, nil)
+	evs, _, err := feedcollect.NewGitHubSource(ghSub, gh.run).Poll(context.Background(), map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
