@@ -1,22 +1,16 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"mime"
 	"os"
-	"path/filepath"
 	"text/tabwriter"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/server"
+	"github.com/bouwerp/aiman/internal/usecase"
 )
 
 const fileShareUsage = `usage:
@@ -28,10 +22,7 @@ const fileShareUsage = `usage:
 type rpcCaller func(method string, params any, out any) error
 
 // sharedFile is what serve stored for one shared file.
-type sharedFile struct {
-	Name, Path, SHA256, MIME string
-	Bytes                    int64
-}
+type sharedFile = usecase.SharedFile
 
 // runFileShare is `aiman file`: the operator's side of a session's inbox.
 func runFileShare(args []string) error {
@@ -137,99 +128,7 @@ func serveCaller() rpcCaller {
 	}
 }
 
-// shareFiles uploads each path in MaxShareChunkBytes chunks as one batch and
-// returns what serve stored. progress may be nil.
+// shareFiles uploads each path as one batch through usecase.ShareFiles.
 func shareFiles(call rpcCaller, session, caption, source string, paths []string, progress func(name string, sent, total int64)) ([]sharedFile, error) {
-	batch, err := randomBatchID()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]sharedFile, 0, len(paths))
-	for i, path := range paths {
-		f, err := shareOneFile(call, session, caption, source, batch, path, i == len(paths)-1, progress)
-		if err != nil {
-			return out, fmt.Errorf("%s: %w", path, err)
-		}
-		out = append(out, f)
-	}
-	return out, nil
-}
-
-func shareOneFile(call rpcCaller, session, caption, source, batch, path string, last bool, progress func(string, int64, int64)) (sharedFile, error) {
-	fh, err := os.Open(path)
-	if err != nil {
-		return sharedFile{}, err
-	}
-	defer fh.Close()
-	fi, err := fh.Stat()
-	if err != nil {
-		return sharedFile{}, err
-	}
-	if !fi.Mode().IsRegular() {
-		return sharedFile{}, errors.New("not a regular file")
-	}
-	h := sha256.New()
-	if _, err := io.Copy(h, fh); err != nil {
-		return sharedFile{}, err
-	}
-	name := filepath.Base(path)
-	size := fi.Size()
-	params := map[string]any{
-		"session": session, "name": name, "size": size, "sha256": hex.EncodeToString(h.Sum(nil)),
-		"batch": batch, "source": source,
-	}
-	if mt := mime.TypeByExtension(filepath.Ext(name)); mt != "" {
-		params["mime"] = mt
-	}
-	if caption != "" {
-		params["caption"] = caption
-	}
-	var start struct {
-		Upload string `json:"upload"`
-	}
-	if err := call("file.put_start", params, &start); err != nil {
-		return sharedFile{}, err
-	}
-	if _, err := fh.Seek(0, io.SeekStart); err != nil {
-		return sharedFile{}, err
-	}
-	buf := make([]byte, server.MaxShareChunkBytes)
-	var sent int64
-	for sent < size {
-		n, err := io.ReadFull(fh, buf[:min(int64(len(buf)), size-sent)])
-		if err != nil {
-			return sharedFile{}, err
-		}
-		var ack struct {
-			Received int64 `json:"received"`
-		}
-		if err := call("file.put_chunk", map[string]any{
-			"upload": start.Upload, "offset": sent, "data": base64.StdEncoding.EncodeToString(buf[:n]),
-		}, &ack); err != nil {
-			return sharedFile{}, err
-		}
-		sent += int64(n)
-		if progress != nil {
-			progress(name, sent, size)
-		}
-	}
-	var done struct {
-		Name   string `json:"name"`
-		Path   string `json:"path"`
-		Bytes  int64  `json:"bytes"`
-		SHA256 string `json:"sha256"`
-		MIME   string `json:"mime"`
-	}
-	if err := call("file.put_finish", map[string]any{"upload": start.Upload, "last": last}, &done); err != nil {
-		return sharedFile{}, err
-	}
-	return sharedFile{Name: done.Name, Path: done.Path, SHA256: done.SHA256, MIME: done.MIME, Bytes: done.Bytes}, nil
-}
-
-func randomBatchID() (string, error) {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+	return usecase.ShareFiles(usecase.ShareCall(call), session, caption, source, paths, progress)
 }
