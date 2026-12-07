@@ -191,6 +191,8 @@ type Server struct {
 	// artifactDefaults is the host's default share list; nil until
 	// SetArtifactDefaults.
 	artifactDefaults ArtifactDefaultsStore
+	// google is the Google integration; nil until SetGoogle.
+	google *googleService
 	// transcripts opens vendor transcripts; nil until SetTranscripts.
 	transcripts TranscriptSource
 	// trPins are the readers session.transcript opened lately, which the
@@ -539,6 +541,10 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 	case "artifact.publish", "artifact.list", "artifact.get", "artifact.share", "artifact.unshare", "artifact.delete",
 		"artifact.defaults", "artifact.defaults_set":
 		return s.dispatchArtifact(ctx, req)
+	case "google.status", "google.client_set", "google.auth_start", "google.logout",
+		"google.meet_list", "google.meet_transcript", "google.calendar_list",
+		"google.drive_search", "google.drive_read", "google.gmail_search", "google.gmail_thread":
+		return s.dispatchGoogle(ctx, req)
 	case "local_models.list", "local_models.detect", "local_models.add", "local_models.set", "local_models.remove":
 		return s.dispatchLocalModels(ctx, req)
 	case "review.reveal", "review.post", "review.refresh", "review.run", "review.debug", "review.coverage",

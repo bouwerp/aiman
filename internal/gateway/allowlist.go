@@ -8,7 +8,9 @@ var (
 	// harness.result and harness.image_status are here because the phone only
 	// reads the harness: every other harness method starts, stops or judges a
 	// run, reads its logs or database, or approves an image, and stays off the device
-	// list.
+	// list. google.status and the Meet and Calendar reads are here; the Drive
+	// and Gmail reads stay off the device list because they can expose any
+	// document or mail, and google.client_set carries the client secret.
 	deviceReadMethods = []string{
 		"ping",
 		"session.list", "session.get", "session.children", "session.read", "session.wait", "session.log",
@@ -25,6 +27,7 @@ var (
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
 		"local_models.list",
+		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
 	// todo.mirror is left out: it stands for the agent's own task list, which
@@ -59,7 +62,8 @@ var (
 	// aws.login_code and aws.logout are here because one submits a console
 	// sign-in code and the other ends a profile's console session.
 	// aws.credentials_put is here because it replaces a profile's host
-	// credentials.
+	// credentials. google.auth_start and google.logout are here because they
+	// replace or remove the host's Google login.
 	// host.update, host.restart and gateway.restart_serve are here because they
 	// restart daemons. host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
@@ -73,6 +77,7 @@ var (
 		"host.update", "host.restart", "host.logs",
 		"gateway.restart_serve",
 		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",
+		"google.auth_start", "google.logout",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.
 	gatewayMethods = []string{"push.register", "push.unregister", "gateway.restart_serve"}

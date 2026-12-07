@@ -871,6 +871,17 @@ components:
             - local_models.add
             - local_models.set
             - local_models.remove
+            - google.status
+            - google.client_set
+            - google.auth_start
+            - google.logout
+            - google.meet_list
+            - google.meet_transcript
+            - google.calendar_list
+            - google.drive_search
+            - google.drive_read
+            - google.gmail_search
+            - google.gmail_thread
             - review.reveal
             - review.post
             - review.refresh
@@ -1031,7 +1042,9 @@ components:
           format: int64
           description: >
             session.process_output: byte offset to read from; absent reads the
-            last 256 KiB.
+            last 256 KiB. google.meet_list takes since as an RFC 3339 string
+            instead (records that ended at or after it); the schema keeps the
+            integer type for clients of older releases.
         discard:
           type: boolean
           description: >
@@ -1257,6 +1270,36 @@ components:
         code:
           type: string
           description: aws.login_code, required. The sign-in code; never logged or stored.
+        record:
+          type: string
+          description: google.meet_transcript, required. A conference record name from google.meet_list.
+        q:
+          type: string
+          description: >
+            google.drive_search and google.gmail_search, required: Google's
+            own query syntax. google.calendar_list: optional free text.
+        from:
+          type: string
+          format: date-time
+          description: google.calendar_list, the start of the window.
+        to:
+          type: string
+          format: date-time
+          description: google.calendar_list, the end of the window.
+        page:
+          type: string
+          description: google.* lists, the next token from the previous reply.
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [meet, calendar, drive, gmail]
+          description: google.auth_start, short scope names; default meet and calendar.
+        client:
+          type: string
+          description: >
+            google.client_set, required. The OAuth client JSON text as Google
+            downloads it, or {client_id, client_secret}. Operator only.
         device_id:
           type: string
         states:
@@ -1301,6 +1344,17 @@ components:
             - $ref: "#/components/schemas/AWSSetupScriptResult"
             - $ref: "#/components/schemas/AWSMintSpecResult"
             - $ref: "#/components/schemas/AWSCredentialsPutResult"
+            - $ref: "#/components/schemas/GoogleStatusResult"
+            - $ref: "#/components/schemas/GoogleClientResult"
+            - $ref: "#/components/schemas/GoogleAuthResult"
+            - $ref: "#/components/schemas/GoogleLogoutResult"
+            - $ref: "#/components/schemas/GoogleMeetRecordsResult"
+            - $ref: "#/components/schemas/GoogleMeetTranscriptResult"
+            - $ref: "#/components/schemas/GoogleCalendarEventsResult"
+            - $ref: "#/components/schemas/GoogleDriveFilesResult"
+            - $ref: "#/components/schemas/GoogleDriveFileResult"
+            - $ref: "#/components/schemas/GoogleGmailThreadsResult"
+            - $ref: "#/components/schemas/GoogleGmailThreadResult"
             - $ref: "#/components/schemas/AgentsStatusResult"
             - $ref: "#/components/schemas/OverviewRunResult"
             - $ref: "#/components/schemas/OverviewRunsResult"
@@ -3260,6 +3314,285 @@ components:
           type: array
           items:
             type: string
+    GoogleStatusResult:
+      type: object
+      description: >
+        google.status {} (any caller, device read). serve holds the Google
+        login on the host; tokens never appear here. login is present when a
+        google.auth_start ran in the last 10 minutes.
+      required: [type, client, logged_in]
+      properties:
+        type:
+          type: string
+          const: google_status
+        client:
+          type: boolean
+        logged_in:
+          type: boolean
+        email:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [meet, calendar, drive, gmail]
+        expires_at:
+          type: string
+          format: date-time
+        login:
+          type: object
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum: [pending, done, failed, expired]
+            error:
+              type: string
+            expires_at:
+              type: string
+              format: date-time
+    GoogleClientResult:
+      type: object
+      description: >
+        google.client_set {client}: stores the OAuth client on the host.
+        Operator only (needs_operator for a session); off the device
+        allowlist because it carries the client secret.
+      required: [type, client_id]
+      properties:
+        type:
+          type: string
+          const: google_client
+        client_id:
+          type: string
+    GoogleAuthResult:
+      type: object
+      description: >
+        google.auth_start {scopes?}: starts a login on the host and answers
+        the consent URL. A pending login answers its own URL. Operator only;
+        needs allow_destructive on a device token. No client is
+        google_unconfigured; an unknown scope is invalid_params.
+      required: [type, url, expires_at]
+      properties:
+        type:
+          type: string
+          const: google_auth
+        url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    GoogleLogoutResult:
+      type: object
+      description: >
+        google.logout {}: deletes the host's Google login and keeps the
+        client. Operator only; needs allow_destructive on a device token.
+      required: [type]
+      properties:
+        type:
+          type: string
+          const: google_logout
+    GoogleMeetRecordsResult:
+      type: object
+      description: >
+        google.meet_list {since?, page?, limit?} (limit at most 100). Device
+        read. Errors: google_unconfigured, google_scope (data.scope),
+        google_api (data.status).
+      required: [type, records]
+      properties:
+        type:
+          type: string
+          const: google_meet_records
+        records:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              space:
+                type: string
+              meeting_code:
+                type: string
+              start:
+                type: string
+                format: date-time
+              end:
+                type: string
+                format: date-time
+        next:
+          type: string
+    GoogleMeetTranscriptResult:
+      type: object
+      description: >
+        google.meet_transcript {record, page?}. Device read. Text passes
+        redaction; truncated when the answer reached 256 KiB.
+      required: [type, record, entries]
+      properties:
+        type:
+          type: string
+          const: google_meet_transcript
+        record:
+          type: string
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              start:
+                type: string
+                format: date-time
+              speaker:
+                type: string
+              text:
+                type: string
+        next:
+          type: string
+        truncated:
+          type: boolean
+    GoogleCalendarEventsResult:
+      type: object
+      description: google.calendar_list {from?, to?, q?, page?}. Device read.
+      required: [type, events]
+      properties:
+        type:
+          type: string
+          const: google_calendar_events
+        events:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              start:
+                type: string
+                format: date-time
+              end:
+                type: string
+                format: date-time
+              attendees:
+                type: array
+                items:
+                  type: string
+              meeting_code:
+                type: string
+              link:
+                type: string
+        next:
+          type: string
+    GoogleDriveFilesResult:
+      type: object
+      description: >
+        google.drive_search {q, page?}. Off the device allowlist: Drive reads
+        can expose any document.
+      required: [type, files]
+      properties:
+        type:
+          type: string
+          const: google_drive_files
+        files:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              mime:
+                type: string
+              modified:
+                type: string
+                format: date-time
+              link:
+                type: string
+        next:
+          type: string
+    GoogleDriveFileResult:
+      type: object
+      description: >
+        google.drive_read {id, offset?, limit?} (limit at most 262144): one
+        page of the file's text. Off the device allowlist.
+      required: [type, id, offset, data, eof]
+      properties:
+        type:
+          type: string
+          const: google_drive_file
+        id:
+          type: string
+        name:
+          type: string
+        mime:
+          type: string
+        offset:
+          type: integer
+          format: int64
+        data:
+          type: string
+        eof:
+          type: boolean
+    GoogleGmailThreadsResult:
+      type: object
+      description: >
+        google.gmail_search {q, page?}. Off the device allowlist: Gmail reads
+        can expose any mail.
+      required: [type, threads]
+      properties:
+        type:
+          type: string
+          const: google_gmail_threads
+        threads:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              subject:
+                type: string
+              from:
+                type: string
+              date:
+                type: string
+                format: date-time
+              snippet:
+                type: string
+        next:
+          type: string
+    GoogleGmailThreadResult:
+      type: object
+      description: >
+        google.gmail_thread {id}: the thread's messages as text; truncated
+        when the answer reached 1 MiB. Off the device allowlist.
+      required: [type, id, messages]
+      properties:
+        type:
+          type: string
+          const: google_gmail_thread
+        id:
+          type: string
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              from:
+                type: string
+              to:
+                type: string
+              date:
+                type: string
+                format: date-time
+              subject:
+                type: string
+              text:
+                type: string
+        truncated:
+          type: boolean
     ArtifactDefaultsResult:
       type: object
       description: >

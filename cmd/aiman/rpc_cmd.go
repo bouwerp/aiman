@@ -106,6 +106,20 @@ var rpcMethods = map[string]bool{
 	"aws.setup_script":    true,
 	"aws.mint_spec":       true,
 	"aws.credentials_put": true,
+
+	// Google: serve refuses client_set, auth_start and logout from a session
+	// caller.
+	"google.status":          true,
+	"google.client_set":      true,
+	"google.auth_start":      true,
+	"google.logout":          true,
+	"google.meet_list":       true,
+	"google.meet_transcript": true,
+	"google.calendar_list":   true,
+	"google.drive_search":    true,
+	"google.drive_read":      true,
+	"google.gmail_search":    true,
+	"google.gmail_thread":    true,
 }
 
 // rpcParams validates the method and params. It passes the bytes through

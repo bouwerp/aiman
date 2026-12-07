@@ -53,6 +53,9 @@ const (
 	// EventArtifactDefaultsSet records an operator change of the host's
 	// default share list: counts and the switch, never the addresses.
 	EventArtifactDefaultsSet EventKind = "artifact.defaults_set"
+	// EventGoogleRead records one google.* read: method, ids and bytes of the
+	// answer. It never records content.
+	EventGoogleRead EventKind = "google.read"
 	// EventConsultFinished records a consult's report on its parent's ledger:
 	// objection counts by severity and the verdict.
 	EventConsultFinished EventKind = "consult.finished"
@@ -194,6 +197,10 @@ const AWSLoginLedger = "aws-login"
 // ArtifactsLedger is the ledger id of the operator's artifact share and
 // delete rows. Those actions are host-wide and belong to no session.
 const ArtifactsLedger = "artifacts"
+
+// GoogleLedger is the ledger id of the operator's google.* reads. A read
+// from a session goes on that session's ledger.
+const GoogleLedger = "google"
 
 // OverviewLedger is the ledger id of the overview.* rows. A run covers the
 // whole host, so it has no session of its own.
