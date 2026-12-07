@@ -1,31 +1,19 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
 )
 
 const feedUsage = `Usage: aiman feed status [--json]
-       aiman feed actions [--state a,b] [--limit N] [--json]
        aiman feed batches [--limit N] [--before ID] [--json]
        aiman feed events [--batch N] [--digest] [--limit N] [--json]
-       aiman feed memory [--json]
-       aiman feed act <id> approve [--option N] [--text T]
-       aiman feed act <id> dismiss [--reason R] [--until T] [--note N]
 `
-
-var feedDismissReasons = map[string]bool{
-	"not_relevant": true, "handled": true, "later": true,
-	"mute_thread": true, "mute_sender": true, "mute_channel": true,
-}
 
 // feedBoolFlags take no value.
 var feedBoolFlags = map[string]bool{"json": true, "digest": true}
@@ -47,7 +35,7 @@ func parseFeedFlags(args []string) (map[string]string, []string, error) {
 			continue
 		}
 		switch key {
-		case "state", "limit", "batch", "option", "text", "reason", "until", "note":
+		case "limit", "batch", "before":
 		default:
 			return nil, nil, fmt.Errorf("unknown flag %s", a)
 		}
@@ -68,7 +56,7 @@ func feedUsageErr(msg string) error {
 	return errUsage
 }
 
-// runFeed is `aiman feed`: reads and decisions through serve's feed.* RPCs.
+// runFeed is `aiman feed`: reads through serve's feed.* RPCs.
 func runFeed(args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return feedUsageErr("")
@@ -92,26 +80,11 @@ func runFeed(args []string, out io.Writer) error {
 	params := map[string]any{}
 	var method string
 	switch sub {
-	case "status", "memory":
+	case "status":
 		if len(rest) != 0 {
 			return feedUsageErr("")
 		}
 		method = "feed." + sub
-	case "actions":
-		if len(rest) != 0 {
-			return feedUsageErr("")
-		}
-		method = "feed.actions"
-		if v := flags["state"]; v != "" {
-			params["state"] = strings.Split(v, ",")
-		}
-		n, ok, err := intFlag("limit")
-		if err != nil {
-			return feedUsageErr(err.Error())
-		}
-		if ok {
-			params["limit"] = n
-		}
 	case "batches":
 		if len(rest) != 0 {
 			return feedUsageErr("")
@@ -149,8 +122,6 @@ func runFeed(args []string, out io.Writer) error {
 		} else if ok {
 			params["limit"] = l
 		}
-	case "act":
-		return runFeedAct(rest, flags, out)
 	default:
 		return feedUsageErr("unknown subcommand " + sub)
 	}
@@ -169,150 +140,25 @@ func runFeed(args []string, out io.Writer) error {
 	return printFeed(out, sub, res)
 }
 
-func runFeedAct(rest []string, flags map[string]string, out io.Writer) error {
-	if len(rest) != 2 {
-		return feedUsageErr("act needs <id> and approve or dismiss")
-	}
-	id, err := strconv.ParseInt(rest[0], 10, 64)
-	if err != nil || id < 1 {
-		return feedUsageErr("action id must be a positive number")
-	}
-	op := rest[1]
-	params := map[string]any{"id": id, "op": op}
-	option := 0
-	switch op {
-	case "approve":
-		option = 1
-		if v, ok := flags["option"]; ok {
-			n, err := strconv.Atoi(v)
-			if err != nil || n < 1 {
-				return feedUsageErr("--option is a number from 1")
-			}
-			option = n
-		}
-		params["option"] = option - 1
-	case "dismiss":
-		reason := flags["reason"]
-		if reason == "" {
-			reason = string(domain.FeedNotRelevant)
-		}
-		if !feedDismissReasons[reason] {
-			return feedUsageErr("unknown --reason " + reason)
-		}
-		params["reason"] = reason
-		if v := flags["until"]; v != "" {
-			t, err := time.Parse(time.RFC3339, v)
-			if err != nil {
-				return feedUsageErr("--until is an RFC 3339 time")
-			}
-			params["until"] = t.UTC().Format(time.RFC3339)
-		}
-		if v := flags["note"]; v != "" {
-			params["note"] = v
-		}
-	default:
-		return feedUsageErr("act op is approve or dismiss")
-	}
-	sock, err := socketPath()
-	if err != nil {
-		writeCLIError("server_not_running", err.Error())
-		return err
-	}
-	if text, ok := flags["text"]; ok && op == "approve" {
-		edited, err := feedEditedParams(sock, id, option-1, text)
-		if err != nil {
-			return err
-		}
-		params["params"] = edited
-	}
-	res, err := callOverview(sock, "feed.act", params)
-	if err != nil {
-		return err
-	}
-	if flags["json"] == "1" {
-		return writeJSON(res)
-	}
-	return printFeed(out, "act", res)
-}
-
-// feedEditedParams reads the action and returns option's params with text
-// replaced, keeping the other params.
-func feedEditedParams(sock string, id int64, option int, text string) (map[string]any, error) {
-	res, err := callOverview(sock, "feed.actions", map[string]any{"id": id})
-	if err != nil {
-		return nil, err
-	}
-	var got struct {
-		Actions []domain.FeedAction `json:"actions"`
-	}
-	if err := decodeInto(res, &got); err != nil {
-		return nil, err
-	}
-	if len(got.Actions) != 1 {
-		return nil, fmt.Errorf("no feed action %d", id)
-	}
-	opts := got.Actions[0].Options
-	if option < 0 || option >= len(opts) {
-		return nil, fmt.Errorf("action %d has %d options, not %d", id, len(opts), option+1)
-	}
-	p := map[string]any{}
-	if len(opts[option].Params) > 0 {
-		if err := json.Unmarshal(opts[option].Params, &p); err != nil {
-			return nil, errors.New("option params are not an object")
-		}
-	}
-	p["text"] = text
-	return p, nil
-}
-
 func printFeed(out io.Writer, sub string, res any) error {
 	switch sub {
-	case "actions":
-		var r struct {
-			Actions []domain.FeedAction `json:"actions"`
-		}
-		if err := decodeInto(res, &r); err != nil {
-			return err
-		}
-		for _, a := range r.Actions {
-			printFeedAction(out, a)
-		}
-		if len(r.Actions) == 0 {
-			fmt.Fprintln(out, "no actions")
-		}
 	case "batches":
 		var r struct {
-			Batches []struct {
-				domain.FeedBatch
-				Actions int `json:"actions"`
-			} `json:"batches"`
-			NextBefore int64 `json:"next_before"`
+			Batches    []domain.FeedBatch `json:"batches"`
+			NextBefore int64              `json:"next_before"`
 		}
 		if err := decodeInto(res, &r); err != nil {
 			return err
 		}
 		for _, b := range r.Batches {
-			fmt.Fprintf(out, "%d  %s  %d attempts  %s  %d events  %d actions  %s\n", b.ID, b.State, b.Attempts,
-				b.StartedAt.Local().Format("2006-01-02 15:04"), len(b.EventIDs), b.Actions, firstFeedLine(b.Summary))
+			fmt.Fprintf(out, "%d  %s  %d attempts  %s  %d events  %s\n", b.ID, b.State, b.Attempts,
+				b.StartedAt.Local().Format("2006-01-02 15:04"), len(b.EventIDs), firstFeedLine(b.Summary))
 		}
 		if len(r.Batches) == 0 {
 			fmt.Fprintln(out, "no batches")
 		}
 		if r.NextBefore > 0 {
 			fmt.Fprintf(out, "more: --before %d\n", r.NextBefore)
-		}
-	case "act":
-		var r struct {
-			Action *domain.FeedAction `json:"action"`
-		}
-		if err := decodeInto(res, &r); err != nil {
-			return err
-		}
-		if r.Action != nil {
-			printFeedAction(out, *r.Action)
-			if r.Action.Result != "" {
-				fmt.Fprintf(out, "    result: %s\n", r.Action.Result)
-			}
 		}
 	case "events":
 		var r struct {
@@ -331,24 +177,6 @@ func printFeed(out io.Writer, sub string, res any) error {
 		return writeJSON(res)
 	}
 	return nil
-}
-
-func printFeedAction(out io.Writer, a domain.FeedAction) {
-	fmt.Fprintf(out, "#%d  %s  %s  %s  [%s]  %s\n", a.ID, a.Priority, a.Kind, feedActionSource(a), a.State, a.Rationale)
-	for i, o := range a.Options {
-		fmt.Fprintf(out, "    %d. %s\n", i+1, o.Label)
-	}
-}
-
-// feedActionSource names the first event the action answers, from its
-// trace, else "-".
-func feedActionSource(a domain.FeedAction) string {
-	for _, t := range a.Trace {
-		if t.Kind == "event" && t.Role == "answers" {
-			return "event " + t.Ref
-		}
-	}
-	return "-"
 }
 
 // firstFeedLine is the first line of s.

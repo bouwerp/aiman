@@ -74,8 +74,6 @@ func TestWriteBatchDirFiles(t *testing.T) {
 		Batch:     domain.FeedBatch{ID: 12, EventIDs: []int64{1, 2}, UpToEventID: 2, State: domain.FeedBatchState("running")},
 		Events:    []domain.FeedEvent{ev(1, func(e *domain.FeedEvent) { e.Enrichment = "enrich-1" }), ev(2, nil)},
 		Context:   []feed.SessionFacts{{ID: "s1", Name: "fix-login", Repo: "o/r", Todos: []string{"todo-a"}}},
-		Memory:    []feed.MemoryBullet{{ID: "m1", Text: "memory-one", At: feedT0}},
-		Decisions: []feed.Decision{{ActionID: 40, Kind: domain.FeedTodoAdd, Outcome: "approved", At: feedT0}},
 		Summaries: []string{"summary-one"},
 		Nonce:     batchNonce,
 		Now:       feedT0,
@@ -84,8 +82,7 @@ func TestWriteBatchDirFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"brief.md": "", "batch.md": "body-1", "context.md": "fix-login", "memory.md": "memory-one",
-		"decisions.md": "40", "summaries.md": "summary-one",
+		"brief.md": "", "batch.md": "body-1", "context.md": "fix-login", "summaries.md": "summary-one",
 	}
 	for name, needle := range want {
 		b, err := os.ReadFile(filepath.Join(dir, name))

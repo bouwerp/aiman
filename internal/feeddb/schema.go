@@ -21,8 +21,6 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS events_thread ON events(thread_key, id);
 CREATE TABLE IF NOT EXISTS cursors(source TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(source, key));
 CREATE TABLE IF NOT EXISTS health(source TEXT PRIMARY KEY, last_poll INTEGER, last_ok INTEGER, error TEXT NOT NULL DEFAULT '', calls INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS mutes(scope TEXT NOT NULL, key TEXT NOT NULL, until INTEGER NOT NULL, action_id INTEGER NOT NULL, PRIMARY KEY(scope, key));
-CREATE TABLE IF NOT EXISTS floor(id INTEGER PRIMARY KEY CHECK(id = 1), min_event_id INTEGER NOT NULL);
 `
 
 // legacySubSQL maps a pre-subscription source to its subscription id.
@@ -110,6 +108,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, baseSchema); err != nil {
+		return err
+	}
+	// Mutes and the prune floor were removed with the action cards.
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS mutes; DROP TABLE IF EXISTS floor;`); err != nil {
 		return err
 	}
 	evCols, err := columns(ctx, tx, "events")

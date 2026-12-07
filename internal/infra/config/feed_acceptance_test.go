@@ -29,12 +29,6 @@ func TestFeedConfigDefaults(t *testing.T) {
 	if got := f.RunTimeoutOrDefault(); got != 5*time.Minute {
 		t.Errorf("RunTimeoutOrDefault = %v, want 5m", got)
 	}
-	if got := f.MuteDaysOrDefault(); got != 7 {
-		t.Errorf("MuteDaysOrDefault = %d, want 7", got)
-	}
-	if got := f.ActionTTLOrDefault(); got != 24*time.Hour {
-		t.Errorf("ActionTTLOrDefault = %v, want 24h", got)
-	}
 	if got := f.RetentionOrDefault(); got != 30*24*time.Hour {
 		t.Errorf("RetentionOrDefault = %v, want 30d", got)
 	}
@@ -47,8 +41,8 @@ func TestFeedConfigSetValues(t *testing.T) {
 	on, zero, three := true, 0, 3
 	f := FeedConfig{
 		Enabled: &on, Interval: "10m", UrgentGap: "0", DailyBatches: &zero,
-		MuteDays: &three, ActionTTL: "2h", Retention: "7d",
-		Slack: FeedSlackConfig{CallsPerMinute: &three},
+		Retention: "7d",
+		Slack:     FeedSlackConfig{CallsPerMinute: &three},
 	}
 	if !f.EnabledOrDefault() || f.IntervalOrDefault() != 10*time.Minute {
 		t.Errorf("enabled %v interval %v", f.EnabledOrDefault(), f.IntervalOrDefault())
@@ -59,8 +53,8 @@ func TestFeedConfigSetValues(t *testing.T) {
 	if f.DailyBatchesOrDefault() != 0 {
 		t.Errorf("daily_batches 0 is no cap, got %d", f.DailyBatchesOrDefault())
 	}
-	if f.MuteDaysOrDefault() != 3 || f.ActionTTLOrDefault() != 2*time.Hour || f.RetentionOrDefault() != 7*24*time.Hour {
-		t.Errorf("mute %d ttl %v retention %v", f.MuteDaysOrDefault(), f.ActionTTLOrDefault(), f.RetentionOrDefault())
+	if f.RetentionOrDefault() != 7*24*time.Hour {
+		t.Errorf("retention %v", f.RetentionOrDefault())
 	}
 	if f.Slack.CallsPerMinuteOrDefault() != 3 {
 		t.Errorf("calls %d", f.Slack.CallsPerMinuteOrDefault())

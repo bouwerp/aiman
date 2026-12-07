@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	harnessscanner "github.com/bouwerp/aiman/build/harness-scanner"
 	"github.com/bouwerp/aiman/internal/agentjob"
@@ -31,28 +30,20 @@ type lazyFeedDB struct {
 	path string
 	mu   sync.Mutex
 	rd   *feeddb.Reader
-	mw   *feeddb.MuteWriter
 }
 
-func (l *lazyFeedDB) handles() (*feeddb.Reader, *feeddb.MuteWriter, error) {
+func (l *lazyFeedDB) handle() (*feeddb.Reader, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.rd != nil && l.mw != nil {
-		return l.rd, l.mw, nil
+	if l.rd != nil {
+		return l.rd, nil
 	}
-	if l.rd == nil {
-		rd, err := feeddb.OpenReader(l.path)
-		if err != nil {
-			return nil, nil, err
-		}
-		l.rd = rd
-	}
-	mw, err := feeddb.OpenMuteWriter(l.path)
+	rd, err := feeddb.OpenReader(l.path)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	l.mw = mw
-	return l.rd, l.mw, nil
+	l.rd = rd
+	return rd, nil
 }
 
 func (l *lazyFeedDB) Close() {
@@ -61,13 +52,10 @@ func (l *lazyFeedDB) Close() {
 	if l.rd != nil {
 		_ = l.rd.Close()
 	}
-	if l.mw != nil {
-		_ = l.mw.Close()
-	}
 }
 
 func (l *lazyFeedDB) After(ctx context.Context, afterID int64, limit int) ([]domain.FeedEvent, error) {
-	rd, _, err := l.handles()
+	rd, err := l.handle()
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +63,7 @@ func (l *lazyFeedDB) After(ctx context.Context, afterID int64, limit int) ([]dom
 }
 
 func (l *lazyFeedDB) ByIDs(ctx context.Context, ids []int64) ([]domain.FeedEvent, error) {
-	rd, _, err := l.handles()
+	rd, err := l.handle()
 	if err != nil {
 		return nil, err
 	}
@@ -83,51 +71,19 @@ func (l *lazyFeedDB) ByIDs(ctx context.Context, ids []int64) ([]domain.FeedEvent
 }
 
 func (l *lazyFeedDB) Thread(ctx context.Context, key string, beforeID int64, limit int) ([]domain.FeedEvent, error) {
-	rd, _, err := l.handles()
+	rd, err := l.handle()
 	if err != nil {
 		return nil, err
 	}
 	return rd.Thread(ctx, key, beforeID, limit)
 }
 
-func (l *lazyFeedDB) Mutes(ctx context.Context, now time.Time) ([]domain.FeedMute, error) {
-	rd, _, err := l.handles()
-	if err != nil {
-		return nil, err
-	}
-	return rd.Mutes(ctx, now)
-}
-
 func (l *lazyFeedDB) Health(ctx context.Context) ([]feeddb.Health, error) {
-	rd, _, err := l.handles()
+	rd, err := l.handle()
 	if err != nil {
 		return nil, err
 	}
 	return rd.Health(ctx)
-}
-
-func (l *lazyFeedDB) Unmute(ctx context.Context, scope domain.FeedMuteScope, key string) error {
-	_, mw, err := l.handles()
-	if err != nil {
-		return err
-	}
-	return mw.Unmute(ctx, scope, key)
-}
-
-func (l *lazyFeedDB) Mute(ctx context.Context, m domain.FeedMute) error {
-	_, mw, err := l.handles()
-	if err != nil {
-		return err
-	}
-	return mw.Mute(ctx, m)
-}
-
-func (l *lazyFeedDB) SetFloor(ctx context.Context, minEventID int64) error {
-	_, mw, err := l.handles()
-	if err != nil {
-		return err
-	}
-	return mw.SetFloor(ctx, minEventID)
 }
 
 // feedEvents is what the feed RPCs read: digest ids resolved, plus health.
@@ -177,7 +133,7 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 	importFeedSources(dir, f)
 	fdir := filepath.Join(dir, "feed")
 	lazy := &lazyFeedDB{path: feeddb.Path(dir)}
-	if _, _, err := lazy.handles(); errors.Is(err, feeddb.ErrNoDatabase) {
+	if _, err := lazy.handle(); errors.Is(err, feeddb.ErrNoDatabase) {
 		log.Printf("feed: the collector has not started yet (no %s)", lazy.path)
 	} else if err != nil {
 		log.Printf("feed: open %s: %v", lazy.path, err)
@@ -205,14 +161,12 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		Events: events, Store: db, RunJob: runJob, Dir: fdir,
 		Agent: agent, Model: model,
 		Interval: f.IntervalOrDefault(), UrgentGap: f.UrgentGapOrDefault(),
-		DailyBatches: f.DailyBatchesOrDefault(), RunTimeout: f.RunTimeoutOrDefault(), ActionTTL: f.ActionTTLOrDefault(),
+		DailyBatches: f.DailyBatchesOrDefault(), RunTimeout: f.RunTimeoutOrDefault(),
 		Digests:    db,
 		Context:    func(ctx context.Context) ([]feed.SessionFacts, error) { return srv.FeedContext(ctx, groups) },
-		SetFloor:   lazy.SetFloor,
 		Gate:       srv.PressureOpen,
 		OffSources: feedOffSources(f),
 		OnBatch:    srv.FeedBatchChanged,
-		OnAction:   srv.FeedActionChanged,
 		Log:        log.Printf,
 	})
 	if err != nil {
@@ -220,18 +174,7 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		lazy.Close()
 		return nil
 	}
-	act := feed.ActDeps{Mutes: lazy, MuteDays: f.MuteDaysOrDefault(), TodoAdd: srv.FeedTodoAdd, TTL: f.ActionTTLOrDefault()}
-	if slackPath := slack.TokenPath(dir); slackConfigured(slackPath) {
-		client := &slack.Client{Tokens: slack.Tokens(slackPath)}
-		act.SlackDraft = func(ctx context.Context, channel, threadTS, text string) (string, error) {
-			d, err := client.Draft(ctx, slack.DraftRequest{Channel: channel, Thread: threadTS, Text: text})
-			if err != nil {
-				return "", err
-			}
-			return "slack draft " + d.ID + " in " + channel + " (Drafts & Sent)", nil
-		}
-	}
-	srv.SetFeed(server.FeedDeps{Enabled: true, Store: db, Events: events, Mutes: lazy, Act: act, Memory: m.Memory(), Dir: fdir, Settings: f})
+	srv.SetFeed(server.FeedDeps{Enabled: true, Store: db, Events: events, Dir: fdir, Settings: f})
 	if agent == "" {
 		log.Printf("feed: no agent the job container can run in feed.agent or the %s tier; batches wait", f.TierOrDefault())
 	} else {

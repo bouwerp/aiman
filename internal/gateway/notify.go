@@ -102,7 +102,6 @@ var pushKinds = map[domain.NotifyKind]bool{
 	domain.NotifyReviewDone:      true,
 	domain.NotifyEnded:           true,
 	domain.NotifyError:           true,
-	domain.NotifyFeedAction:      true,
 	domain.NotifyAWSExpiring:     true,
 	domain.NotifyLocalModelFound: true,
 }
@@ -139,8 +138,6 @@ func (p *phoneSink) Send(ctx context.Context, n domain.Notification) error {
 			title = "Aiman: CI needs you"
 		case domain.NotifyReviewDone:
 			title = "Aiman: review done"
-		case domain.NotifyFeedAction:
-			title = "Aiman: feed action"
 		case domain.NotifyAWSExpiring:
 			title = "Aiman: AWS credentials expiring"
 		case domain.NotifyLocalModelFound:
@@ -149,8 +146,6 @@ func (p *phoneSink) Send(ctx context.Context, n domain.Notification) error {
 		}
 		data := pushData(p.host, n.SessionID)
 		switch n.Kind {
-		case domain.NotifyFeedAction:
-			data = feedPushData(p.host)
 		case domain.NotifyAWSExpiring:
 			data = hostPushData(p.host, "")
 		case domain.NotifyLocalModelFound:
@@ -177,15 +172,6 @@ func pushData(host, session string) map[string]string {
 		"session": session,
 		"host":    host,
 		"url":     "aimanphone://h/" + url.PathEscape(host) + "/s/" + url.PathEscape(session),
-	}
-}
-
-// feedPushData opens the host's Feed tab; a feed action is about no session.
-func feedPushData(host string) map[string]string {
-	return map[string]string{
-		"session": "",
-		"host":    host,
-		"url":     "aimanphone://h/" + url.PathEscape(host) + "/feed",
 	}
 }
 

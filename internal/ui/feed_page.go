@@ -14,28 +14,23 @@ import (
 	"github.com/bouwerp/aiman/internal/domain"
 )
 
-// Feed page modes: tab cycles the first three, m opens memory and mutes.
+// Feed page modes: tab cycles them.
 const (
-	feedModeActions = iota
-	feedModeDigest
+	feedModeDigest = iota
 	feedModeBatches
-	feedModeMemory
 )
 
-var feedModeNames = []string{"actions", "digest", "batches", "memory"}
+var feedModeNames = []string{"digest", "batches"}
 
-// feedPageView is the Feed page opened with F: one host's actions in every
-// state, its digest, the batches they came from, and its memory and mutes.
+// feedPageView is the Feed page opened with F: one host's digest and the
+// batches it came from.
 type feedPageView struct {
 	host    string
 	mode    int
-	actions []domain.FeedAction
 	digest  []domain.FeedEvent
 	batches []feedBatchRow
 	// nextBefore is feed.batches' next_before: 0 when the history is at its end.
 	nextBefore int64
-	bullets    []feedMemoryBullet
-	mutes      []domain.FeedMute
 	cursor     int
 	loading    bool
 	err        string
@@ -45,35 +40,12 @@ type feedPageView struct {
 type feedPageMsg struct {
 	host    string
 	mode    int
-	actions []domain.FeedAction
 	digest  []domain.FeedEvent
 	batches []feedBatchRow
 	// nextBefore and more describe a feed.batches page; more appends it.
 	nextBefore int64
 	more       bool
 	err        error
-}
-
-// feedMemoryMsg is one feed.memory answer (also forget_memory and unmute).
-type feedMemoryMsg struct {
-	host    string
-	bullets []feedMemoryBullet
-	mutes   []domain.FeedMute
-	err     error
-}
-
-func feedMemoryResult(host string, raw json.RawMessage, err error) feedMemoryMsg {
-	if err != nil {
-		return feedMemoryMsg{host: host, err: err}
-	}
-	var res struct {
-		Bullets []feedMemoryBullet `json:"bullets"`
-		Mutes   []domain.FeedMute  `json:"mutes"`
-	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return feedMemoryMsg{host: host, err: fmt.Errorf("feed.memory: %w", err)}
-	}
-	return feedMemoryMsg{host: host, bullets: res.Bullets, mutes: res.Mutes}
 }
 
 // feedPageHost is the selected session's host when its feed is on, else the
@@ -130,10 +102,6 @@ func (m *Model) feedPageReadBefore(p *feedPageView, before int64) tea.Cmd {
 		}
 		defer func() { release(callTimedOut(err)) }()
 		switch mode {
-		case feedModeMemory:
-			var raw json.RawMessage
-			raw, err = feedRPC(ctx, r, "feed.memory", map[string]any{})
-			return feedMemoryResult(r.Host, raw, err)
 		case feedModeBatches:
 			params := map[string]any{"limit": feedBatchPageSize}
 			if before > 0 {
@@ -165,20 +133,8 @@ func (m *Model) feedPageReadBefore(p *feedPageView, before int64) tea.Cmd {
 				return feedPageMsg{host: r.Host, mode: mode, err: fmt.Errorf("feed.events: %w", uerr)}
 			}
 			return feedPageMsg{host: r.Host, mode: mode, digest: res.Events}
-		default:
-			var raw json.RawMessage
-			raw, err = feedRPC(ctx, r, "feed.actions", map[string]any{"limit": 200})
-			if err != nil {
-				return feedPageMsg{host: r.Host, mode: mode, err: err}
-			}
-			var res struct {
-				Actions []domain.FeedAction `json:"actions"`
-			}
-			if uerr := json.Unmarshal(raw, &res); uerr != nil {
-				return feedPageMsg{host: r.Host, mode: mode, err: fmt.Errorf("feed.actions: %w", uerr)}
-			}
-			return feedPageMsg{host: r.Host, mode: mode, actions: res.Actions}
 		}
+		return feedPageMsg{host: r.Host, mode: mode}
 	}
 }
 
@@ -210,25 +166,7 @@ func (m *Model) applyFeedPage(msg feedPageMsg) {
 			p.batches = msg.batches
 		}
 		p.nextBefore = msg.nextBefore
-	default:
-		p.actions = msg.actions
-		sort.SliceStable(p.actions, func(i, j int) bool { return p.actions[i].ID > p.actions[j].ID })
 	}
-	p.cursor = min(p.cursor, max(0, m.feedPageLen()-1))
-}
-
-func (m *Model) applyFeedMemory(msg feedMemoryMsg) {
-	p := m.feedPage
-	if p == nil || p.host != msg.host {
-		return
-	}
-	p.loading = false
-	if msg.err != nil {
-		p.err = msg.err.Error()
-		return
-	}
-	p.err = ""
-	p.bullets, p.mutes = msg.bullets, msg.mutes
 	p.cursor = min(p.cursor, max(0, m.feedPageLen()-1))
 }
 
@@ -240,10 +178,8 @@ func (m *Model) feedPageLen() int {
 		return len(p.digest)
 	case feedModeBatches:
 		return len(p.batches)
-	case feedModeMemory:
-		return len(p.bullets) + len(p.mutes)
 	}
-	return len(p.actions)
+	return 0
 }
 
 func (m *Model) handleFeedPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -254,18 +190,11 @@ func (m *Model) handleFeedPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch km.String() {
 	case "esc", "q":
-		if p.mode == feedModeMemory {
-			p.mode, p.cursor = feedModeActions, 0
-			return m, nil
-		}
 		m.state = viewStateMain
 		return m, nil
 	case "tab":
-		p.mode = (p.mode + 1) % feedModeMemory
+		p.mode = (p.mode + 1) % len(feedModeNames)
 		p.cursor, p.loading = 0, true
-		return m, m.feedPageReadCmd(p)
-	case "m":
-		p.mode, p.cursor, p.loading = feedModeMemory, 0, true
 		return m, m.feedPageReadCmd(p)
 	case "r", "R":
 		p.loading = true
@@ -281,18 +210,6 @@ func (m *Model) handleFeedPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p.cursor > 0 {
 			p.cursor--
 		}
-	case "d", "x", "delete":
-		if p.mode != feedModeMemory {
-			return m, nil
-		}
-		if p.cursor < len(p.bullets) {
-			b := p.bullets[p.cursor]
-			return m, m.feedActCmd(p.host, map[string]any{"op": "forget_memory", "memory_id": b.ID})
-		}
-		if i := p.cursor - len(p.bullets); i >= 0 && i < len(p.mutes) {
-			mu := p.mutes[i]
-			return m, m.feedActCmd(p.host, map[string]any{"op": "unmute", "scope": string(mu.Scope), "key": mu.Key})
-		}
 	}
 	return m, nil
 }
@@ -300,10 +217,9 @@ func (m *Model) handleFeedPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 // feedBatchPageSize is how many batches one feed.batches read asks for.
 const feedBatchPageSize = 50
 
-// feedBatchRow is one feed.batches entry: the batch and its action count.
+// feedBatchRow is one feed.batches entry.
 type feedBatchRow struct {
 	domain.FeedBatch
-	Actions int `json:"actions"`
 }
 
 func (m *Model) renderFeedPage() string {
@@ -349,10 +265,7 @@ func (m *Model) renderFeedPage() string {
 	if p.err != "" {
 		b.WriteString("  " + errStyle.Render(p.err) + "\n")
 	}
-	help := "tab actions/digest/batches · m memory · j/k move · r reload · esc back"
-	if p.mode == feedModeMemory {
-		help = "d delete bullet or mute · j/k move · r reload · esc back"
-	}
+	help := "tab digest/batches · j/k move · r reload · esc back"
 	b.WriteString("  " + dim.Render(help) + "\n")
 	return docStyle.Render(b.String())
 }
@@ -413,7 +326,7 @@ func (m *Model) feedPageLines(p *feedPageView, width int) []string {
 			lines = append(lines, dim.Render("No batch has been cut yet."))
 		}
 		for i, r := range rows {
-			line := fmt.Sprintf("%sbatch %-5d %-8s %s  %d attempts, %d events, %d actions", cur(i), r.ID, r.State, overviewTime(r.StartedAt), r.Attempts, len(r.EventIDs), r.Actions)
+			line := fmt.Sprintf("%sbatch %-5d %-8s %s  %d attempts, %d events", cur(i), r.ID, r.State, overviewTime(r.StartedAt), r.Attempts, len(r.EventIDs))
 			lines = append(lines, truncatePlain(line, width))
 			if r.Summary != "" {
 				lines = append(lines, dim.Render(truncatePlain("      "+firstLineOf(r.Summary), width)))
@@ -421,37 +334,6 @@ func (m *Model) feedPageLines(p *feedPageView, width int) []string {
 		}
 		if p.nextBefore > 0 {
 			lines = append(lines, dim.Render("  j past the end loads older batches"))
-		}
-	case feedModeMemory:
-		lines = append(lines, lipgloss.NewStyle().Bold(true).Render("Memory"))
-		if len(p.bullets) == 0 && !p.loading {
-			lines = append(lines, dim.Render("  no bullets"))
-		}
-		for i, b := range p.bullets {
-			lines = append(lines, truncatePlain(fmt.Sprintf("%s%s  %s", cur(i), b.ID, b.Text), width))
-		}
-		lines = append(lines, "", lipgloss.NewStyle().Bold(true).Render("Mutes"))
-		if len(p.mutes) == 0 && !p.loading {
-			lines = append(lines, dim.Render("  no mutes"))
-		}
-		for i, mu := range p.mutes {
-			line := fmt.Sprintf("%s%-7s %s  until %s", cur(len(p.bullets)+i), mu.Scope, mu.Key, mu.Until.Local().Format("2006-01-02 15:04"))
-			lines = append(lines, truncatePlain(line, width))
-		}
-	default:
-		if len(p.actions) == 0 && !p.loading {
-			return []string{dim.Render("No actions yet.")}
-		}
-		for i, a := range p.actions {
-			prio := " "
-			if a.Priority == "high" {
-				prio = "!"
-			}
-			line := fmt.Sprintf("%s%s %-5d %-10s %-13s %s", cur(i), prio, a.ID, a.State, a.Kind, firstLineOf(a.Rationale))
-			if a.Result != "" {
-				line += dim.Render(" → " + firstLineOf(a.Result))
-			}
-			lines = append(lines, truncatePlain(line, width))
 		}
 	}
 	return lines

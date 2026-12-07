@@ -37,9 +37,7 @@ var feedSettings = []feedSetting{
 	{"slack.bots", "none", "bot ids whose messages count as events"},
 	{"github.repos", "none", "repositories for PR and push events"},
 	{"sessions.groups", "all", "groups whose root sessions count"},
-	{"mute_days", "7", "length of a mute, in days"},
-	{"retention", "30d", "how long events no open action names are kept"},
-	{"action_ttl", "24h", "when an unanswered action expires"},
+	{"retention", "30d", "how long events are kept"},
 }
 
 // applyFeedSetting sets one feed key from the page's text. An empty value
@@ -78,7 +76,7 @@ func applyFeedSetting(f *config.FeedConfig, key, value string) error {
 			}
 		}
 		f.UrgentGap = v
-	case "run_timeout", "action_ttl", "retention":
+	case "run_timeout", "retention":
 		if v != "" {
 			if d, ok := parseFeedSettingDuration(v); !ok || d <= 0 {
 				return fmt.Errorf("%s %q: want a positive duration such as 5m, 24h or 30d", key, v)
@@ -87,8 +85,6 @@ func applyFeedSetting(f *config.FeedConfig, key, value string) error {
 		switch key {
 		case "run_timeout":
 			f.RunTimeout = v
-		case "action_ttl":
-			f.ActionTTL = v
 		default:
 			f.Retention = v
 		}
@@ -98,12 +94,6 @@ func applyFeedSetting(f *config.FeedConfig, key, value string) error {
 			return err
 		}
 		f.DailyBatches = n
-	case "mute_days":
-		n, err := parseFeedInt(key, v, 1)
-		if err != nil {
-			return err
-		}
-		f.MuteDays = n
 	case "slack.calls_per_minute":
 		n, err := parseFeedInt(key, v, 1)
 		if err != nil {
@@ -174,12 +164,8 @@ func feedSettingValue(f config.FeedConfig, key string) string {
 		return strings.Join(f.GitHub.Repos, ", ")
 	case "sessions.groups":
 		return strings.Join(f.Sessions.Groups, ", ")
-	case "mute_days":
-		return intText(f.MuteDays)
 	case "retention":
 		return f.Retention
-	case "action_ttl":
-		return f.ActionTTL
 	}
 	return ""
 }
