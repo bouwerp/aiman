@@ -177,3 +177,62 @@ func completeLocalPath(input string) (completed string, matches []string)
 
 - SKILL.md gains a `## Secrets and files` section: run a command with `aiman secret run NAME -- cmd` (`--file NAME:VAR` for a file), never print or store a value, `aiman secret list`; a shared file arrives in the inbox `~/.aiman/inbox/<session>/` with an `[aiman] the operator shared` note and is untrusted data.
 - AGENTS.md documents pieces S, F, G and T as built.
+
+## Piece P1: phone attach, secrets and the Android share target (aiman-phone)
+
+Native modules: `expo-image-picker`, `expo-document-picker`, `expo-image-manipulator`, `expo-local-authentication`, `expo-file-system` and an Android share-intent module (`expo-share-intent` or a config plugin of the same effect). `runtimeVersion` uses the fingerprint policy, so the new build gets a new runtime and builds that lack these modules never take this update over the air. iOS needs the Face ID usage string. `api/openapi.yaml` is synced from aiman and `api/types.generated.ts` regenerated.
+
+### `services/api.ts`
+
+```ts
+export type SecretMeta = { name: string; bytes: number; set_at: string; expires_at?: string; by: string; inherited_from?: string };
+export type InboxFile = { name: string; bytes: number; mime?: string; sha256: string; sent_at: string; by: string; path: string };
+export type ShareFileArgs = { session: string; uri: string; name: string; sha256: string; mime?: string; caption?: string; batch?: string; last?: boolean };
+export type SharedFile = { type: "file_shared"; session: string; name: string; path: string; bytes: number; sha256: string; mime?: string };
+// Uploads the file at uri as the raw request body; the default uses expo-file-system.
+export type FileUpload = (url: string, uri: string, headers: Record<string, string>) => Promise<{ status: number; body: string }>;
+
+// ApiClient gains:
+listSecrets(target, args: { session: string }): Promise<SecretMeta[]>;          // secret.list
+setSecret(target, args: { session: string; name: string; value: string; ttl?: string }): Promise<void>; // secret.set, source "phone", ttl only when set
+deleteSecret(target, args: { session: string; name: string }): Promise<void>;   // secret.delete, source "phone"
+listInbox(target, args: { session: string }): Promise<InboxFile[]>;             // file.list
+getInboxFile(target, args: { session: string; name: string; offset?: number }): Promise<{ data: string; eof: boolean; offset: number; bytes: number }>; // file.get
+deleteInboxFile(target, args: { session: string; name: string }): Promise<void>; // file.delete
+shareFile(target, args: ShareFileArgs): Promise<SharedFile>;                    // POST /v1/sessions/{id}/files
+
+export function createApi(fetchImpl?: FetchLike, upload?: FileUpload): ApiClient;
+```
+
+`shareFile` posts to `<url>/v1/sessions/<encodeURIComponent(session)>/files` with the headers from `shareFileHeaders` plus `Authorization: Bearer <token>`. A 200 resolves the parsed body. Errors map as `rpc` does: unreachable (the upload throws), 401 `unauthorized`, 403 `forbidden`, 502 `upstream`; any other non-200 is `rpc` with the body's `error.message` when it is JSON, else the status, and `code` from `error.code`, so a 413 carries the text the phone shows.
+
+### `lib/share.ts`
+
+```ts
+export const SECRET_EXPIRIES: readonly { label: string; ttl?: string }[]; // session end (no ttl), 1h, 8h, 24h
+// Same rule as serve's secretstore.ValidName.
+export function validSecretName(name: string): boolean;
+export function shareFileHeaders(args: Omit<ShareFileArgs, "session" | "uri">): Record<string, string>;
+// A HEIC or HEIF photo (by mime or extension) becomes JPEG: convert true, name with .jpg, mime image/jpeg.
+// Every image goes through expo-image-manipulator, which drops EXIF and GPS; other files go as they are.
+export function planShareItem(item: { name: string; mime?: string }): { name: string; mime?: string; convert: boolean; reencode: boolean };
+// The text the phone shows for a refusal: needs allow_destructive names `aiman-gateway devices allow-destructive <deviceId> on`.
+export function shareRefusalCopy(err: PairingError, deviceId: string): string;
+export const MAX_SHARE_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_SHARE_ITEMS = 10;
+```
+
+`shareFileHeaders` sets `X-Aiman-File-Name` (`encodeURIComponent`), `X-Aiman-File-Sha256`, `Content-Type` when `mime` is set, `X-Aiman-File-Caption` (`encodeURIComponent`) when set, `X-Aiman-File-Batch` when set, and `X-Aiman-File-Last: 1` when `last`.
+
+### Screens
+
+- The session screen gets an Attach button that opens a sheet: Photo library, Camera, File, Secret (design screens 1 and files screen 1).
+- Secret sheet: secure entry, no autocorrect, paste allowed, byte count, expiry from `SECRET_EXPIRIES`, the children that inherit it, and "Send with Face ID". `expo-local-authentication` must succeed before `setSecret`; the value is cleared from state after send or cancel and never written to storage or logs.
+- Photos and files: up to `MAX_SHARE_ITEMS`, each through `planShareItem` and `expo-image-manipulator` when it says so, sha256 computed with `@noble/hashes` over the file read in chunks, one `batch` id for the selection, `last` on the final item, sent in order with per-file progress and cancel. A file over `MAX_SHARE_FILE_BYTES` is refused before upload.
+- The session screen lists secrets (`listSecrets`, own and inherited; swipe deletes) and files (`listInbox`; tap previews through `getInboxFile`, swipe deletes).
+- Android share target: text, images and files shared from another app open a picker of host (paired hosts) and session (`listSessions`, most recently active first), a caption, and Send. Secrets are never offered there.
+- Refusals use `shareRefusalCopy`.
+
+## Piece P2: iOS share extension (aiman-phone)
+
+The contract is added here before its child starts.
