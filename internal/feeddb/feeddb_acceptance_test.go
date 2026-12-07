@@ -173,47 +173,39 @@ func TestFeedFailedAppendLeavesCursors(t *testing.T) {
 	}
 }
 
-func TestFeedPruneRespectsFloorAndNeverReusesIDs(t *testing.T) {
+func TestFeedPruneSubNeverReusesIDs(t *testing.T) {
 	path := feedPath(t)
 	w := openWriter(t, path)
-	m := openMuteWriter(t, path)
 	ctx := context.Background()
 
 	old := feedT0.Add(-40 * 24 * time.Hour)
 	stored := appendOK(t, w,
 		slackEvent("a", "k", old),
 		slackEvent("b", "k", old),
-		slackEvent("c", "k", old),
 		slackEvent("d", "k", feedT0), // newer than the cutoff
 	)
-	if err := m.SetFloor(ctx, stored[2].ID); err != nil {
-		t.Fatal(err)
-	}
-	n, err := w.Prune(ctx, feedT0.Add(-30*24*time.Hour))
+	n, err := w.PruneSub(ctx, "slack/main", feedT0.Add(-30*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {
-		t.Fatalf("pruned %d, want 2 (below the floor and old)", n)
+		t.Fatalf("pruned %d, want the 2 old events", n)
 	}
 	left, err := openReader(t, path).After(ctx, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(left); len(got) != 2 || got[0] != stored[2].ID || got[1] != stored[3].ID {
-		t.Fatalf("left %v, want %v", got, []int64{stored[2].ID, stored[3].ID})
+	if got := ids(left); len(got) != 1 || got[0] != stored[2].ID {
+		t.Fatalf("left %v, want %v", got, []int64{stored[2].ID})
 	}
 
 	// Prune the newest id too, then append: the id is not reused.
-	if err := m.SetFloor(ctx, 1<<60); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Prune(ctx, feedT0.Add(time.Hour)); err != nil {
+	if _, err := w.PruneSub(ctx, "slack/main", feedT0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	again := appendOK(t, w, slackEvent("e", "k", feedT0))
-	if len(again) != 1 || again[0].ID <= stored[3].ID {
-		t.Fatalf("new id %v after prune, want above %d", ids(again), stored[3].ID)
+	if len(again) != 1 || again[0].ID <= stored[2].ID {
+		t.Fatalf("new id %v after prune, want above %d", ids(again), stored[2].ID)
 	}
 }
 

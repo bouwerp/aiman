@@ -15,6 +15,9 @@ const (
 	DefaultFeedMuteDays       = 7
 	DefaultFeedActionTTL      = 24 * time.Hour
 	DefaultFeedRetention      = 30 * 24 * time.Hour
+	MaxFeedRetention          = 180 * 24 * time.Hour
+	DefaultInsightRetention   = 365 * 24 * time.Hour
+	DefaultFeedPushMinGap     = 30 * time.Minute
 	DefaultFeedSlackCallsPerM = 40
 	minFeedInterval           = time.Minute
 	maxFeedInterval           = time.Hour
@@ -22,20 +25,32 @@ const (
 
 // FeedConfig configures serve's event feed.
 type FeedConfig struct {
-	Enabled      *bool              `yaml:"enabled,omitempty"`
-	Interval     string             `yaml:"interval,omitempty"`
-	UrgentGap    string             `yaml:"urgent_gap,omitempty"`
-	DailyBatches *int               `yaml:"daily_batches,omitempty"`
-	Tier         string             `yaml:"tier,omitempty"`
-	Agent        string             `yaml:"agent,omitempty"`
-	Model        string             `yaml:"model,omitempty"`
-	RunTimeout   string             `yaml:"run_timeout,omitempty"`
-	MuteDays     *int               `yaml:"mute_days,omitempty"`
-	ActionTTL    string             `yaml:"action_ttl,omitempty"`
-	Retention    string             `yaml:"retention,omitempty"`
-	Slack        FeedSlackConfig    `yaml:"slack,omitempty"`
-	GitHub       FeedGitHubConfig   `yaml:"github,omitempty"`
-	Sessions     FeedSessionsConfig `yaml:"sessions,omitempty"`
+	Enabled      *bool  `yaml:"enabled,omitempty"`
+	Interval     string `yaml:"interval,omitempty"`
+	UrgentGap    string `yaml:"urgent_gap,omitempty"`
+	DailyBatches *int   `yaml:"daily_batches,omitempty"`
+	Tier         string `yaml:"tier,omitempty"`
+	Agent        string `yaml:"agent,omitempty"`
+	Model        string `yaml:"model,omitempty"`
+	RunTimeout   string `yaml:"run_timeout,omitempty"`
+	MuteDays     *int   `yaml:"mute_days,omitempty"`
+	ActionTTL    string `yaml:"action_ttl,omitempty"`
+	Retention    string `yaml:"retention,omitempty"`
+	// InsightRetention bounds how long condensed insights are kept.
+	InsightRetention string         `yaml:"insight_retention,omitempty"`
+	Push             FeedPushConfig `yaml:"push,omitempty"`
+	// Slack, GitHub and Sessions are read once, by the import into
+	// ~/.aiman/feed-sources.yaml (feedsources.ImportLegacy); serve ignores
+	// them after that.
+	Slack    FeedSlackConfig    `yaml:"slack,omitempty"`
+	GitHub   FeedGitHubConfig   `yaml:"github,omitempty"`
+	Sessions FeedSessionsConfig `yaml:"sessions,omitempty"`
+}
+
+// FeedPushConfig configures pushing feed events into sessions.
+type FeedPushConfig struct {
+	Enabled *bool  `yaml:"enabled,omitempty"`
+	MinGap  string `yaml:"min_gap,omitempty"`
 }
 
 // FeedSlackConfig narrows what the feed collects from Slack.
@@ -155,12 +170,32 @@ func (f FeedConfig) ActionTTLOrDefault() time.Duration {
 	return DefaultFeedActionTTL
 }
 
-// RetentionOrDefault is how long feed events are kept.
+// RetentionOrDefault is how long feed events are kept for a subscription
+// without a retention of its own; at most 180 days.
 func (f FeedConfig) RetentionOrDefault() time.Duration {
 	if d, ok := parseFeedDuration(f.Retention); ok && d > 0 {
-		return d
+		return min(d, MaxFeedRetention)
 	}
 	return DefaultFeedRetention
+}
+
+// InsightRetentionOrDefault is how long insights are kept.
+func (f FeedConfig) InsightRetentionOrDefault() time.Duration {
+	if d, ok := parseFeedDuration(f.InsightRetention); ok && d > 0 {
+		return d
+	}
+	return DefaultInsightRetention
+}
+
+// PushOn reports whether feed pushes into sessions run; unset is on.
+func (f FeedConfig) PushOn() bool { return f.Push.Enabled == nil || *f.Push.Enabled }
+
+// PushMinGapOrDefault is the shortest gap between two pushes to one session.
+func (f FeedConfig) PushMinGapOrDefault() time.Duration {
+	if d, ok := parseFeedDuration(f.Push.MinGap); ok && d > 0 {
+		return d
+	}
+	return DefaultFeedPushMinGap
 }
 
 // CallsPerMinuteOrDefault caps the collector's Slack calls per minute.
@@ -170,6 +205,9 @@ func (s FeedSlackConfig) CallsPerMinuteOrDefault() int {
 	}
 	return *s.CallsPerMinute
 }
+
+// ParseFeedDuration reads a Go duration or a "<n>d" day count.
+func ParseFeedDuration(v string) (time.Duration, bool) { return parseFeedDuration(v) }
 
 // parseFeedDuration reads a Go duration, a "<n>d" day count, or "0".
 func parseFeedDuration(v string) (time.Duration, bool) {

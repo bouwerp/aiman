@@ -247,12 +247,6 @@ func (w *Writer) DeleteHealth(ctx context.Context, source domain.FeedSource) err
 	return err
 }
 
-// Prune deletes events older than before and strictly below the prune floor.
-// With no floor row it deletes nothing.
-func (w *Writer) Prune(ctx context.Context, before time.Time) (int, error) {
-	return w.deleteEvents(ctx, `at < ? AND id < (SELECT min_event_id FROM floor WHERE id = 1)`, ms(before))
-}
-
 // Mutes lists the mutes still in force at now.
 func (w *Writer) Mutes(ctx context.Context, now time.Time) ([]domain.FeedMute, error) {
 	return queryMutes(ctx, w.db, now)

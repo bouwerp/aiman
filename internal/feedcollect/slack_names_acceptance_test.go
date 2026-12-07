@@ -36,7 +36,7 @@ func TestSlackEventsCarryMemberNames(t *testing.T) {
 	api.post("D1", msg("U2", slackTS(at, 1), "ask <@U7> and <@U9|x> about it"))
 	api.post("D1", msg("U2", slackTS(at, 2), "second"))
 	env.at(16 * time.Minute)
-	evs := env.poll(t, nil)
+	evs := env.poll(t)
 	if len(evs) != 2 {
 		t.Fatalf("%d events, want 2", len(evs))
 	}
