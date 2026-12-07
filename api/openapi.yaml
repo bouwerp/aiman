@@ -20,6 +20,7 @@ tags:
   - name: health
   - name: rpc
   - name: sessions
+  - name: files
   - name: events
   - name: terminal
   - name: pairing
@@ -209,6 +210,61 @@ paths:
                 $ref: "#/components/schemas/RpcResponse"
         "401":
           description: unauthorized
+  /v1/sessions/{id}/files:
+    post:
+      tags: [files]
+      operationId: uploadSessionFile
+      summary: >
+        Share a file with a session. The body is the raw file; the gateway
+        streams it to serve in chunks (file.put_start, file.put_chunk,
+        file.put_finish) and answers with put_finish's result.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - in: header
+          name: X-Aiman-File-Name
+          required: true
+          schema: {type: string}
+          description: URL-escaped UTF-8 file name.
+        - in: header
+          name: X-Aiman-File-Sha256
+          required: true
+          schema: {type: string, pattern: "^[0-9a-fA-F]{64}$"}
+        - in: header
+          name: Content-Length
+          required: true
+          schema: {type: integer}
+          description: Missing is 411; over the share limit (50 MiB) is 413.
+        - in: header
+          name: X-Aiman-File-Caption
+          schema: {type: string}
+          description: URL-escaped caption.
+        - in: header
+          name: X-Aiman-File-Batch
+          schema: {type: string}
+        - in: header
+          name: X-Aiman-File-Last
+          schema: {type: string, enum: ["1", "true"]}
+          description: Marks the last file of a batch.
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: file.put_finish result wrapped in RpcResponse
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RpcResponse"
+        "400":
+          description: bad headers, a body that ends early, or a serve error
+        "401":
+          description: unauthorized
+        "411":
+          description: Content-Length missing
+        "413":
+          description: file too large
   /v1/sessions/{id}/terminal:
     get:
       tags: [terminal]
