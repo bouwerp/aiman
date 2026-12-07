@@ -71,6 +71,7 @@ func TestAllowlistDestructiveSet(t *testing.T) {
 		"overview.run",
 		"pty.create", "pty.forget", "pty.input", "pty.kill", "pty.run",
 		"review.post",
+		"secret.delete", "secret.set",
 		"session.create", "session.forget", "session.restart",
 	}
 	got := slices.Clone(deviceDestructiveMethods)
