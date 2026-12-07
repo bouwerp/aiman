@@ -161,3 +161,34 @@ func (s *Server) handleAgentsUpdate(ctx context.Context, req Request) Response {
 		"results": out,
 	}}
 }
+
+// handleAgentsInstall starts the install of a missing agent CLI in the
+// background (Manager.Install). Operator only: it runs commands on the host.
+func (s *Server) handleAgentsInstall(ctx context.Context, req Request) Response {
+	if s.isSessionCall(ctx, req) {
+		return errResp(req.ID, CodeNeedsOperator, "only the operator may install an agent")
+	}
+	if s.agentUpdates == nil {
+		return errResp(req.ID, CodeUnavailable, "agent updates are not running on this host")
+	}
+	var p agentsMovePrefixParams
+	if len(req.Params) > 0 {
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return errResp(req.ID, CodeInvalidParams, err.Error())
+		}
+	}
+	if strings.TrimSpace(p.Agent) == "" {
+		return errResp(req.ID, CodeInvalidParams, "agent is required")
+	}
+	pctx, cancel := context.WithTimeout(ctx, agentsRefreshTimeout)
+	defer cancel()
+	out, err := s.agentUpdates.Install(pctx, p.Agent)
+	if err != nil {
+		return errResp(req.ID, CodeInvalidParams, err.Error())
+	}
+	return Response{ID: req.ID, Result: map[string]any{
+		"type":    "agents_install",
+		"host":    s.agentHost,
+		"results": []agentupdate.Outcome{out},
+	}}
+}

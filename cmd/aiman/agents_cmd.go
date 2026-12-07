@@ -11,7 +11,7 @@ import (
 	"github.com/bouwerp/aiman/internal/server"
 )
 
-const agentsUsage = "Usage: aiman agents status [--json] [--refresh]\n       aiman agents models <command> [--json] [--refresh]\n       aiman agents update <command>|--all [--json]\n       aiman agents sync-keys --agent opencode|freehand [--json]\n"
+const agentsUsage = "Usage: aiman agents status [--json] [--refresh]\n       aiman agents models <command> [--json] [--refresh]\n       aiman agents update <command>|--all [--json]\n       aiman agents install <command> [--json]\n       aiman agents sync-keys --agent opencode|freehand [--json]\n"
 
 // agentsCall is one parsed `aiman agents` invocation.
 type agentsCall struct {
@@ -69,6 +69,12 @@ func parseAgentsArgs(args []string) (agentsCall, error) {
 		default:
 			return agentsCall{}, fmt.Errorf("update takes one agent command or --all")
 		}
+	case "install":
+		call.method = "agents.install"
+		if len(positional) != 1 {
+			return agentsCall{}, fmt.Errorf("install takes one agent command")
+		}
+		call.params["agent"] = positional[0]
 	default:
 		return agentsCall{}, fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -116,8 +122,12 @@ func runAgents(args []string, out io.Writer) error {
 	if call.method == "agents.models" {
 		return formatAgentModels(out, resp.Result)
 	}
-	if n := formatAgentsUpdate(out, resp.Result); n > 0 {
-		return fmt.Errorf("%d update(s) not started", n)
+	verb := "update"
+	if call.method == "agents.install" {
+		verb = "install"
+	}
+	if n := formatAgentsRun(out, resp.Result, verb); n > 0 {
+		return fmt.Errorf("%d %s(s) not started", n, verb)
 	}
 	return nil
 }
@@ -180,7 +190,11 @@ func formatAgentsStatus(w io.Writer, result any) error {
 
 // formatAgentsUpdate prints one line per agents.update target and returns how
 // many were not started.
-func formatAgentsUpdate(w io.Writer, result any) int {
+func formatAgentsUpdate(w io.Writer, result any) int { return formatAgentsRun(w, result, "update") }
+
+// formatAgentsRun prints agents.update or agents.install outcomes, verb being
+// "update" or "install".
+func formatAgentsRun(w io.Writer, result any, verb string) int {
 	m, _ := result.(map[string]any)
 	rows, _ := m["results"].([]any)
 	if len(rows) == 0 {
@@ -194,7 +208,7 @@ func formatAgentsUpdate(w io.Writer, result any) int {
 			continue
 		}
 		if accepted, _ := o["accepted"].(bool); accepted {
-			fmt.Fprintf(w, "%s: update started\n", str(o, "agent"))
+			fmt.Fprintf(w, "%s: %s started\n", str(o, "agent"), verb)
 			continue
 		}
 		refused++

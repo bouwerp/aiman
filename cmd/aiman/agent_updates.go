@@ -82,10 +82,25 @@ func wireAgentUpdateNotify(ctx context.Context, m *agentupdate.Manager, n agentN
 		emit(a.Agent, agentNewVersionText(a, host))
 	}
 	m.OnApplied = func(a agentupdate.Applied) {
-		if a.Auto {
+		switch {
+		case a.Install:
+			emit(a.Agent, agentInstallText(a, host))
+		case a.Auto:
 			emit(a.Agent, agentAppliedText(a))
 		}
 	}
+}
+
+// agentInstallText reports one agents.install run, whatever the mode.
+func agentInstallText(a agentupdate.Applied, host string) string {
+	if !a.OK {
+		msg := strings.TrimSpace(a.Err)
+		if i := strings.IndexByte(msg, '\n'); i >= 0 {
+			msg = strings.TrimSpace(msg[:i])
+		}
+		return fmt.Sprintf("%s install failed: %s", a.Agent, msg)
+	}
+	return strings.Join(strings.Fields(fmt.Sprintf("installed %s %s on %s", a.Agent, a.To, host)), " ")
 }
 
 // agentNewVersionText is the notification for a newly published version.
