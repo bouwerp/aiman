@@ -48,7 +48,7 @@ type sharedOut struct {
 }
 
 // putFile uploads body in chunks of chunk bytes and returns put_finish's reply.
-func putFile(t *testing.T, srv *Server, name string, body []byte, chunk int, extra map[string]any, last bool) sharedOut {
+func putShareFile(t *testing.T, srv *Server, name string, body []byte, chunk int, extra map[string]any, last bool) sharedOut {
 	t.Helper()
 	params := map[string]any{"session": fsSession, "name": name, "size": len(body), "sha256": shaHex(body), "mime": "image/png"}
 	for k, v := range extra {
@@ -71,7 +71,7 @@ func putFile(t *testing.T, srv *Server, name string, body []byte, chunk int, ext
 func TestFileShareRoundTrip(t *testing.T) {
 	srv, steer, root := fileShareServer(t)
 	body := []byte(strings.Repeat("png-bytes-", 1000))
-	got := putFile(t, srv, "screen shot.png", body, 4096, map[string]any{"caption": "the login page", "source": "phone"}, false)
+	got := putShareFile(t, srv, "screen shot.png", body, 4096, map[string]any{"caption": "the login page", "source": "phone"}, false)
 	want := filepath.Join(root, fsSession, "screen shot.png")
 	if got.Type != "file_shared" || got.Path != want || got.Bytes != int64(len(body)) || got.SHA256 != shaHex(body) {
 		t.Fatalf("finish %+v, want path %s", got, want)
@@ -119,9 +119,9 @@ func TestFileShareRoundTrip(t *testing.T) {
 
 func TestFileShareNameCollisionAndSanitize(t *testing.T) {
 	srv, _, _ := fileShareServer(t)
-	a := putFile(t, srv, "photo.jpg", []byte("one"), 1024, nil, false)
-	b := putFile(t, srv, "photo.jpg", []byte("two"), 1024, nil, false)
-	c := putFile(t, srv, "../../etc/.hidden", []byte("three"), 1024, nil, false)
+	a := putShareFile(t, srv, "photo.jpg", []byte("one"), 1024, nil, false)
+	b := putShareFile(t, srv, "photo.jpg", []byte("two"), 1024, nil, false)
+	c := putShareFile(t, srv, "../../etc/.hidden", []byte("three"), 1024, nil, false)
 	if a.Name != "photo.jpg" || b.Name != "photo-2.jpg" {
 		t.Fatalf("names %q %q", a.Name, b.Name)
 	}
@@ -198,14 +198,14 @@ func TestFileShareRefusals(t *testing.T) {
 
 func TestFileShareBatchSendsOneNote(t *testing.T) {
 	srv, steer, root := fileShareServer(t)
-	putFile(t, srv, "one.jpg", []byte("1"), 1024, map[string]any{"batch": "b1", "caption": "before and after"}, false)
-	putFile(t, srv, "two.jpg", []byte("2"), 1024, map[string]any{"batch": "b1"}, true)
+	putShareFile(t, srv, "one.jpg", []byte("1"), 1024, map[string]any{"batch": "b1", "caption": "before and after"}, false)
+	putShareFile(t, srv, "two.jpg", []byte("2"), 1024, map[string]any{"batch": "b1"}, true)
 	note := waitNote(t, steer, fsSession, "two.jpg")
 	dir := filepath.Join(root, fsSession)
 	if !strings.Contains(note.Text, filepath.Join(dir, "one.jpg")+", "+filepath.Join(dir, "two.jpg")) || !strings.HasSuffix(strings.TrimSpace(note.Text), ": before and after") {
 		t.Fatalf("batch note %q", note.Text)
 	}
-	putFile(t, srv, "three.jpg", []byte("3"), 1024, map[string]any{"batch": "b2"}, false)
+	putShareFile(t, srv, "three.jpg", []byte("3"), 1024, map[string]any{"batch": "b2"}, false)
 	waitNote(t, steer, fsSession, "three.jpg") // sent after ShareBatchIdle
 	n := 0
 	for _, r := range steer.records() {
@@ -220,7 +220,7 @@ func TestFileShareBatchSendsOneNote(t *testing.T) {
 
 func TestFileShareForgetRemovesInbox(t *testing.T) {
 	srv, _, root := fileShareServer(t)
-	putFile(t, srv, "x.txt", []byte("x"), 1024, nil, false)
+	putShareFile(t, srv, "x.txt", []byte("x"), 1024, nil, false)
 	rpcOK(t, srv, "", "session.forget", map[string]any{"id": fsSession}, nil)
 	if _, err := os.Stat(filepath.Join(root, fsSession)); !os.IsNotExist(err) {
 		t.Fatalf("inbox after forget: %v", err)
