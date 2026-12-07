@@ -125,9 +125,8 @@ Rejected: option and reason, one line each.
 
 ```mermaid
 flowchart LR
-    classDef s fill:#d4f7d4
-    classDef m fill:#fde9b8
-    classDef l fill:#f9d0d0
+    %% One node per piece, classed by complexity: S is c1, M is c3, L is c5. The kit themes these classes.
+    p1[P1 S]:::c1 --> p2[P2 M]:::c3 --> p3[P3 L]:::c5
 ```
 
 | Piece | Owns files | Parallel group | Depends on | Complexity | Tier | Acceptance tests |
