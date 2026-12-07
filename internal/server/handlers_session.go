@@ -1574,6 +1574,7 @@ func (s *Server) dropSession(ctx context.Context, sess domain.Session, reason st
 	s.resourceOptions().forgetLegacyScratch(sess.AgentSessionID)
 	s.steer.Forget(sess.ID)
 	s.forgetCILocal(sess.ID)
+	s.dropInbox(sess.ID)
 	s.uncertainPanes.Delete(sess.ID)
 	s.sessionStates.Delete(sess.ID)
 	if rec := s.NotifyRecorder(); rec != nil {

@@ -373,6 +373,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 		return true, runDesign(rest[1:], os.Getenv)
 	case "artifact":
 		return true, runArtifact(rest[1:], os.Getenv)
+	case "file":
+		return true, runFileShare(rest[1:])
 	case "land":
 		return true, runLand(rest[1:], os.Getenv)
 	case "secret":

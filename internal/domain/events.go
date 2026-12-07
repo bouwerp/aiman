@@ -162,6 +162,9 @@ const (
 	// EventHarnessShared records a share link made for a ready run: session,
 	// run and share (the id). The URL is never recorded.
 	EventHarnessShared EventKind = "harness.shared"
+	// EventFileShared records a file the operator put in a session's inbox:
+	// name, bytes, sha256, mime and by. Never the content.
+	EventFileShared EventKind = "file.shared"
 	// EventHarnessStopped records a run taken down: run and reason (down,
 	// idle, session_gone, serve_restart).
 	EventHarnessStopped EventKind = "harness.stopped"

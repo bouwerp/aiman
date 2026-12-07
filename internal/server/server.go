@@ -196,6 +196,8 @@ type Server struct {
 	// artifactDefaults is the host's default share list; nil until
 	// SetArtifactDefaults.
 	artifactDefaults ArtifactDefaultsStore
+	// inbox holds files the operator shares; nil until SetInboxRoot.
+	inbox *fileInbox
 	// transcripts opens vendor transcripts; nil until SetTranscripts.
 	transcripts TranscriptSource
 	// trPins are the readers session.transcript opened lately, which the
@@ -539,8 +541,9 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchHarness(ctx, req)
 	case "gateway.announce", "harness.share", "harness.unshare", "harness.share_get":
 		return s.dispatchHarnessShare(ctx, req)
-	case "secret.set", "secret.list", "secret.delete", "secret.get":
-		return s.dispatchSecret(ctx, req)
+	case "secret.set", "secret.list", "secret.delete", "secret.get",
+		"file.put_start", "file.put_chunk", "file.put_finish", "file.list", "file.get", "file.delete":
+		return s.dispatchShare(ctx, req)
 	case "design.publish":
 		return s.handleDesignPublish(ctx, req)
 	case "artifact.publish", "artifact.list", "artifact.get", "artifact.share", "artifact.unshare", "artifact.delete",
