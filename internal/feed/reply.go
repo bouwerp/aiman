@@ -8,16 +8,27 @@ import (
 )
 
 // Reply is the agent's answer to one batch: the last JSON object it printed.
-// Keys the agent still writes for the removed actions and memory are ignored.
+// Keys of the removed actions, memory and digest lines are ignored.
 type Reply struct {
-	Digest  []DigestLine `json:"digest"`
-	Summary string       `json:"summary"`
+	Topics  []TopicUpdate `json:"topics"`
+	Daily   []DailyUpdate `json:"daily"`
+	Summary string        `json:"summary"`
 }
 
-// DigestLine is the agent's one line for an event it did not act on.
-type DigestLine struct {
-	Event int64  `json:"event"`
-	Line  string `json:"line"`
+// TopicUpdate is the full current state of one entity's topic; it becomes
+// that topic's next insight version.
+type TopicUpdate struct {
+	Topic  string  `json:"topic"`
+	Text   string  `json:"text"`
+	Events []int64 `json:"events"`
+	Group  string  `json:"group,omitempty"`
+}
+
+// DailyUpdate is today's line for one group; "" is all groups.
+type DailyUpdate struct {
+	Group  string  `json:"group"`
+	Text   string  `json:"text"`
+	Events []int64 `json:"events"`
 }
 
 // ParseReply reads the last JSON object in stdout. It fails only when stdout

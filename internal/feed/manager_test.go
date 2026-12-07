@@ -59,7 +59,7 @@ func slackEv(id int64, class, channel string) domain.FeedEvent {
 		Body: fmt.Sprintf("body-%d", id), ThreadKey: fmt.Sprintf("slack:%s/%d", channel, id), Class: domain.FeedEventClass(class), Channel: channel}
 }
 
-// A digest is stored with a negative id and its member lines are kept.
+// A digest is stored with a negative id and shown in batch.md.
 func TestManagerDigests(t *testing.T) {
 	repo := repoFor(t)
 	ev := &stubEvents{events: []domain.FeedEvent{slackEv(1, "direct", "D1"), slackEv(2, "ambient", "C7"), slackEv(3, "ambient", "C7")}}
@@ -70,7 +70,7 @@ func TestManagerDigests(t *testing.T) {
 		RunJob: func(_ context.Context, j agentjob.Job) (agentjob.JobResult, error) {
 			b, _ := os.ReadFile(filepath.Join(j.Dir, "batch.md"))
 			stdin = string(b)
-			return agentjob.JobResult{Stdout: `{"digest":[{"event":3,"line":"chatter"}],"summary":"s"}`}, nil
+			return agentjob.JobResult{Stdout: `{"topics":[],"daily":[],"summary":"s"}`}, nil
 		},
 	})
 	if err != nil {
@@ -85,9 +85,6 @@ func TestManagerDigests(t *testing.T) {
 	digests, _ := repo.FeedDigests(context.Background(), []int64{-1})
 	if len(digests) != 1 || digests[0].Channel != "C7" {
 		t.Errorf("stored digests = %+v", digests)
-	}
-	if lines := ReadDigestLines(m.o.Dir, 1); lines[3] != "chatter" {
-		t.Errorf("digest lines = %v", lines)
 	}
 	if _, err := os.Stat(filepath.Join(m.o.Dir, "batches", "1")); !os.IsNotExist(err) {
 		t.Errorf("batch directory kept after the run: %v", err)
@@ -118,14 +115,14 @@ func TestManagerRetriesUnreadableReplyOnce(t *testing.T) {
 	}
 }
 
-// Events of a switched-off source never join a batch.
-func TestPendingSkipsOffSources(t *testing.T) {
+// Events of a subscription with condense off never join a batch.
+func TestPendingSkipsCondenseOff(t *testing.T) {
 	aimanEv := slackEv(2, "direct", "D2")
-	aimanEv.Source = "aiman"
+	aimanEv.Source, aimanEv.Sub = "aiman", "aiman/local"
 	ev := &stubEvents{events: []domain.FeedEvent{slackEv(1, "direct", "D1"), aimanEv, slackEv(3, "direct", "D3")}}
 	m, err := NewManager(ManagerOptions{
 		Events: ev, Store: repoFor(t), Now: func() time.Time { return t0 }, Dir: t.TempDir(), Agent: "claude",
-		Interval: time.Minute, OffSources: []domain.FeedSource{"aiman"},
+		Interval: time.Minute, CondenseOff: func() map[string]bool { return map[string]bool{"aiman/local": true} },
 		RunJob: func(context.Context, agentjob.Job) (agentjob.JobResult, error) { return agentjob.JobResult{}, nil },
 	})
 	if err != nil {

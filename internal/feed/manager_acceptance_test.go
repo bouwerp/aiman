@@ -155,7 +155,7 @@ func (f *fakeJobs) run(_ context.Context, j agentjob.Job) (agentjob.JobResult, e
 	b, _ := os.ReadFile(filepath.Join(j.Dir, "batch.md"))
 	f.jobs = append(f.jobs, j)
 	f.batchMD = append(f.batchMD, string(b))
-	out := `{"digest":[],"summary":"nothing"}`
+	out := `{"topics":[],"daily":[],"summary":"nothing"}`
 	if f.answer != nil {
 		var err error
 		if out, err = f.answer(string(b)); err != nil {
