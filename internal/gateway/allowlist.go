@@ -25,6 +25,7 @@ var (
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
 		"local_models.list",
+		"secret.list", "file.list", "file.get",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
 	// todo.mirror is left out: it stands for the agent's own task list, which
@@ -47,6 +48,7 @@ var (
 		"todo.approve_design", "todo.approve_review",
 		"ci.watch",
 		"feed.act",
+		"file.delete",
 		"push.register", "push.unregister",
 	}
 	// deviceDestructiveMethods kill terminals, drop sessions, post to GitHub,
@@ -72,6 +74,7 @@ var (
 		"overview.run",
 		"host.update", "host.restart", "host.logs",
 		"gateway.restart_serve",
+		"secret.set", "secret.delete",
 		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.

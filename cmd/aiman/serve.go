@@ -41,6 +41,7 @@ import (
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 	"github.com/bouwerp/aiman/internal/review"
+	"github.com/bouwerp/aiman/internal/secretstore"
 	"github.com/bouwerp/aiman/internal/server"
 	"github.com/bouwerp/aiman/internal/todo"
 	"github.com/bouwerp/aiman/internal/usage"
@@ -259,6 +260,8 @@ func runServe() error {
 	}
 	todos := todo.NewFiles(filepath.Join(dir, "todos"))
 	srv.EnableTodos(todos, db)
+	srv.SetSecretStore(secretstore.New(filepath.Join(dir, "secrets")))
+	go srv.RunSecretSweep(ctx)
 	srv.SetPeerNotes(cfg.Sessions.PeerNotesOn())
 	srv.SetHostLoad(cfg.Host.Load)
 	srv.SetPressureGate(cfg.Host.Load.PressureGate)
@@ -410,6 +413,7 @@ func runServe() error {
 	srv.SetRepoLister(gitManager)
 	srv.SetRestartDeps(server.RestartDeps{Config: cfg, Engine: flow.SkillEngine, Ignorer: gitManager})
 	srv.SetConsultDir(filepath.Join(dir, "consults"))
+	srv.SetInboxRoot(filepath.Join(dir, "inbox"))
 	srv.SetOverviewDir(filepath.Join(dir, "overviews"))
 	srv.SetOverviewTimeout(cfg.Overview.RunTimeout())
 	srv.CleanStaleOverviews(ctx)

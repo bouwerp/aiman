@@ -208,6 +208,7 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		Context:    func(ctx context.Context) ([]feed.SessionFacts, error) { return srv.FeedContext(ctx, groups) },
 		SetFloor:   lazy.SetFloor,
 		Gate:       srv.PressureOpen,
+		Exact:      srv.ExactRedactions,
 		OffSources: feedOffSources(f),
 		OnBatch:    srv.FeedBatchChanged,
 		OnAction:   srv.FeedActionChanged,

@@ -53,6 +53,12 @@ const (
 	// EventArtifactDefaultsSet records an operator change of the host's
 	// default share list: counts and the switch, never the addresses.
 	EventArtifactDefaultsSet EventKind = "artifact.defaults_set"
+	// EventSecretSet records an operator secret for the session: name, bytes,
+	// ttl and source, never the value.
+	EventSecretSet EventKind = "secret.set"
+	// EventSecretDeleted records an operator delete of a secret: name and
+	// source.
+	EventSecretDeleted EventKind = "secret.deleted"
 	// EventConsultFinished records a consult's report on its parent's ledger:
 	// objection counts by severity and the verdict.
 	EventConsultFinished EventKind = "consult.finished"
@@ -156,6 +162,9 @@ const (
 	// EventHarnessShared records a share link made for a ready run: session,
 	// run and share (the id). The URL is never recorded.
 	EventHarnessShared EventKind = "harness.shared"
+	// EventFileShared records a file the operator put in a session's inbox:
+	// name, bytes, sha256, mime and by. Never the content.
+	EventFileShared EventKind = "file.shared"
 	// EventHarnessStopped records a run taken down: run and reason (down,
 	// idle, session_gone, serve_restart).
 	EventHarnessStopped EventKind = "harness.stopped"

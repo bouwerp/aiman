@@ -42,6 +42,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions", s.withAuth(false, s.listSessions))
 	mux.HandleFunc("GET /v1/sessions/{id}/terminal", s.withAuth(true, s.terminal))
 	mux.HandleFunc("GET /v1/sessions/{id}", s.withAuth(false, s.getSession))
+	mux.HandleFunc("POST /v1/sessions/{id}/files", s.withAuth(false, s.uploadFile))
 	mux.HandleFunc("GET /v1/events", s.withAuth(true, s.events))
 	mux.HandleFunc("GET /v1/devices", s.withAuth(false, s.listDevices))
 	mux.HandleFunc("DELETE /v1/devices/{id}", s.withAuth(false, s.revokeDevice))

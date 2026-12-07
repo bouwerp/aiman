@@ -750,6 +750,7 @@ func (s *Server) handleRead(ctx context.Context, req Request) Response {
 	if params.Lines > 0 {
 		text = tailLines(text, params.Lines)
 	}
+	text = maskExact(text, s.exactRedactions())
 	return Response{ID: req.ID, Result: map[string]any{
 		"type":    "pane_read",
 		"session": sessionInfo(sess, req.Caller),
@@ -1569,9 +1570,11 @@ func (s *Server) dropSession(ctx context.Context, sess domain.Session, reason st
 		_ = s.pty.Forget(sess.ID)
 	}
 	s.forgetResources(sess.ID)
+	s.dropSecrets(sess.ID)
 	s.resourceOptions().forgetLegacyScratch(sess.AgentSessionID)
 	s.steer.Forget(sess.ID)
 	s.forgetCILocal(sess.ID)
+	s.dropInbox(sess.ID)
 	s.uncertainPanes.Delete(sess.ID)
 	s.sessionStates.Delete(sess.ID)
 	if rec := s.NotifyRecorder(); rec != nil {
