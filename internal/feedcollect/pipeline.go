@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/feeddb"
 	"github.com/bouwerp/aiman/internal/redact"
 )
 
@@ -22,6 +23,9 @@ const (
 // is redacted and cut.
 func finish(ev domain.FeedEvent, source domain.FeedSource) domain.FeedEvent {
 	ev.Source = source
+	if ev.Sub == "" {
+		ev.Sub, ev.Account = feeddb.LegacySub(string(source))
+	}
 	ev.Title = cut(oneLine(redactText(ev.Title)), maxTitleBytes)
 	ev.Body = cut(redactText(ev.Body), MaxBodyBytes)
 	ev.Enrichment = cut(redactText(ev.Enrichment), MaxEnrichmentBytes)

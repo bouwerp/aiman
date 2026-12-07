@@ -52,7 +52,7 @@ func openMuteWriter(t *testing.T, path string) *feeddb.MuteWriter {
 
 func slackEvent(ext, thread string, at time.Time) domain.FeedEvent {
 	return domain.FeedEvent{
-		Source: "slack", ExternalID: ext, At: at, Actor: "U1", Kind: "message",
+		Source: "slack", Sub: "slack/main", Account: "main", ExternalID: ext, At: at, Actor: "U1", Kind: "message",
 		Title: "t " + ext, Body: "b " + ext, ThreadKey: thread, Class: "direct",
 	}
 }
@@ -101,7 +101,7 @@ func TestFeedAppendDedupesAndSetsCursors(t *testing.T) {
 		slackEvent("C1/2.0", "slack:C1/2.0", feedT0.Add(time.Second)),
 		slackEvent("C1/3.0", "slack:C1/3.0", feedT0.Add(2*time.Second)),
 		// Same external id from another source is a different event.
-		{Source: "github", ExternalID: "C1/2.0", At: feedT0, Actor: "ana", Kind: "mention", Title: "x", Body: "y", ThreadKey: "gh:C1/2.0", Class: "direct"},
+		{Source: "github", Sub: "github/notifications", ExternalID: "C1/2.0", At: feedT0, Actor: "ana", Kind: "mention", Title: "x", Body: "y", ThreadKey: "gh:C1/2.0", Class: "direct"},
 	}, map[feeddb.CursorKey]string{key: "3.0"})
 	if err != nil {
 		t.Fatal(err)
