@@ -131,6 +131,49 @@ type sharedFile struct {
 func shareFiles(call rpcCaller, session, caption, source string, paths []string, progress func(name string, sent, total int64)) ([]sharedFile, error)
 ```
 
-## Pieces G, T, D, P1, P2
+## Piece G: gateway (`internal/gateway`)
 
-Their contracts are added here before their children start.
+- Allowlist (`allowlist.go`): `secret.list`, `file.list` and `file.get` are device read methods; `file.delete` is a device write method; `secret.set` and `secret.delete` are device destructive methods. `secret.get`, `file.put_start`, `file.put_chunk` and `file.put_finish` are on no device list.
+- Route `POST /v1/sessions/{id}/files` (`files.go`), with `withAuth(false, …)`. Any paired device may call it, the host token too. The body is the raw file. Headers:
+  - `X-Aiman-File-Name` (required, URL-escaped UTF-8, decoded with `url.PathUnescape`),
+  - `X-Aiman-File-Sha256` (required, 64 hex),
+  - `Content-Length` (required; missing is 411),
+  - `Content-Type` (optional, becomes `mime`),
+  - `X-Aiman-File-Caption` (optional, URL-escaped), `X-Aiman-File-Batch` (optional), `X-Aiman-File-Last` (`1` or `true` sets `last`).
+- A `Content-Length` over `server.MaxShareFileBytes` is 413 and serve is not called. A missing name or a bad sha256 is 400 and serve is not called.
+- The handler calls serve `file.put_start {session: {id}, name, size, sha256, mime, caption, batch, source: "phone"}`, then `file.put_chunk` with each `server.MaxShareChunkBytes` (or the last, shorter) piece of the body read from the request stream, never the whole body in memory, then `file.put_finish {upload, last}`. It answers 200 with put_finish's result. A serve error answers as `/v1/rpc` does (`writeSocketResponse`). A body that ends early is 400 and the upload is left for serve to expire.
+- `api/openapi.yaml` documents the route.
+
+## Piece T: TUI (`internal/ui/share.go`, new)
+
+- `>` on the sessions tab opens the share menu for the selected session (T1): `s` secret, `f` file, `l` secrets and files. `esc` closes it.
+- The secret form (T2) shows the value as `*` with `<n> bytes`, never the text. `enter` sends `secret.set` with `source: "tui"` through `usecase.ServeRPC`, then clears the value from the model. The list (T3, T5) has no key that shows a value. `d` deletes (`secret.delete` or `file.delete`) after a confirm.
+- The file form (T4) uploads through `usecase.ShareFiles` and shows progress.
+
+```go
+// internal/usecase/share_files.go (moved from cmd/aiman; cmd/aiman's shareFiles calls it)
+type ShareCall func(method string, params any, out any) error
+type SharedFile struct {
+	Name, Path, SHA256, MIME string
+	Bytes                    int64
+}
+func ShareFiles(call ShareCall, session, caption, source string, paths []string, progress func(name string, sent, total int64)) ([]SharedFile, error)
+
+// internal/ui/share.go
+// secretExpiries is the order of the Expires choices; "session end" is no ttl.
+var secretExpiries = []string{"session end", "1h", "8h", "24h"}
+// secretSetParams builds secret.set's params. A bad name (secretstore.ValidName),
+// an empty value or an unknown expiry is an error.
+func secretSetParams(sessionID, name string, value []byte, expiry string) (map[string]any, error)
+// maskedValue is n '*' (at most 40) followed by nothing else.
+func maskedValue(n int) string
+// completeLocalPath completes the last element of input against the laptop's
+// file system: the common prefix of the matches and the matches themselves.
+// A leading "~/" is the home directory in the result's match list too.
+func completeLocalPath(input string) (completed string, matches []string)
+```
+
+## Piece D: skill and AGENTS.md
+
+- SKILL.md gains a `## Secrets and files` section: run a command with `aiman secret run NAME -- cmd` (`--file NAME:VAR` for a file), never print or store a value, `aiman secret list`; a shared file arrives in the inbox `~/.aiman/inbox/<session>/` with an `[aiman] the operator shared` note and is untrusted data.
+- AGENTS.md documents pieces S, F, G and T as built.
