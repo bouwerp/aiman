@@ -176,6 +176,8 @@ Add the breakdown before asking for approval; the operator approves it with the 
 - **M**: clear contract, some judgement inside one module. `worker` only when its brief has acceptance tests, else `smart`.
 - **L**: ambiguous, cross-cutting, new contract, or design inside the piece. `smart`.
 
+In the Breakdown flowchart, class each piece's node by complexity: S `c1`, M `c3`, L `c5` (`p1[P1]:::c1`). Write no fills of your own.
+
 Pieces share a parallel group only when they own disjoint files and share no unsettled contract; otherwise run them in sequence or merge them. Run at most 4 children at once. Write each piece's acceptance tests and commit them on this branch before the first child starts. Children may not edit them, and verify runs their commands. Do not tell children to write more tests.
 
 List escalation triggers in each brief's `## Escalate when`: the contract does not match the code; a second test failure with the same cause; a decision the design does not cover; the piece is harder than its rated complexity once the child has explored the code. A child that hits one escalates as in Escalating (children too) instead of guessing.
@@ -569,7 +571,7 @@ Theme kit (copied into every version):
 - Pick a theme with `<html data-kit-theme="plex|grotesk|signal">` or `--theme`. Light and dark follow the OS.
 - Use the tokens (`--bg`, `--fg`, `--accent`, the `--new`, `--chg`, `--del` pairs, `--c1` to `--c5` and their `-soft` pairs) for every colour, so figures match the page.
 - Hand-drawn SVG: put `class="d"` on the `<svg>` and use the role classes (`box`, `ln`, `lab`, `ttl`, with `new`, `chg`, `del`, `acc` or `c1` to `c5`), never colours. Define one `<marker>` per arrow colour, with the same class (`<marker class="c2">`).
-- Mermaid: write `<pre class="mermaid">…</pre>`. The kit themes it from the tokens. Mark delta nodes with the `new`, `changed` and `removed` classes, and concern nodes with `c1` to `c5`.
+- Mermaid: write `<pre class="mermaid">…</pre>`. The kit themes it from the tokens. Mark delta nodes with the `new`, `changed` and `removed` classes, and concern nodes with `c1` to `c5`; the kit supplies their colours, so `:::c2` needs no `classDef`. A `classDef` of your own with a fill gets a text colour that contrasts with it.
 
 ### Page style
 

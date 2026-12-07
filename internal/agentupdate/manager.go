@@ -71,6 +71,9 @@ type Applied struct {
 	Err string
 	// Auto is true for updates auto mode started inside the window.
 	Auto bool
+	// Install is true for an agents.install run; From is empty and To is the
+	// version the re-probe found.
+	Install bool
 }
 
 // Manager owns the version state on one host: it probes, reports status,
@@ -303,9 +306,15 @@ func (m *Manager) Status(ctx context.Context, refresh bool) ([]AgentStatus, erro
 	st := m.loadLocked()
 	out := make([]AgentStatus, 0, len(m.entries()))
 	for _, e := range m.entries() {
+		if m.updating[e.Agent] {
+			row := AgentStatus{AgentState: st.Agents[e.Agent], Status: StatusUpdating, Held: m.Policy.Held(e.Agent)}
+			row.Agent = e.Agent
+			out = append(out, row)
+			continue
+		}
 		a, ok := st.Agents[e.Agent]
 		if !ok {
-			out = append(out, AgentStatus{AgentState: AgentState{Agent: e.Agent}, Status: StatusNotInstalled, Held: m.Policy.Held(e.Agent)})
+			out = append(out, AgentStatus{AgentState: AgentState{Agent: e.Agent}, Status: StatusNotInstalled, Reason: st.InstallFailed[e.Agent], Held: m.Policy.Held(e.Agent)})
 			continue
 		}
 		row := AgentStatus{AgentState: a, Held: m.Policy.Held(e.Agent)}

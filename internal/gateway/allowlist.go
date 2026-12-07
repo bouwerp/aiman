@@ -69,7 +69,7 @@ var (
 		"pty.input", "pty.create", "pty.run", "pty.kill", "pty.forget",
 		"session.create", "session.restart", "session.forget",
 		"review.post",
-		"agents.update", "agents.move_prefix",
+		"agents.update", "agents.install", "agents.move_prefix",
 		"aws.login_start", "aws.login_code", "aws.logout", "aws.credentials_put",
 		"overview.run",
 		"host.update", "host.restart", "host.logs",

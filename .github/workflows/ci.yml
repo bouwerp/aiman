@@ -149,7 +149,7 @@ jobs:
           ./font-face.sh --check
 
       - name: Worker test
-        run: node --test internal/artifact/worker/worker_test.mjs
+        run: node --test internal/artifact/worker/worker_test.mjs internal/artifact/kit/mermaid_test.mjs
 
       - name: Kit test
         shell: bash

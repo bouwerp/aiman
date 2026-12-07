@@ -879,6 +879,7 @@ components:
             - aws.log
             - agents.status
             - agents.update
+            - agents.install
             - agents.move_prefix
             - agents.models
             - overview.run
@@ -5087,7 +5088,7 @@ components:
           description: >
             Lets the device call pty.input, pty.create, pty.run, pty.kill,
             pty.forget, session.create, session.restart, session.forget,
-            review.post, agents.update, agents.move_prefix and
+            review.post, agents.update, agents.install, agents.move_prefix and
             aws.login_start, open the terminal WebSocket, and close, drop,
             rename or remove a to-do whose
             ref starts with gate:. Other to-do edits, session.prompt and

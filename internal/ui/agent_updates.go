@@ -44,6 +44,9 @@ type agentUpdatesView struct {
 	// confirmMove names the agent whose move to the user npm prefix waits
 	// on the confirm screen.
 	confirmMove string
+	// confirmInstall names the missing agent whose install waits on the
+	// confirm screen.
+	confirmInstall string
 }
 
 type agentsStatusMsg struct {
@@ -56,6 +59,7 @@ type agentsStatusMsg struct {
 
 type agentsUpdateMsg struct {
 	host    string
+	install bool
 	results []agentupdate.Outcome
 	err     error
 }
@@ -84,6 +88,19 @@ func agentsMoveCmd(r config.Remote, agent string) tea.Cmd {
 		}
 		return agentsMoveMsg{host: r.Host, result: res.Result}
 	}
+}
+
+// installLines are the exact commands the install confirm screen shows.
+func installLines(agent string) []string {
+	e, ok := agentupdate.Lookup(agent)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, c := range agentupdate.InstallCommands(e, "~", e.NeedsNPM()) {
+		out = append(out, c.String())
+	}
+	return out
 }
 
 // movePrefixLines are the exact commands the confirm screen shows.
@@ -146,20 +163,31 @@ func agentsStatusCmdWith(r config.Remote, refresh bool, budget *usecase.HostBudg
 }
 
 func agentsUpdateCmd(r config.Remote, params map[string]any) tea.Cmd {
+	return agentsRunCmd(r, "agents.update", params)
+}
+
+// agentsInstallCmd asks serve to install a missing agent.
+func agentsInstallCmd(r config.Remote, agent string) tea.Cmd {
+	return agentsRunCmd(r, "agents.install", map[string]any{"agent": agent})
+}
+
+// agentsRunCmd calls agents.update or agents.install; both answer results.
+func agentsRunCmd(r config.Remote, method string, params map[string]any) tea.Cmd {
+	install := method == "agents.install"
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), agentsRPCTimeout)
 		defer cancel()
-		raw, err := agentsRPC(ctx, r, "agents.update", params)
+		raw, err := agentsRPC(ctx, r, method, params)
 		if err != nil {
-			return agentsUpdateMsg{host: r.Host, err: err}
+			return agentsUpdateMsg{host: r.Host, install: install, err: err}
 		}
 		var res struct {
 			Results []agentupdate.Outcome `json:"results"`
 		}
 		if err := json.Unmarshal(raw, &res); err != nil {
-			return agentsUpdateMsg{host: r.Host, err: fmt.Errorf("agents.update: %w", err)}
+			return agentsUpdateMsg{host: r.Host, install: install, err: fmt.Errorf("%s: %w", method, err)}
 		}
-		return agentsUpdateMsg{host: r.Host, results: res.Results}
+		return agentsUpdateMsg{host: r.Host, install: install, results: res.Results}
 	}
 }
 
@@ -217,6 +245,9 @@ func (m *Model) handleAgentUpdatesUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if v.confirmMove != "" {
 		return m, v.handleMoveConfirm(km.String())
 	}
+	if v.confirmInstall != "" {
+		return m, v.handleInstallConfirm(km.String())
+	}
 	switch km.String() {
 	case "esc", "q":
 		m.state = viewStateAgentAPI
@@ -245,6 +276,22 @@ func (m *Model) handleAgentUpdatesUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.loading = true
 		v.notice = ""
 		return m, m.agentsStatusCmd(v.remote, true)
+	case "i":
+		row, ok := v.selected()
+		if !ok {
+			return m, nil
+		}
+		e, known := agentupdate.Lookup(row.Agent)
+		switch {
+		case row.Status != agentupdate.StatusNotInstalled:
+			v.notice = row.Agent + " is already installed"
+		case !known || len(e.Install) == 0:
+			v.notice = "aiman has no installer for " + row.Agent
+		default:
+			v.notice = ""
+			v.confirmInstall = row.Agent
+		}
+		return m, nil
 	case "u":
 		row, ok := v.selected()
 		if !ok {
@@ -278,6 +325,21 @@ func (v *agentUpdatesView) handleMoveConfirm(key string) tea.Cmd {
 		return agentsMoveCmd(v.remote, agent)
 	case "n", "esc", "q":
 		v.confirmMove = ""
+	}
+	return nil
+}
+
+// handleInstallConfirm answers the install confirm screen: y or enter runs
+// agents.install, n or esc goes back to the list.
+func (v *agentUpdatesView) handleInstallConfirm(key string) tea.Cmd {
+	switch key {
+	case "y", "enter":
+		agent := v.confirmInstall
+		v.confirmInstall = ""
+		v.notice = "requesting " + agent + " install…"
+		return agentsInstallCmd(v.remote, agent)
+	case "n", "esc", "q":
+		v.confirmInstall = ""
 	}
 	return nil
 }
@@ -327,6 +389,9 @@ func (m *Model) routeAgentUpdatesMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		v.err = ""
 		v.notice = agentsUpdateNotice(msg.results)
+		if msg.install {
+			v.notice = strings.ReplaceAll(v.notice, "updating ", "installing ")
+		}
 		return m, m.agentsStatusCmd(v.remote, false)
 	case agentsMoveMsg:
 		if v == nil || v.remote.Host != msg.host {
@@ -413,6 +478,9 @@ func (m *Model) renderAgentUpdatesView() string {
 		host = v.remote.Name
 	}
 	var b strings.Builder
+	if v.confirmInstall != "" {
+		return docStyle.Render(renderInstallConfirm(v.confirmInstall, host, titleStyle, dimStyle))
+	}
 	if v.confirmMove != "" {
 		return docStyle.Render(renderMoveConfirm(v.confirmMove, host, titleStyle, dimStyle))
 	}
@@ -461,6 +529,12 @@ func (m *Model) renderAgentUpdatesView() string {
 	if v.err != "" {
 		b.WriteString("\n  " + errStyle.Render(v.err) + "\n")
 	}
+	if row, ok := v.selected(); ok && row.Status == agentupdate.StatusNotInstalled {
+		if e, known := agentupdate.Lookup(row.Agent); known && len(e.Install) > 0 {
+			b.WriteString("\n  " + dimStyle.Render("i install "+row.Agent+"  r refresh  esc back") + "\n")
+			return docStyle.Render(b.String())
+		}
+	}
 	keys := "u update selected  U update all outdated  r refresh  esc back"
 	if row, ok := v.selected(); ok && agentupdate.CanMovePrefix(row) {
 		keys = "u update selected  U update all outdated  m move to user prefix  r refresh  esc back"
@@ -482,6 +556,19 @@ func renderMoveConfirm(agent, host string, titleStyle, dimStyle lipgloss.Style) 
 	b.WriteString("  this host (remote calls, agent launches, serve's update runner).\n")
 	b.WriteString("  The root-owned copy stays installed; removing it needs root.\n")
 	b.WriteString("  Running sessions keep the old copy until they restart.\n")
+	b.WriteString("\n  " + dimStyle.Render("y run  n cancel") + "\n")
+	return b.String()
+}
+
+// renderInstallConfirm lists exactly what agents.install runs on host.
+func renderInstallConfirm(agent, host string, titleStyle, dimStyle lipgloss.Style) string {
+	var b strings.Builder
+	b.WriteString("\n  " + titleStyle.Render("Install "+agent+" on "+host) + "\n\n")
+	b.WriteString("  aiman serve runs, as you and never with sudo:\n\n")
+	for _, line := range installLines(agent) {
+		b.WriteString("    " + line + "\n")
+	}
+	b.WriteString("\n  It runs in the background; the row shows updating until it finishes.\n")
 	b.WriteString("\n  " + dimStyle.Render("y run  n cancel") + "\n")
 	return b.String()
 }

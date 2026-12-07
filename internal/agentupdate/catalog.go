@@ -106,6 +106,11 @@ type Entry struct {
 	Latest      LatestSource
 	// Update is the agent's own update command.
 	Update Command
+	// Install is what installs the agent on a host that lacks it, run in
+	// order. Nil means aiman has no installer for it. An npm entry is a
+	// template: Manager.Install adds --prefix when the host's npm prefix is
+	// root-owned.
+	Install []Command
 	// AllowScripts lets npm run the package's own install script, which npm
 	// 12 blocks by default. Only packages that need it, by name.
 	AllowScripts  bool
@@ -191,6 +196,7 @@ var catalog = []Entry{
 		GuardEnv: map[string]string{"DISABLE_AUTOUPDATER": "1"},
 		Latest:   LatestSource{Kind: LatestHTTPText, URL: "https://downloads.claude.ai/claude-code-releases/stable"},
 		Update:   cmd("claude", "update"),
+		Install:  []Command{{Argv: []string{"sh", "-c", ClaudeInstallCommand}}},
 		rules:    []pathRule{{"/.local/share/claude/versions/", MethodNative}, {"/.claude/local/", MethodNative}},
 	},
 	{
@@ -213,6 +219,7 @@ var catalog = []Entry{
 		Package: "@openai/codex",
 		Latest:  LatestSource{Kind: LatestFileJSON, File: ".codex/version.json", Fields: []string{"latest_version"}},
 		Update:  cmd("codex", "update"),
+		Install: []Command{cmd("npm", "install", "-g", "@openai/codex@latest")},
 		rules:   []pathRule{{"/.codex/packages/standalone/", MethodStandalone}},
 	},
 	{
@@ -221,6 +228,7 @@ var catalog = []Entry{
 		GuardEnv: map[string]string{"KILO_DISABLE_AUTOUPDATE": "1"},
 		Latest:   LatestSource{Kind: LatestNPM, Package: "@kilocode/cli"},
 		Update:   cmd("kilo", "upgrade"),
+		Install:  []Command{cmd("npm", "install", "-g", "@kilocode/cli@latest")},
 		rules:    []pathRule{{"/.kilo/bin/", MethodCurl}},
 	},
 	{
@@ -229,6 +237,7 @@ var catalog = []Entry{
 		GuardEnv:      map[string]string{"COPILOT_AUTO_UPDATE": "false"},
 		Latest:        LatestSource{Kind: LatestNPM, Package: "@github/copilot"},
 		Update:        cmd("copilot", "update"),
+		Install:       []Command{cmd("npm", "install", "-g", "@github/copilot@latest")},
 		defaultMethod: MethodStandalone,
 	},
 	{
@@ -258,6 +267,7 @@ var catalog = []Entry{
 		Package: "@qwen-code/qwen-code",
 		Latest:  LatestSource{Kind: LatestNPM, Package: "@qwen-code/qwen-code"},
 		Update:  cmd("npm", "install", "-g", "@qwen-code/qwen-code@latest"),
+		Install: []Command{cmd("npm", "install", "-g", "@qwen-code/qwen-code@latest")},
 	},
 	{
 		Agent:    "opencode",
@@ -265,6 +275,7 @@ var catalog = []Entry{
 		GuardEnv: map[string]string{"AIMAN_OPENCODE_NO_UPDATE": "1"},
 		Latest:   LatestSource{Kind: LatestNPM, Package: "@opencode/cli"},
 		Update:   cmd("npm", "install", "-g", "@opencode/cli@latest"),
+		Install:  []Command{cmd("npm", "install", "-g", "@opencode/cli@latest")},
 		// The postinstall script places the platform binary.
 		AllowScripts: true,
 	},
@@ -273,6 +284,7 @@ var catalog = []Entry{
 		Package: "@vegamo/deepcode-cli",
 		Latest:  LatestSource{Kind: LatestNPM, Package: "@vegamo/deepcode-cli"},
 		Update:  cmd("npm", "install", "-g", "@vegamo/deepcode-cli@latest"),
+		Install: []Command{cmd("npm", "install", "-g", "@vegamo/deepcode-cli@latest")},
 	},
 	{
 		// ageni ignores unknown flags and installs, so the only probe it ever
@@ -287,6 +299,7 @@ var catalog = []Entry{
 		Package: "freehand-ai",
 		Latest:  LatestSource{Kind: LatestHTTPJSON, URL: "https://pypi.org/pypi/freehand-ai/json", Fields: []string{"info.version"}},
 		Update:  cmd("freehand", "update"),
+		Install: []Command{{Argv: []string{"sh", "-c", UVBootstrap}}, cmd("uv", "tool", "install", "--python", "3.12", "freehand-ai")},
 	},
 }
 
