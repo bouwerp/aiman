@@ -235,4 +235,8 @@ export const MAX_SHARE_ITEMS = 10;
 
 ## Piece P2: iOS share extension (aiman-phone)
 
-The contract is added here before its child starts.
+- `app.json`: the `expo-share-intent` entry drops `disableIOS` and sets `iosShareExtensionName: "aiman"` and `iosActivationRules` `{NSExtensionActivationSupportsText: true, NSExtensionActivationSupportsWebURLWithMaxCount: 1, NSExtensionActivationSupportsImageWithMaxCount: 10, NSExtensionActivationSupportsMovieWithMaxCount: 10, NSExtensionActivationSupportsFileWithMaxCount: 10}`, plus whatever App Group and EAS app-extension settings the library needs for an EAS build.
+- `lib/share.ts`: `shareIntentOptions(os: string): { resetOnBackground: true; disabled: boolean }`, disabled only when `os` is neither `ios` nor `android`. `app/_layout.tsx` uses it in place of its constant.
+- `app/+native-intent.tsx`: `export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string` returns `/share` for a path that contains `dataUrl=` (the extension's link `aimanphone://dataUrl=aimanphoneShareKey`), else `path` unchanged.
+- The share screen from P1 serves iOS too. Secrets are never offered there.
+- The extension needs its own bundle id and provisioning profile. The report names the EAS credentials step the operator runs before the next store build.
