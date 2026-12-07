@@ -523,7 +523,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchOverview(ctx, req)
 	case "aws.status", "aws.login_start", "aws.login_status", "aws.log", "aws.login_code", "aws.logout", "aws.setup_script", "aws.mint_spec", "aws.credentials_put":
 		return s.dispatchAWS(ctx, req)
-	case "agents.status", "agents.update", "agents.move_prefix", "agents.models":
+	case "agents.status", "agents.update", "agents.install", "agents.move_prefix", "agents.models":
 		return s.dispatchAgents(ctx, req)
 	case "session.transcript", "session.transcript_item", "session.process_output", "session.file":
 		return s.dispatchTranscript(ctx, req)
@@ -628,6 +628,8 @@ func (s *Server) dispatchAgents(ctx context.Context, req Request) Response {
 	switch req.Method {
 	case "agents.update":
 		return s.handleAgentsUpdate(ctx, req)
+	case "agents.install":
+		return s.handleAgentsInstall(ctx, req)
 	case "agents.move_prefix":
 		return s.handleAgentsMovePrefix(ctx, req)
 	case "agents.models":
