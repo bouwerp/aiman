@@ -58,6 +58,7 @@ var rpcMethods = map[string]bool{
 	"resources.get":         true,
 	"agents.status":         true,
 	"agents.update":         true,
+	"agents.install":        true,
 	"agents.move_prefix":    true,
 	"agents.models":         true,
 	"overview.get":          true,

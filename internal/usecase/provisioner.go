@@ -7,13 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bouwerp/aiman/internal/agentupdate"
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/shellx"
 )
-
-// claudeInstallCommand installs Claude Code with the official native
-// installer unless a claude is already on PATH.
-const claudeInstallCommand = `export PATH="$HOME/.local/bin:$PATH"; if command -v claude >/dev/null 2>&1 || command -v claude-code >/dev/null 2>&1; then echo 'Claude Code already installed'; else curl -fsSL https://claude.ai/install.sh | bash && command -v claude; fi`
 
 type Provisioner struct {
 	remoteExecutor domain.RemoteExecutor
@@ -43,7 +40,7 @@ func (p *Provisioner) GetSteps() []domain.ProvisionStep {
 			// The native installer puts claude in ~/.local/bin and needs no
 			// npm or root; it asks nothing, and the final command -v fails the
 			// step when the download did not install anything.
-			Command: claudeInstallCommand,
+			Command: agentupdate.ClaudeInstallCommand,
 		},
 		{
 			ID:      "ageni",

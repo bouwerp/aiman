@@ -74,6 +74,9 @@ type State struct {
 	// for. A new latest version replaces the entry, so the set stays one
 	// key per agent.
 	Notified map[string]string `json:"notified,omitempty"`
+	// InstallFailed maps an agent that is not installed to the first log
+	// line of its last failed install.
+	InstallFailed map[string]string `json:"install_failed,omitempty"`
 }
 
 // NewState returns an empty state.

@@ -63,7 +63,7 @@ func TestAllowlistMethodsExist(t *testing.T) {
 
 func TestAllowlistDestructiveSet(t *testing.T) {
 	want := []string{
-		"agents.move_prefix", "agents.update",
+		"agents.install", "agents.move_prefix", "agents.update",
 		"aws.credentials_put", "aws.login_code", "aws.login_start", "aws.logout",
 		"gateway.restart_serve",
 		"host.logs", "host.restart", "host.update",
