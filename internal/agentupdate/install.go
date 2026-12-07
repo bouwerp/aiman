@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -113,6 +114,10 @@ func (m *Manager) Install(ctx context.Context, agent string) (Outcome, error) {
 		return refuse(StatusUpdating)
 	}
 	m.updating[agent] = true
+	if m.installs == nil {
+		m.installs = map[string]bool{}
+	}
+	m.installs[agent] = true
 	m.wg.Add(1)
 	m.mu.Unlock()
 	go m.applyInstall(e, cmds)
@@ -128,6 +133,7 @@ func (m *Manager) applyInstall(e Entry, cmds []Command) {
 	defer func() {
 		m.mu.Lock()
 		delete(m.updating, e.Agent)
+		delete(m.installs, e.Agent)
 		m.mu.Unlock()
 	}()
 	ctx, cancel := context.WithTimeout(m.baseCtx(), InstallTimeout)
@@ -152,9 +158,13 @@ func (m *Manager) applyInstall(e Entry, cmds []Command) {
 		delete(st.InstallFailed, e.Agent)
 	} else {
 		if st.InstallFailed == nil {
-			st.InstallFailed = map[string]string{}
+			st.InstallFailed = map[string]InstallFailure{}
 		}
-		st.InstallFailed[e.Agent] = why
+		f := st.InstallFailed[e.Agent]
+		if f.AimanVersion != m.Version {
+			f.Count = 0
+		}
+		st.InstallFailed[e.Agent] = InstallFailure{Reason: why, At: m.now().UTC(), Count: f.Count + 1, AimanVersion: m.Version}
 	}
 	m.saveLocked()
 	m.mu.Unlock()
@@ -168,5 +178,141 @@ func (m *Manager) applyInstall(e Entry, cmds []Command) {
 	m.logf("agent install: %s %s", e.Agent, after.Installed)
 	if m.AfterUpdate != nil {
 		m.AfterUpdate(e.Agent)
+	}
+}
+
+// Automatic install limits: a failed install waits AutoInstallRetry before
+// the next try and stops after AutoInstallMaxTries until serve's version
+// changes. A manual install ignores both.
+const (
+	AutoInstallRetry    = 24 * time.Hour
+	AutoInstallMaxTries = 3
+)
+
+func (m *Manager) pressureOpen() bool { return m.PressureOpen == nil || m.PressureOpen() }
+
+// logOnce logs msg the first time key is seen.
+func (m *Manager) logOnce(key, format string, args ...any) {
+	m.mu.Lock()
+	seen := m.skipLogged[key]
+	if m.skipLogged == nil {
+		m.skipLogged = map[string]bool{}
+	}
+	m.skipLogged[key] = true
+	m.mu.Unlock()
+	if !seen {
+		m.logf(format, args...)
+	}
+}
+
+// retryDueLocked reports whether a failed install of agent may be tried
+// again automatically.
+func (m *Manager) retryDueLocked(agent string) bool {
+	f, ok := m.state.InstallFailed[agent]
+	if !ok || f.AimanVersion != m.Version {
+		return true
+	}
+	if f.Count >= AutoInstallMaxTries {
+		return false
+	}
+	return !m.now().Before(f.At.Add(AutoInstallRetry))
+}
+
+// InstallDue starts, in the background, the install of one missing agent
+// from the install list. It acts only in auto mode while the host is not
+// under pressure and nothing is updating or installing; held agents and
+// agents inside their retry wait are skipped, and the window does not apply.
+func (m *Manager) InstallDue(ctx context.Context) {
+	if m.Policy.Mode != ModeAuto || len(m.Policy.Install) == 0 || !m.pressureOpen() {
+		return
+	}
+	m.ensureProbed(ctx, false)
+	for _, agent := range m.Policy.Install {
+		if ctx.Err() != nil || m.Updating() > 0 {
+			return
+		}
+		if m.Policy.Held(agent) {
+			continue
+		}
+		e, ok := m.entry(agent)
+		if !ok {
+			m.logOnce("unknown:"+agent, "agent install: %s is not a known agent", agent)
+			continue
+		}
+		if len(e.Install) == 0 {
+			m.logOnce("noinstaller:"+agent, "agent install: %s has no installer", agent)
+			continue
+		}
+		m.mu.Lock()
+		st := m.loadLocked()
+		_, installed := st.Agents[agent]
+		due := !installed && m.retryDueLocked(agent)
+		m.mu.Unlock()
+		if !due {
+			continue
+		}
+		out, err := m.Install(ctx, agent)
+		switch {
+		case err != nil:
+			m.logf("agent install: %s: %v", agent, err)
+		case out.Accepted:
+			return
+		case out.Reason == ReasonAlreadyInstalled:
+			if after, found := m.Prober.Probe(ctx, e); found {
+				m.mu.Lock()
+				st.Agents[agent] = after
+				delete(st.InstallFailed, agent)
+				m.saveLocked()
+				m.mu.Unlock()
+			}
+		case out.Reason == StatusUpdating:
+			return
+		default:
+			m.logf("agent install: %s not started: %s", agent, out.Reason)
+		}
+	}
+}
+
+// notifyMissing tells OnMissing, once, about each agent of an explicit
+// install list that is not installed. Only notify mode does.
+func (m *Manager) notifyMissing() {
+	if m.Policy.Mode != ModeNotify || m.OnMissing == nil {
+		return
+	}
+	var fire []string
+	m.mu.Lock()
+	st := m.loadLocked()
+	listed := map[string]bool{}
+	if m.Policy.InstallExplicit {
+		for _, agent := range m.Policy.Install {
+			e, ok := m.entry(agent)
+			if !ok || len(e.Install) == 0 {
+				continue
+			}
+			listed[agent] = true
+		}
+	}
+	for agent := range listed {
+		if _, installed := st.Agents[agent]; installed {
+			delete(m.missingNotified, agent)
+			continue
+		}
+		if !m.missingNotified[agent] {
+			if m.missingNotified == nil {
+				m.missingNotified = map[string]bool{}
+			}
+			m.missingNotified[agent] = true
+			fire = append(fire, agent)
+		}
+	}
+	for agent := range m.missingNotified {
+		if !listed[agent] {
+			delete(m.missingNotified, agent)
+		}
+	}
+	m.mu.Unlock()
+	sort.Strings(fire)
+	for _, agent := range fire {
+		m.OnMissing(agent)
 	}
 }
