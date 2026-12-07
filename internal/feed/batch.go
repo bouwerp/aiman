@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/redact"
 )
 
 // BatchInput is everything serve writes for one run.
@@ -24,6 +25,9 @@ type BatchInput struct {
 	Summaries []string   // last 3
 	Nonce     string
 	Now       time.Time
+	// Exact, when not nil, are values serve masks (the gateway token and
+	// session secrets): every file but the brief then passes redact.Lines.
+	Exact []string
 }
 
 // MemoryBullet is one running note of the agent.
@@ -62,6 +66,10 @@ func WriteBatchDir(dir string, in BatchInput) error {
 		{"summaries.md", renderSummaries(in)},
 	}
 	for _, f := range files {
+		if in.Exact != nil && f.name != "brief.md" {
+			lines, _ := redact.Lines(strings.Split(f.body, "\n"), in.Exact)
+			f.body = strings.Join(lines, "\n")
+		}
 		if err := os.WriteFile(filepath.Join(dir, f.name), []byte(f.body), 0o600); err != nil {
 			return err
 		}

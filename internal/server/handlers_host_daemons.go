@@ -205,11 +205,7 @@ func (s *Server) handleHostLogs(ctx context.Context, req Request) Response {
 	if err != nil {
 		return errResp(req.ID, CodeUnavailable, err.Error())
 	}
-	var exact []string
-	if r, ok := c.(DaemonRedactor); ok {
-		exact = r.RedactValues()
-	}
-	lines, hits := redact.Lines(logs.Lines, exact)
+	lines, hits := redact.Lines(logs.Lines, s.exactRedactions())
 	return Response{ID: req.ID, Result: HostLogsResult{
 		Type:     "host_logs",
 		Daemon:   p.Daemon,

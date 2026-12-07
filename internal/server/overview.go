@@ -198,7 +198,7 @@ func (s *Server) runOverview(ctx context.Context, base string, run *OverviewRun,
 		return
 	}
 	nonce := overview.NewNonce()
-	bundle := overview.Build(inputs, nonce, nil)
+	bundle := overview.Build(inputs, nonce, s.exactRedactions())
 	detail := plural(len(bundle.Sessions), "session")
 	if n := len(bundle.NamesOnly); n > 0 {
 		detail += fmt.Sprintf(" (plus %d by name only)", n)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/infra/agent"
+	"github.com/bouwerp/aiman/internal/secretstore"
 	"github.com/bouwerp/aiman/internal/transcript"
 	"github.com/bouwerp/aiman/internal/usecase"
 )
@@ -174,6 +175,7 @@ func (s *Server) handleTranscript(ctx context.Context, req Request) Response {
 	if page.Items == nil {
 		page.Items = []transcript.Item{}
 	}
+	maskPage(&page, s.exactRedactions())
 	return Response{ID: req.ID, Result: page}
 }
 
@@ -313,7 +315,7 @@ func (s *Server) paneTranscript(ctx context.Context, req Request, sess domain.Se
 		}
 		text = raw
 	}
-	text, cut := transcript.Truncate(text, TranscriptItemMaxFieldBytes)
+	text, cut := transcript.Truncate(maskExact(text, s.exactRedactions()), TranscriptItemMaxFieldBytes)
 	return Response{ID: req.ID, Result: transcript.Page{
 		Type:    transcript.PageType,
 		Session: sess.ID,
@@ -357,7 +359,7 @@ func (s *Server) handleTranscriptItem(ctx context.Context, req Request) Response
 	}
 	return Response{ID: req.ID, Result: map[string]any{
 		"type": "transcript_item",
-		"item": capItemFields(it, TranscriptItemMaxFieldBytes),
+		"item": capItemFields(maskItem(it, s.exactRedactions()), TranscriptItemMaxFieldBytes),
 	}}
 }
 
@@ -430,7 +432,7 @@ func (s *Server) handleProcessOutput(ctx context.Context, req Request) Response 
 			return errResp(req.ID, CodeNotFound, "no process "+params.ID)
 		}
 		text, _ := transcript.Truncate(it.Text, TranscriptItemMaxFieldBytes)
-		out.fill([]byte(text), params.Since)
+		out.fill([]byte(text), params.Since, s.exactRedactions())
 		return Response{ID: req.ID, Result: out}
 	}
 	resolved, exists, allowed := confineOutputPath(path, reader.SessionDirs())
@@ -445,7 +447,7 @@ func (s *Server) handleProcessOutput(ctx context.Context, req Request) Response 
 		}
 		return Response{ID: req.ID, Result: out}
 	}
-	if err := out.readFile(resolved, params.Since); err != nil {
+	if err := out.readFile(resolved, params.Since, s.exactRedactions()); err != nil {
 		return errResp(req.ID, CodeUnavailable, "read process output: "+err.Error())
 	}
 	return Response{ID: req.ID, Result: out}
@@ -466,15 +468,17 @@ func (o *processOutputResult) window(size int64, since *int64) (start, n int64) 
 	return start, n
 }
 
-func (o *processOutputResult) fill(data []byte, since *int64) {
+func (o *processOutputResult) fill(data []byte, since *int64, exact []string) {
 	start, n := o.window(int64(len(data)), since)
-	o.Data = string(data[start : start+n])
+	o.Data = maskWindow(data, int(start), int(start+n), exact)
 }
 
 // readFile reads the window of a confined output file. The path is checked
 // with Lstat before opening and the opened file must be that same regular
-// file, so a symlink swapped in after confinement is refused.
-func (o *processOutputResult) readFile(path string, since *int64) error {
+// file, so a symlink swapped in after confinement is refused. It reads up to a
+// secret's largest size on each side, so an exact value that straddles the
+// window's edge is still masked.
+func (o *processOutputResult) readFile(path string, since *int64, exact []string) error {
 	before, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -495,12 +499,19 @@ func (o *processOutputResult) readFile(path string, since *int64) error {
 		return errors.New("output file changed while opening")
 	}
 	start, n := o.window(info.Size(), since)
-	buf := make([]byte, n)
-	got, err := f.ReadAt(buf, start)
+	pad := int64(0)
+	if len(exact) > 0 {
+		pad = secretstore.MaxValueBytes
+	}
+	from := max(0, start-pad)
+	buf := make([]byte, start+n+pad-from)
+	got, err := f.ReadAt(buf, from)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	o.Data = string(buf[:got])
+	lo := min(int(start-from), got)
+	hi := min(lo+int(n), got)
+	o.Data = maskWindow(buf[:got], lo, hi, exact)
 	return nil
 }
 

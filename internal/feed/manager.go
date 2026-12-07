@@ -70,6 +70,9 @@ type ManagerOptions struct {
 	OffSources []domain.FeedSource
 	// Gate answers false while the host is under pressure; nil is open.
 	Gate func() bool
+	// Exact returns the values serve masks in every batch file; nil masks
+	// none beyond what the collector redacted.
+	Exact func() []string
 	// OnBatch and OnAction report changes (hub event, notification).
 	OnBatch  func(domain.FeedBatch)
 	OnAction func(domain.FeedAction)
@@ -402,6 +405,9 @@ func (m *Manager) input(ctx context.Context, b domain.FeedBatch, raw []domain.Fe
 		}
 	}
 	in := BatchInput{Batch: b, Events: folded, Threads: known.threads, Nonce: newNonce(), Now: m.o.Now()}
+	if m.o.Exact != nil {
+		in.Exact = append([]string{}, m.o.Exact()...)
+	}
 	var err error
 	if m.o.Context != nil {
 		if in.Context, err = m.o.Context(ctx); err != nil {

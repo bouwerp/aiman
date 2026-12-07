@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -255,5 +256,23 @@ func TestRecorderFirstObservationOfAQuestionPrimes(t *testing.T) {
 	observeAll(t, r, Observation{State: domain.AgentStateIdle, Confident: true, Asking: true})
 	if len(s.rows) != 0 {
 		t.Fatalf("rows = %+v", s.rows)
+	}
+}
+
+func TestRecorderRedactsText(t *testing.T) {
+	s := &fakeStore{}
+	r := NewRecorder(s, Settings{Events: map[domain.NotifyKind]bool{domain.NotifyWaitingInput: true, domain.NotifyResources: true}, MinInterval: time.Minute, Host: "h"}, nil)
+	r.SetRedact(func(text string) string { return strings.ReplaceAll(text, "hunter2-secret", "[redacted]") })
+	ctx := context.Background()
+	_ = r.Observe(ctx, Observation{SessionID: "s", State: domain.AgentStateIdle, Confident: true})
+	_ = r.Observe(ctx, Observation{SessionID: "s", State: domain.AgentStateWaitingInput, Confident: true, Question: "use hunter2-secret?"})
+	_ = r.Emit(ctx, "", "", domain.NotifyResources, "saw hunter2-secret")
+	if len(s.rows) != 2 {
+		t.Fatalf("rows %+v", s.rows)
+	}
+	for _, n := range s.rows {
+		if strings.Contains(n.Text, "hunter2-secret") {
+			t.Fatalf("text %q", n.Text)
+		}
 	}
 }
