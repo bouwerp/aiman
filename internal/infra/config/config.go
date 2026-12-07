@@ -252,11 +252,44 @@ type AgentUpdateConfig struct {
 	// Hold lists agent commands that are never updated automatically.
 	// Manual updates still run.
 	Hold []string `yaml:"hold,omitempty"`
+	// Install lists agents serve installs by itself when they are missing.
+	// Nil is DefaultAgentUpdateInstall; an empty list installs nothing.
+	Install []string `yaml:"install,omitempty"`
+}
+
+// DefaultAgentUpdateInstall is the install list of an unset agents.update.
+var DefaultAgentUpdateInstall = []string{"freehand"}
+
+// InstallOrDefault is the install list: nil is [freehand], a non-nil empty
+// slice stays empty.
+func (u AgentUpdateConfig) InstallOrDefault() []string {
+	if u.Install == nil {
+		return append([]string(nil), DefaultAgentUpdateInstall...)
+	}
+	return u.Install
 }
 
 // IsZero reports whether no agents.update key is set.
 func (u AgentUpdateConfig) IsZero() bool {
-	return u.Mode == "" && u.Window == "" && u.CheckEvery == 0 && u.Hold == nil
+	return u.Mode == "" && u.Window == "" && u.CheckEvery == 0 && u.Hold == nil && u.Install == nil
+}
+
+// MarshalYAML keeps an explicit empty install list (install: []) in the
+// file, which omitempty would drop.
+func (u AgentUpdateConfig) MarshalYAML() (any, error) {
+	type out struct {
+		Mode       string        `yaml:"mode,omitempty"`
+		Window     string        `yaml:"window,omitempty"`
+		CheckEvery time.Duration `yaml:"check_every,omitempty"`
+		Hold       []string      `yaml:"hold,omitempty"`
+		Install    *[]string     `yaml:"install,omitempty"`
+	}
+	o := out{Mode: u.Mode, Window: u.Window, CheckEvery: u.CheckEvery, Hold: u.Hold}
+	if u.Install != nil {
+		i := u.Install
+		o.Install = &i
+	}
+	return o, nil
 }
 
 // ModeOrDefault is the configured mode, or DefaultAgentUpdateMode.

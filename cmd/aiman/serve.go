@@ -345,10 +345,12 @@ func runServe() error {
 
 	var localModelsRef *localmodels.Reconciler
 	agentUpdates := newAgentUpdates(cfg.Agents.Update, dir, agentUpdateDeps{
-		Exec:        pathExec{base: agentupdate.LocalExec{}, home: home},
-		HTTP:        agentupdate.HTTPFetcher{},
-		EnsureHooks: func() { ensureAgentHooks(withLocalQwen(agentHookOptions(cfg), localModelsRef, home)) },
-		Home:        home,
+		Exec:         pathExec{base: agentupdate.LocalExec{}, home: home},
+		HTTP:         agentupdate.HTTPFetcher{},
+		EnsureHooks:  func() { ensureAgentHooks(withLocalQwen(agentHookOptions(cfg), localModelsRef, home)) },
+		Home:         home,
+		Version:      version,
+		PressureOpen: srv.PressureOpen,
 	})
 	agentUpdates.Sessions = srv.LiveAgentSessions
 	agentUpdates.BaseCtx = ctx
@@ -457,7 +459,7 @@ func runServe() error {
 	}
 
 	hostUpdates := newHostUpdates(cfg.Host.Update, dir, version, hostUpdateDeps{
-		Busy: []func() int{srv.Inflight, awsEngine.Pending, handovers.Starting, srv.OverviewStarting, agentUpdates.Updating},
+		Busy: []func() int{hostLongCalls(srv.Inflight, agentUpdates), awsEngine.Pending, handovers.Starting, srv.OverviewStarting, agentUpdates.Updating},
 	})
 	startHostUpdates(ctx, srv, hostUpdates, host)
 	srv.SetDaemonControl(newHostDaemons(hostUpdates, version, home))
