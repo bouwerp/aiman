@@ -1,7 +1,6 @@
 // Package feeddb is the event feed's own database, ~/.aiman/feed.db. The
 // collector owns it through Writer; serve reads it through Reader and writes
-// only insights through InsightWriter, and mutes and the prune floor through
-// MuteWriter.
+// only insights through InsightWriter.
 package feeddb
 
 import (
@@ -19,7 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// ErrNoDatabase is returned by OpenReader and OpenMuteWriter when the file
+// ErrNoDatabase is returned by OpenReader when the file
 // does not exist yet.
 var ErrNoDatabase = errors.New("feed database does not exist")
 
@@ -247,32 +246,6 @@ func (w *Writer) DeleteHealth(ctx context.Context, source domain.FeedSource) err
 	return err
 }
 
-// Mutes lists the mutes still in force at now.
-func (w *Writer) Mutes(ctx context.Context, now time.Time) ([]domain.FeedMute, error) {
-	return queryMutes(ctx, w.db, now)
-}
-
-func queryMutes(ctx context.Context, db *sql.DB, now time.Time) ([]domain.FeedMute, error) {
-	rows, err := db.QueryContext(ctx, `SELECT scope, key, until, action_id FROM mutes WHERE until > ? ORDER BY scope, key`, ms(now))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.FeedMute
-	for rows.Next() {
-		var m domain.FeedMute
-		var scope string
-		var until int64
-		if err := rows.Scan(&scope, &m.Key, &until, &m.ActionID); err != nil {
-			return nil, err
-		}
-		m.Scope = domain.FeedMuteScope(scope)
-		m.Until = fromMS(until)
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
 // Reader is serve's read-only handle. It never migrates.
 type Reader struct{ db *sql.DB }
 
@@ -390,54 +363,4 @@ func (r *Reader) Health(ctx context.Context) ([]Health, error) {
 		out = append(out, h)
 	}
 	return out, rows.Err()
-}
-
-// Mutes lists the mutes still in force at now.
-func (r *Reader) Mutes(ctx context.Context, now time.Time) ([]domain.FeedMute, error) {
-	return queryMutes(ctx, r.db, now)
-}
-
-// MuteWriter is serve's only write handle. It writes mutes and the prune floor
-// and never migrates.
-type MuteWriter struct{ db *sql.DB }
-
-// OpenMuteWriter opens the existing database for writing mutes and the floor.
-func OpenMuteWriter(path string) (*MuteWriter, error) {
-	if err := requireFile(path); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", dsn(path, "_txlock=immediate"))
-	if err != nil {
-		return nil, fmt.Errorf("open feed database mute writer: %w", err)
-	}
-	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return &MuteWriter{db: db}, nil
-}
-
-// Close closes the handle.
-func (m *MuteWriter) Close() error { return m.db.Close() }
-
-// Mute sets or replaces a mute.
-func (m *MuteWriter) Mute(ctx context.Context, mute domain.FeedMute) error {
-	_, err := m.db.ExecContext(ctx, `INSERT INTO mutes(scope, key, until, action_id) VALUES(?,?,?,?)
-		ON CONFLICT(scope, key) DO UPDATE SET until = excluded.until, action_id = excluded.action_id`,
-		string(mute.Scope), mute.Key, ms(mute.Until), mute.ActionID)
-	return err
-}
-
-// Unmute removes a mute.
-func (m *MuteWriter) Unmute(ctx context.Context, scope domain.FeedMuteScope, key string) error {
-	_, err := m.db.ExecContext(ctx, `DELETE FROM mutes WHERE scope = ? AND key = ?`, string(scope), key)
-	return err
-}
-
-// SetFloor sets the prune floor: events with an id below it may be pruned.
-func (m *MuteWriter) SetFloor(ctx context.Context, minEventID int64) error {
-	_, err := m.db.ExecContext(ctx, `INSERT INTO floor(id, min_event_id) VALUES(1, ?)
-		ON CONFLICT(id) DO UPDATE SET min_event_id = excluded.min_event_id`, minEventID)
-	return err
 }

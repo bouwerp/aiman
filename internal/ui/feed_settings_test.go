@@ -11,17 +11,17 @@ func TestApplyFeedSettingKeys(t *testing.T) {
 	var f config.FeedConfig
 	for key, val := range map[string]string{
 		"enabled": "on", "daily_batches": "0", "tier": "worker", "slack.exclude": "C1, C2",
-		"retention": "14d", "urgent_gap": "0", "mute_days": "3",
+		"retention": "14d", "urgent_gap": "0",
 	} {
 		if err := applyFeedSetting(&f, key, val); err != nil {
 			t.Fatalf("%s=%s: %v", key, val, err)
 		}
 	}
 	if !f.EnabledOrDefault() || f.DailyBatchesOrDefault() != 0 || f.Tier != "worker" ||
-		len(f.Slack.Exclude) != 2 || f.RetentionOrDefault() != 14*24*time.Hour || f.UrgentGapOrDefault() != 0 || f.MuteDaysOrDefault() != 3 {
+		len(f.Slack.Exclude) != 2 || f.RetentionOrDefault() != 14*24*time.Hour || f.UrgentGapOrDefault() != 0 {
 		t.Fatalf("stored %+v", f)
 	}
-	for key, val := range map[string]string{"tier": "huge", "mute_days": "0", "enabled": "maybe", "nope": "1", "action_ttl": "-1h"} {
+	for key, val := range map[string]string{"tier": "huge", "mute_days": "3", "enabled": "maybe", "nope": "1", "action_ttl": "1h"} {
 		if err := applyFeedSetting(&f, key, val); err == nil {
 			t.Errorf("%s=%s accepted", key, val)
 		}

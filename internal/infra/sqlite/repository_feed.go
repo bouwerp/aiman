@@ -30,30 +30,10 @@ func ensureFeedTables(db *sql.DB) error {
 			ended_at INTEGER NOT NULL DEFAULT 0
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_feed_batches_state ON feed_batches(state);`,
-		`CREATE TABLE IF NOT EXISTS feed_actions(
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			batch_id INTEGER NOT NULL,
-			kind TEXT NOT NULL,
-			rationale TEXT NOT NULL DEFAULT '',
-			priority TEXT NOT NULL,
-			answers TEXT NOT NULL,
-			options TEXT NOT NULL,
-			trace TEXT NOT NULL,
-			state TEXT NOT NULL,
-			chosen INTEGER,
-			chosen_params TEXT NOT NULL DEFAULT '',
-			result TEXT NOT NULL DEFAULT '',
-			decided_by TEXT NOT NULL DEFAULT '',
-			dismissal TEXT NOT NULL DEFAULT '',
-			created_at INTEGER NOT NULL,
-			decided_at INTEGER NOT NULL DEFAULT 0,
-			expires_at INTEGER NOT NULL
-		);`,
-		`CREATE INDEX IF NOT EXISTS idx_feed_actions_state ON feed_actions(state);`,
-		`CREATE TABLE IF NOT EXISTS feed_holds(
-			thread_key TEXT PRIMARY KEY,
-			until_event_id INTEGER NOT NULL
-		);`,
+		// The action cards and thread holds were removed; older databases drop
+		// their tables here.
+		`DROP TABLE IF EXISTS feed_actions;`,
+		`DROP TABLE IF EXISTS feed_holds;`,
 		`CREATE TABLE IF NOT EXISTS feed_state(
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
@@ -215,208 +195,6 @@ func (r *Repository) DailyFeedBatches(ctx context.Context, since time.Time) (int
 	return n, err
 }
 
-type feedActionRow struct {
-	answers, options, trace, dismissal string
-	chosen                             any
-}
-
-func encodeFeedAction(a domain.FeedAction) (feedActionRow, error) {
-	var row feedActionRow
-	var err error
-	if row.answers, err = feedJSON(nonNilInts(a.Answers)); err != nil {
-		return row, err
-	}
-	opts := a.Options
-	if opts == nil {
-		opts = []domain.FeedOption{}
-	}
-	if row.options, err = feedJSON(opts); err != nil {
-		return row, err
-	}
-	trace := a.Trace
-	if trace == nil {
-		trace = []domain.FeedTraceEntry{}
-	}
-	if row.trace, err = feedJSON(trace); err != nil {
-		return row, err
-	}
-	if a.Dismissal != nil {
-		if row.dismissal, err = feedJSON(a.Dismissal); err != nil {
-			return row, err
-		}
-	}
-	if a.Chosen != nil {
-		row.chosen = *a.Chosen
-	}
-	return row, nil
-}
-
-// InsertFeedAction stores a new action and returns it with its id.
-func (r *Repository) InsertFeedAction(ctx context.Context, a domain.FeedAction) (domain.FeedAction, error) {
-	row, err := encodeFeedAction(a)
-	if err != nil {
-		return a, err
-	}
-	res, err := r.db.ExecContext(ctx, `INSERT INTO feed_actions(batch_id, kind, rationale, priority, answers, options, trace, state, chosen, chosen_params, result, decided_by, dismissal, created_at, decided_at, expires_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		a.BatchID, string(a.Kind), a.Rationale, string(a.Priority), row.answers, row.options, row.trace, string(a.State),
-		row.chosen, string(a.ChosenParams), a.Result, a.DecidedBy, row.dismissal, feedMS(a.CreatedAt), feedMS(a.DecidedAt), feedMS(a.ExpiresAt))
-	if err != nil {
-		return a, err
-	}
-	if a.ID, err = res.LastInsertId(); err != nil {
-		return a, err
-	}
-	r.changed(ChangeOther)
-	return a, nil
-}
-
-// UpdateFeedAction rewrites an action. Its batch and creation time never change.
-func (r *Repository) UpdateFeedAction(ctx context.Context, a domain.FeedAction) error {
-	row, err := encodeFeedAction(a)
-	if err != nil {
-		return err
-	}
-	_, err = r.db.ExecContext(ctx, `UPDATE feed_actions SET kind=?, rationale=?, priority=?, answers=?, options=?, trace=?, state=?, chosen=?, chosen_params=?, result=?, decided_by=?, dismissal=?, decided_at=?, expires_at=? WHERE id=?`,
-		string(a.Kind), a.Rationale, string(a.Priority), row.answers, row.options, row.trace, string(a.State), row.chosen,
-		string(a.ChosenParams), a.Result, a.DecidedBy, row.dismissal, feedMS(a.DecidedAt), feedMS(a.ExpiresAt), a.ID)
-	if err == nil {
-		r.changed(ChangeOther)
-	}
-	return err
-}
-
-const feedActionCols = `id, batch_id, kind, rationale, priority, answers, options, trace, state, chosen, chosen_params, result, decided_by, dismissal, created_at, decided_at, expires_at`
-
-func scanFeedAction(s feedScanner) (domain.FeedAction, error) {
-	var a domain.FeedAction
-	var kind, prio, answers, options, trace, state, params, dismissal string
-	var chosen sql.NullInt64
-	var created, decided, expires int64
-	if err := s.Scan(&a.ID, &a.BatchID, &kind, &a.Rationale, &prio, &answers, &options, &trace, &state, &chosen, &params,
-		&a.Result, &a.DecidedBy, &dismissal, &created, &decided, &expires); err != nil {
-		return a, err
-	}
-	a.Kind, a.Priority, a.State = domain.FeedActionKind(kind), domain.FeedPriority(prio), domain.FeedActionState(state)
-	if err := json.Unmarshal([]byte(answers), &a.Answers); err != nil {
-		return a, err
-	}
-	if err := json.Unmarshal([]byte(options), &a.Options); err != nil {
-		return a, err
-	}
-	if err := json.Unmarshal([]byte(trace), &a.Trace); err != nil {
-		return a, err
-	}
-	if chosen.Valid {
-		c := int(chosen.Int64)
-		a.Chosen = &c
-	}
-	if params != "" {
-		a.ChosenParams = json.RawMessage(params)
-	}
-	if dismissal != "" {
-		a.Dismissal = &domain.FeedDismissal{}
-		if err := json.Unmarshal([]byte(dismissal), a.Dismissal); err != nil {
-			return a, err
-		}
-	}
-	a.CreatedAt, a.DecidedAt, a.ExpiresAt = feedTime(created), feedTime(decided), feedTime(expires)
-	return a, nil
-}
-
-// GetFeedAction reads one action; a missing id is sql.ErrNoRows.
-func (r *Repository) GetFeedAction(ctx context.Context, id int64) (domain.FeedAction, error) {
-	return scanFeedAction(r.rd.QueryRowContext(ctx, `SELECT `+feedActionCols+` FROM feed_actions WHERE id = ?`, id))
-}
-
-func (r *Repository) queryFeedActions(ctx context.Context, query string, args ...any) ([]domain.FeedAction, error) {
-	rows, err := r.rd.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.FeedAction
-	for rows.Next() {
-		a, err := scanFeedAction(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
-// ListFeedActions lists actions in the given states (every state when none is
-// given): priority high first, then newest.
-func (r *Repository) ListFeedActions(ctx context.Context, states []domain.FeedActionState, limit int) ([]domain.FeedAction, error) {
-	q := `SELECT ` + feedActionCols + ` FROM feed_actions`
-	var args []any
-	if len(states) > 0 {
-		q += ` WHERE state IN (` + strings.TrimSuffix(strings.Repeat("?,", len(states)), ",") + `)`
-		for _, s := range states {
-			args = append(args, string(s))
-		}
-	}
-	q += ` ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, created_at DESC, id DESC LIMIT ?`
-	args = append(args, limit)
-	return r.queryFeedActions(ctx, q, args...)
-}
-
-// OpenFeedActionEventFloor is the smallest event id named by the answers or
-// event trace refs of an open action (proposed, approved, running or snoozed),
-// 0 when there is none. The prune floor never rises past it.
-func (r *Repository) OpenFeedActionEventFloor(ctx context.Context) (int64, error) {
-	open, err := r.queryFeedActions(ctx, `SELECT `+feedActionCols+` FROM feed_actions WHERE state IN ('proposed','approved','running','snoozed')`)
-	if err != nil {
-		return 0, err
-	}
-	var floor int64
-	note := func(id int64) {
-		if id > 0 && (floor == 0 || id < floor) {
-			floor = id
-		}
-	}
-	for _, a := range open {
-		for _, id := range a.Answers {
-			note(id)
-		}
-		for _, t := range a.Trace {
-			if t.Kind != "event" {
-				continue
-			}
-			if id, err := strconv.ParseInt(t.Ref, 10, 64); err == nil {
-				note(id)
-			}
-		}
-	}
-	return floor, nil
-}
-
-// HoldFeedThread holds a thread's events up to and including untilEventID out
-// of batches. A second hold on the same thread replaces the first.
-func (r *Repository) HoldFeedThread(ctx context.Context, threadKey string, untilEventID int64) error {
-	_, err := r.db.ExecContext(ctx, `INSERT INTO feed_holds(thread_key, until_event_id) VALUES(?,?)
-		ON CONFLICT(thread_key) DO UPDATE SET until_event_id = excluded.until_event_id`, threadKey, untilEventID)
-	if err == nil {
-		r.changed(ChangeOther)
-	}
-	return err
-}
-
-// FeedThreadHeld reports whether eventID is held: it is at or below the
-// thread's hold limit.
-func (r *Repository) FeedThreadHeld(ctx context.Context, threadKey string, eventID int64) (bool, error) {
-	var until int64
-	err := r.rd.QueryRowContext(ctx, `SELECT until_event_id FROM feed_holds WHERE thread_key = ?`, threadKey).Scan(&until)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return eventID <= until, nil
-}
-
 // SaveFeedDigest stores a digest event under the next negative id (one below
 // the smallest stored, -1 for the first) and returns it with that id.
 func (r *Repository) SaveFeedDigest(ctx context.Context, members []int64, e domain.FeedEvent) (domain.FeedEvent, error) {
@@ -480,17 +258,15 @@ func (r *Repository) FeedDigests(ctx context.Context, ids []int64) ([]domain.Fee
 	return out, rows.Err()
 }
 
-// FeedBatchPage is one batch with the number of actions it produced.
+// FeedBatchPage is one batch of a page.
 type FeedBatchPage struct {
 	domain.FeedBatch
-	Actions int `json:"actions"`
 }
 
 // FeedBatchesPage lists batches newest first, those with an id below before
-// when it is positive, with each batch's action count from one query.
+// when it is positive.
 func (r *Repository) FeedBatchesPage(ctx context.Context, limit int, before int64) ([]FeedBatchPage, error) {
-	q := `SELECT b.id, b.event_ids, b.up_to_event_id, b.state, b.attempts, b.agent, b.model, b.summary, b.error, b.started_at, b.ended_at,
-		(SELECT COUNT(*) FROM feed_actions a WHERE a.batch_id = b.id)
+	q := `SELECT b.id, b.event_ids, b.up_to_event_id, b.state, b.attempts, b.agent, b.model, b.summary, b.error, b.started_at, b.ended_at
 		FROM feed_batches b`
 	var args []any
 	if before > 0 {
@@ -510,7 +286,7 @@ func (r *Repository) FeedBatchesPage(ctx context.Context, limit int, before int6
 		var ids, state string
 		var started, ended int64
 		b := &p.FeedBatch
-		if err := rows.Scan(&b.ID, &ids, &b.UpToEventID, &state, &b.Attempts, &b.Agent, &b.Model, &b.Summary, &b.Error, &started, &ended, &p.Actions); err != nil {
+		if err := rows.Scan(&b.ID, &ids, &b.UpToEventID, &state, &b.Attempts, &b.Agent, &b.Model, &b.Summary, &b.Error, &started, &ended); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(ids), &b.EventIDs); err != nil {

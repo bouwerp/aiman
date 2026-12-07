@@ -827,11 +827,8 @@ components:
             - overview.get
             - overview.list
             - feed.status
-            - feed.actions
             - feed.batches
             - feed.events
-            - feed.memory
-            - feed.act
             - harness.up
             - harness.check
             - harness.status
@@ -1659,64 +1656,6 @@ components:
         error: {type: string}
         started_at: {type: string, format: date-time}
         ended_at: {type: string, format: date-time}
-    FeedAction:
-      type: object
-      description: >
-        One proposed action. options holds 1 to 4 choices; option numbers
-        are 0-based on the wire. trace is the timeline serve built.
-      properties:
-        id: {type: integer, format: int64}
-        batch_id: {type: integer, format: int64}
-        kind: {type: string}
-        rationale: {type: string}
-        priority: {type: string, enum: [high, normal, low]}
-        answers: {type: array, items: {type: integer, format: int64}}
-        options:
-          type: array
-          items:
-            type: object
-            properties:
-              label: {type: string}
-              kind: {type: string}
-              params: {type: object}
-              why: {type: string}
-        trace:
-          type: array
-          items:
-            type: object
-            properties:
-              kind: {type: string, enum: [event, context, memory, decision, batch]}
-              ref: {type: string}
-              at: {type: string, format: date-time}
-              role: {type: string, enum: [answers, cause, context]}
-              excerpt: {type: string}
-              url: {type: string}
-        state: {type: string, enum: [proposed, approved, running, done, failed, dismissed, expired, snoozed]}
-        chosen: {type: integer}
-        chosen_params: {type: object}
-        result: {type: string}
-        decided_by: {type: string}
-        dismissal:
-          type: object
-          properties:
-            reason: {type: string}
-            note: {type: string}
-            until: {type: string, format: date-time}
-        created_at: {type: string, format: date-time}
-        decided_at: {type: string, format: date-time}
-        expires_at: {type: string, format: date-time}
-    FeedActionsResult:
-      type: object
-      description: feed.actions {state?, id?, limit?}; high priority first, then newest.
-      required: [type, actions]
-      properties:
-        type:
-          type: string
-          const: feed_actions
-        actions:
-          type: array
-          items:
-            $ref: "#/components/schemas/FeedAction"
     FeedBatchesResult:
       type: object
       description: >
@@ -1737,24 +1676,14 @@ components:
                 properties:
                   actions:
                     type: integer
-                    description: Actions the batch produced.
+                    deprecated: true
+                    description: Always absent; actions were removed in intel-feed P8.
         next_before: {type: integer, format: int64}
-    FeedActionResult:
-      type: object
-      description: feed.act approve and dismiss (piece P8).
-      required: [type, action]
-      properties:
-        type:
-          type: string
-          const: feed_action
-        action:
-          $ref: "#/components/schemas/FeedAction"
     FeedEventsResult:
       type: object
       description: >
         feed.events {batch?, ids?, digest?, limit?}. Negative ids are channel
-        digests. With digest true: the newest batches' events no action
-        answered, and every event of a batch that failed twice; the agent's
+        digests. With digest true: the events of the newest batches, and every event of a batch that failed twice; the agent's
         digest line, when it wrote one, is the title.
       required: [type, events]
       properties:
@@ -1782,31 +1711,6 @@ components:
               own: {type: boolean}
               enrichment: {type: string}
               channel: {type: string}
-    FeedMemoryResult:
-      type: object
-      description: feed.memory, and feed.act forget_memory and unmute.
-      required: [type, bullets, mutes]
-      properties:
-        type:
-          type: string
-          const: feed_memory
-        bullets:
-          type: array
-          items:
-            type: object
-            properties:
-              id: {type: string}
-              text: {type: string}
-              at: {type: string, format: date-time}
-        mutes:
-          type: array
-          items:
-            type: object
-            properties:
-              scope: {type: string, enum: [thread, sender, channel]}
-              key: {type: string}
-              until: {type: string, format: date-time}
-              action_id: {type: integer, format: int64}
     OverviewRunsResult:
       type: object
       description: overview.list, the kept runs newest first (at most 20 finished).
@@ -5027,10 +4931,9 @@ components:
             overview is published when an overview run or one of its steps
             changes, with id the run, status its state and step the step
             that changed (a signal to read overview.get again); feed is
-            published when a feed batch or action is added or changes state,
-            with batch or action the id and state its new state (state
-            memory after a memory bullet or mute was removed), a signal to
-            read feed.actions again;             harness_share is published
+            published when a feed batch is added or changes state,
+            with batch the id and state its new state, a signal to
+            read feed.batches again; harness_share is published
             when a harness share becomes live or ends, with id the share
             and state live or ended; local_models is published when the host
             local-models store changes, with rev the new revision (the
@@ -5105,10 +5008,6 @@ components:
         subagent:
           type: string
           description: On transcript, the sub-agent whose file moved; absent for the parent.
-        action:
-          type: integer
-          format: int64
-          description: On feed, the action that was added or changed.
         batch:
           type: integer
           format: int64
@@ -5214,13 +5113,11 @@ components:
       properties:
         session:
           type: string
-          description: Empty for a feed_action, aws_expiring or local_model_found push.
+          description: Empty for an aws_expiring or local_model_found push.
         host:
           type: string
         url:
           type: string
           description: >-
-            Deep link `aimanphone://h/<host>/s/<session>`; for kind
-            feed_action, whose session is empty, `aimanphone://h/<host>/feed`
-            (the Feed tab).
+            Deep link `aimanphone://h/<host>/s/<session>`.
 

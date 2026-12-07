@@ -27,9 +27,6 @@ const (
 	// for approval, is blocked, failed vetting, or (with no session) a
 	// re-scan marked it stale.
 	NotifyHarnessImage NotifyKind = "harness_image"
-	// NotifyFeedAction is a host-level event with no session: the event feed
-	// proposed an action that waits for the operator.
-	NotifyFeedAction NotifyKind = "feed_action"
 	// NotifyAWSExpiring is a host-level event with no session: a phone-owned
 	// AWS profile's credentials end soon and only the phone can renew them.
 	NotifyAWSExpiring NotifyKind = "aws_expiring"
@@ -40,13 +37,13 @@ const (
 
 // AllNotifyKinds returns the supported notification kinds in order.
 func AllNotifyKinds() []NotifyKind {
-	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction, NotifyAWSExpiring, NotifyLocalModelFound}
+	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyAWSExpiring, NotifyLocalModelFound}
 }
 
 // NeedsYou reports whether the user must act.
 func NeedsYou(k NotifyKind) bool {
 	switch k {
-	case NotifyWaitingInput, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyFeedAction, NotifyLocalModelFound:
+	case NotifyWaitingInput, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyLocalModelFound:
 		return true
 	default:
 		return false
@@ -76,8 +73,6 @@ func EventLabel(k NotifyKind) string {
 		return "host pressure"
 	case NotifyHarnessImage:
 		return "harness image"
-	case NotifyFeedAction:
-		return "feed action"
 	case NotifyAWSExpiring:
 		return "AWS credentials expiring"
 	case NotifyLocalModelFound:

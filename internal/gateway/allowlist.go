@@ -25,7 +25,7 @@ var (
 		"repo.list", "host.stats", "host.version", "host.daemons", "resources.get",
 		"aws.status", "aws.login_status", "aws.log", "aws.setup_script", "aws.mint_spec",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
-		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
+		"feed.status", "feed.batches", "feed.events",
 		"local_models.list",
 		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 	}
@@ -36,11 +36,7 @@ var (
 	// without an explicit discard. todo.update and todo.remove on a gate item
 	// also need allow_destructive (gate_todo.go). todo.approve_design and
 	// todo.approve_review stay here because serve accepts them only from the
-	// list's own session, and a device has no caller. feed.act is here because
-	// dismiss, forget_memory and unmute only change the feed; an approve passes
-	// without allow_destructive only for a safe kind (gate_feed.go): a
-	// slack_draft writes a draft only the member can see and sends nothing, a
-	// todo_add adds a to-do, and a read opens nothing on the host.
+	// list's own session, and a device has no caller.
 	deviceWriteMethods = []string{
 		"session.prompt", "session.rename", "session.move", "session.pin",
 		"session.terminate",
@@ -49,7 +45,6 @@ var (
 		"todo.ensure_done", "todo.mark_met", "todo.gate",
 		"todo.approve_design", "todo.approve_review",
 		"ci.watch",
-		"feed.act",
 		"push.register", "push.unregister",
 	}
 	// deviceDestructiveMethods kill terminals, drop sessions, post to GitHub,

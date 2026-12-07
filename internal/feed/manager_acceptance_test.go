@@ -21,13 +21,11 @@ const (
 	batchRunning = domain.FeedBatchState("running")
 	batchDone    = domain.FeedBatchState("done")
 	batchFailed  = domain.FeedBatchState("failed")
-	actProposed  = domain.FeedActionState("proposed")
 )
 
 // fakeEvents is feed.db as serve reads it (feed.EventReader).
 type fakeEvents struct {
 	events []domain.FeedEvent // ascending id
-	mutes  []domain.FeedMute
 }
 
 func (f *fakeEvents) After(_ context.Context, afterID int64, limit int) ([]domain.FeedEvent, error) {
@@ -63,27 +61,15 @@ func (f *fakeEvents) Thread(_ context.Context, key string, beforeID int64, limit
 	return out, nil
 }
 
-func (f *fakeEvents) Mutes(_ context.Context, now time.Time) ([]domain.FeedMute, error) {
-	var out []domain.FeedMute
-	for _, m := range f.mutes {
-		if m.Until.After(now) {
-			out = append(out, m)
-		}
-	}
-	return out, nil
-}
-
 // fakeStore is serve's feed tables (feed.Store).
 type fakeStore struct {
 	mu        sync.Mutex
 	batches   []domain.FeedBatch
 	highWater int64
 	hwHistory []int64
-	actions   []domain.FeedAction
-	holds     map[string]int64
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{holds: map[string]int64{}} }
+func newFakeStore() *fakeStore { return &fakeStore{} }
 
 func (s *fakeStore) CutFeedBatch(_ context.Context, b domain.FeedBatch) (domain.FeedBatch, error) {
 	s.mu.Lock()
@@ -158,65 +144,6 @@ func (s *fakeStore) DailyFeedBatches(_ context.Context, since time.Time) (int, e
 	return n, nil
 }
 
-func (s *fakeStore) InsertFeedAction(_ context.Context, a domain.FeedAction) (domain.FeedAction, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a.ID = int64(len(s.actions) + 1)
-	s.actions = append(s.actions, a)
-	return a, nil
-}
-
-func (s *fakeStore) UpdateFeedAction(_ context.Context, a domain.FeedAction) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.actions {
-		if s.actions[i].ID == a.ID {
-			s.actions[i] = a
-			return nil
-		}
-	}
-	return errors.New("no such action")
-}
-
-func (s *fakeStore) GetFeedAction(_ context.Context, id int64) (domain.FeedAction, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, a := range s.actions {
-		if a.ID == id {
-			return a, nil
-		}
-	}
-	return domain.FeedAction{}, errors.New("no such action")
-}
-
-func (s *fakeStore) ListFeedActions(_ context.Context, states []domain.FeedActionState, limit int) ([]domain.FeedAction, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []domain.FeedAction
-	for i := len(s.actions) - 1; i >= 0 && (limit <= 0 || len(out) < limit); i-- {
-		if len(states) == 0 || slices.Contains(states, s.actions[i].State) {
-			out = append(out, s.actions[i])
-		}
-	}
-	return out, nil
-}
-
-func (s *fakeStore) OpenFeedActionEventFloor(context.Context) (int64, error) { return 0, nil }
-
-func (s *fakeStore) HoldFeedThread(_ context.Context, key string, until int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.holds[key] = until
-	return nil
-}
-
-func (s *fakeStore) FeedThreadHeld(_ context.Context, key string, eventID int64) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	until, ok := s.holds[key]
-	return ok && eventID <= until, nil
-}
-
 // fakeJobs runs the agent: it keeps each job and its batch.md as written.
 type fakeJobs struct {
 	jobs    []agentjob.Job
@@ -228,7 +155,7 @@ func (f *fakeJobs) run(_ context.Context, j agentjob.Job) (agentjob.JobResult, e
 	b, _ := os.ReadFile(filepath.Join(j.Dir, "batch.md"))
 	f.jobs = append(f.jobs, j)
 	f.batchMD = append(f.batchMD, string(b))
-	out := `{"actions":[],"digest":[],"memory_ops":[],"summary":"nothing"}`
+	out := `{"digest":[],"summary":"nothing"}`
 	if f.answer != nil {
 		var err error
 		if out, err = f.answer(string(b)); err != nil {
@@ -295,36 +222,35 @@ func TestTickWithoutEventsRunsNothing(t *testing.T) {
 	}
 }
 
-func TestTickCutsAtMost30Unmuted(t *testing.T) {
+func TestTickCutsAtMost30(t *testing.T) {
 	r := newRig(t)
 	r.addEvents(1, 45, nil)
-	r.events.mutes = []domain.FeedMute{{Scope: domain.FeedMuteScope("thread"), Key: "slack:C1/3", Until: feedT0.Add(time.Hour)}}
 	r.tick(t)
 	if len(r.store.batches) != 1 || len(r.jobs.jobs) != 1 {
 		t.Fatalf("batches %d, runs %d; want 1 each", len(r.store.batches), len(r.jobs.jobs))
 	}
 	b := r.store.batches[0]
-	want := []int64{1, 2}
-	for i := int64(4); i <= 31; i++ {
+	var want []int64
+	for i := int64(1); i <= 30; i++ {
 		want = append(want, i)
 	}
 	if !slices.Equal(b.EventIDs, want) {
-		t.Errorf("EventIDs = %v, want the oldest 30 unmuted %v", b.EventIDs, want)
+		t.Errorf("EventIDs = %v, want the oldest 30 %v", b.EventIDs, want)
 	}
-	if b.UpToEventID != 31 || r.store.highWater != 31 {
-		t.Errorf("UpToEventID %d, high water %d; want 31", b.UpToEventID, r.store.highWater)
+	if b.UpToEventID != 30 || r.store.highWater != 30 {
+		t.Errorf("UpToEventID %d, high water %d; want 30", b.UpToEventID, r.store.highWater)
 	}
 	if b.State != batchDone {
 		t.Errorf("state = %s, want done", b.State)
 	}
-	if strings.Contains(r.jobs.batchMD[0], "body-3;") || strings.Contains(r.jobs.batchMD[0], "body-32;") {
-		t.Error("batch.md holds a muted event or one past the cut")
+	if strings.Contains(r.jobs.batchMD[0], "body-31;") {
+		t.Error("batch.md holds an event past the cut")
 	}
 
 	r.now = r.now.Add(5 * time.Minute)
 	r.tick(t)
-	if len(r.store.batches) != 2 || r.store.highWater != 45 || len(r.store.batches[1].EventIDs) != 14 {
-		t.Errorf("second batch = %+v, high water %d; want events 32-45", r.store.batches[len(r.store.batches)-1], r.store.highWater)
+	if len(r.store.batches) != 2 || r.store.highWater != 45 || len(r.store.batches[1].EventIDs) != 15 {
+		t.Errorf("second batch = %+v, high water %d; want events 31-45", r.store.batches[len(r.store.batches)-1], r.store.highWater)
 	}
 	r.checkMarkNeverBack(t)
 }
@@ -452,38 +378,6 @@ func TestTickDailyCap(t *testing.T) {
 				t.Errorf("daily_batches %d: ran = %v, want %v", c.cap, ran, c.runs)
 			}
 		})
-	}
-}
-
-func TestTickValidatesActions(t *testing.T) {
-	r := newRig(t)
-	r.addEvents(1, 3, nil)
-	r.store.holds["slack:C1/2"] = 2
-	read := func(answer int) string {
-		return fmt.Sprintf(`{"kind":"read","priority":"normal","rationale":"r%d","answers":[%d],"options":[{"label":"open","params":{"url":"https://example.com/%d","why":"w"}}]}`, answer, answer, answer)
-	}
-	r.store.actions = []domain.FeedAction{{
-		ID: 1, BatchID: 0, Kind: domain.FeedRead, Rationale: "r3", Priority: domain.FeedPriority("normal"), Answers: []int64{3},
-		Options: []domain.FeedOption{{Label: "open", Params: []byte(`{"url":"https://example.com/3","why":"w"}`)}},
-		State:   actProposed, CreatedAt: feedT0.Add(-time.Hour), ExpiresAt: feedT0.Add(23 * time.Hour),
-	}}
-	steer := `{"kind":"steer_session","priority":"high","rationale":"phase 2","answers":[1],"options":[{"label":"go","params":{"session":"s1","text":"t"}}]}`
-	r.jobs.answer = func(string) (string, error) {
-		return `{"actions":[` + strings.Join([]string{read(1), read(999), steer, read(2), read(3)}, ",") + `],"summary":"s"}`, nil
-	}
-	r.tick(t)
-	if len(r.store.actions) != 2 {
-		t.Fatalf("stored %d actions, want the seeded one and one new: %+v", len(r.store.actions), r.store.actions)
-	}
-	a := r.store.actions[1]
-	if !slices.Equal(a.Answers, []int64{1}) || a.Kind != domain.FeedRead || a.State != actProposed {
-		t.Errorf("stored action = %+v; want the read answering event 1", a)
-	}
-	if a.BatchID != r.store.batches[0].ID || len(a.Trace) == 0 || !a.ExpiresAt.After(r.now) {
-		t.Errorf("stored action batch %d, trace %d entries, expires %s", a.BatchID, len(a.Trace), a.ExpiresAt)
-	}
-	if r.store.batches[0].State != batchDone {
-		t.Errorf("batch state = %s; dropped actions do not fail the batch", r.store.batches[0].State)
 	}
 }
 

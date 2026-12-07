@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,16 +37,6 @@ func openReader(t *testing.T, path string) *feeddb.Reader {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	return r
-}
-
-func openMuteWriter(t *testing.T, path string) *feeddb.MuteWriter {
-	t.Helper()
-	m, err := feeddb.OpenMuteWriter(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = m.Close() })
-	return m
 }
 
 func slackEvent(ext, thread string, at time.Time) domain.FeedEvent {
@@ -293,105 +282,5 @@ func TestFeedHealthRoundTrip(t *testing.T) {
 	if len(got) != 1 || got[0].Source != "github" || got[0].Error != "rate limited" || got[0].Calls != 7 ||
 		!got[0].LastPoll.Equal(h.LastPoll) || !got[0].LastOK.Equal(h.LastOK) {
 		t.Fatalf("health = %+v", got)
-	}
-}
-
-func TestFeedMutesVisibleToWriterAndReader(t *testing.T) {
-	path := feedPath(t)
-	w := openWriter(t, path)
-	m := openMuteWriter(t, path)
-	r := openReader(t, path)
-	ctx := context.Background()
-	now := feedT0
-
-	for _, mute := range []domain.FeedMute{
-		{Scope: "thread", Key: "slack:C1/1.0", Until: now.Add(time.Hour), ActionID: 4},
-		{Scope: "sender", Key: "U9", Until: now.Add(-time.Minute), ActionID: 5}, // expired
-		{Scope: "channel", Key: "C7", Until: now.Add(24 * time.Hour), ActionID: 6},
-	} {
-		if err := m.Mute(ctx, mute); err != nil {
-			t.Fatal(err)
-		}
-	}
-	check := func(label string, got []domain.FeedMute, want ...string) {
-		t.Helper()
-		keys := map[string]bool{}
-		for _, mu := range got {
-			keys[string(mu.Scope)+":"+mu.Key] = true
-		}
-		if len(got) != len(want) {
-			t.Fatalf("%s mutes = %+v, want %v", label, got, want)
-		}
-		for _, k := range want {
-			if !keys[k] {
-				t.Fatalf("%s mutes = %+v, missing %s", label, got, k)
-			}
-		}
-	}
-	wm, err := w.Mutes(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("writer", wm, "thread:slack:C1/1.0", "channel:C7")
-	rm, err := r.Mutes(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("reader", rm, "thread:slack:C1/1.0", "channel:C7")
-
-	if err := m.Unmute(ctx, "channel", "C7"); err != nil {
-		t.Fatal(err)
-	}
-	wm, err = w.Mutes(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("writer after unmute", wm, "thread:slack:C1/1.0")
-	if wm[0].ActionID != 4 || !wm[0].Until.Equal(now.Add(time.Hour)) {
-		t.Fatalf("mute = %+v", wm[0])
-	}
-}
-
-func TestFeedWriterAndMuteWriterConcurrent(t *testing.T) {
-	path := feedPath(t)
-	w := openWriter(t, path)
-	m := openMuteWriter(t, path)
-	ctx := context.Background()
-	const n = 50
-
-	var wg sync.WaitGroup
-	errs := make(chan error, 3*n)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < n; i++ {
-			key := feeddb.CursorKey{Source: "slack", Key: "C1"}
-			if _, err := w.Append(ctx, []domain.FeedEvent{slackEvent(fmt.Sprintf("x%d", i), "k", feedT0)}, map[feeddb.CursorKey]string{key: fmt.Sprint(i)}); err != nil {
-				errs <- fmt.Errorf("append %d: %w", i, err)
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := 0; i < n; i++ {
-			if err := m.Mute(ctx, domain.FeedMute{Scope: "sender", Key: fmt.Sprintf("U%d", i), Until: feedT0.Add(time.Hour), ActionID: int64(i)}); err != nil {
-				errs <- fmt.Errorf("mute %d: %w", i, err)
-			}
-			if err := m.SetFloor(ctx, int64(i)); err != nil {
-				errs <- fmt.Errorf("floor %d: %w", i, err)
-			}
-		}
-	}()
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Error(err)
-	}
-	mutes, err := w.Mutes(ctx, feedT0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mutes) != n {
-		t.Fatalf("mutes = %d, want %d", len(mutes), n)
 	}
 }

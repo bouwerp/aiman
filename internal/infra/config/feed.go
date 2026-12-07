@@ -12,8 +12,6 @@ const (
 	DefaultFeedUrgentGap      = time.Minute
 	DefaultFeedDailyBatches   = 150
 	DefaultFeedRunTimeout     = 5 * time.Minute
-	DefaultFeedMuteDays       = 7
-	DefaultFeedActionTTL      = 24 * time.Hour
 	DefaultFeedRetention      = 30 * 24 * time.Hour
 	MaxFeedRetention          = 180 * 24 * time.Hour
 	DefaultInsightRetention   = 365 * 24 * time.Hour
@@ -33,8 +31,6 @@ type FeedConfig struct {
 	Agent        string `yaml:"agent,omitempty"`
 	Model        string `yaml:"model,omitempty"`
 	RunTimeout   string `yaml:"run_timeout,omitempty"`
-	MuteDays     *int   `yaml:"mute_days,omitempty"`
-	ActionTTL    string `yaml:"action_ttl,omitempty"`
 	Retention    string `yaml:"retention,omitempty"`
 	// InsightRetention bounds how long condensed insights are kept.
 	InsightRetention string         `yaml:"insight_retention,omitempty"`
@@ -152,22 +148,6 @@ func (f FeedConfig) RunTimeoutOrDefault() time.Duration {
 		return d
 	}
 	return DefaultFeedRunTimeout
-}
-
-// MuteDaysOrDefault is how long a mute lasts, in days.
-func (f FeedConfig) MuteDaysOrDefault() int {
-	if f.MuteDays == nil || *f.MuteDays <= 0 {
-		return DefaultFeedMuteDays
-	}
-	return *f.MuteDays
-}
-
-// ActionTTLOrDefault is how long an open action stays before it expires.
-func (f FeedConfig) ActionTTLOrDefault() time.Duration {
-	if d, ok := parseFeedDuration(f.ActionTTL); ok && d > 0 {
-		return d
-	}
-	return DefaultFeedActionTTL
 }
 
 // RetentionOrDefault is how long feed events are kept for a subscription

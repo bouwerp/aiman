@@ -62,8 +62,7 @@ type SessionEvent struct {
 	// Step names the overview step that changed on overview.
 	Step string `json:"step,omitempty"`
 	// Action and Batch name the feed action or batch that changed on feed.
-	Action int64 `json:"action,omitempty"`
-	Batch  int64 `json:"batch,omitempty"`
+	Batch int64 `json:"batch,omitempty"`
 	// Child is a child's child-care verdict on session_activity.
 	Child *coordinator.ChildVerdict `json:"child,omitempty"`
 }
