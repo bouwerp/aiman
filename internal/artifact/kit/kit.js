@@ -101,23 +101,97 @@ function initPalette(src) {
   return m ? m[1].split(",").map((x) => x.trim()) : null;
 }
 
-// The design template's delta classes and sequence rects are fixed colours in
-// the source; map them to the theme's tokens before each render.
+// Classes the kit themes from tokens: the delta classes and the concern classes c1 to c5.
+function kitClasses() {
+  const soft = (k) => `fill:${token(k + "-soft")},stroke:${token(k)},color:${token("fg")},stroke-width:1.6px`;
+  const cls = { new: soft("new"), changed: soft("chg"), removed: soft("del") + ",stroke-dasharray:5 4" };
+  for (const c of TOKENS.slice(0, 5)) cls[c] = soft(c);
+  return cls;
+}
+
+// parseColor reads #rgb, #rrggbb and rgb()/rgba() as [r, g, b], else null.
+function parseColor(s) {
+  s = s.trim();
+  let m = s.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (m) return m.slice(1).map((h) => parseInt(h + h, 16));
+  m = s.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (m) return m.slice(1).map((h) => parseInt(h, 16));
+  m = s.match(/^rgba?\(\s*(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)/i);
+  return m ? m.slice(1, 4).map(Number) : null;
+}
+
+// WCAG relative luminance of [r, g, b].
+function luminance(rgb) {
+  const [r, g, b] = rgb.map((v) => {
+    const c = Math.min(255, v) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// Text for a fill the kit does not theme: whichever of the two contrasts more with it.
+// The fill is a literal colour, so the text is one too, the same in light and dark mode.
+const DARK_TEXT = "#111418";
+const LIGHT_TEXT = "#f5f7fa";
+function textOn(fill) {
+  const l = luminance(fill);
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const dark = ratio(l, luminance(parseColor(DARK_TEXT)));
+  const light = ratio(l, luminance(parseColor(LIGHT_TEXT)));
+  return dark >= light ? DARK_TEXT : LIGHT_TEXT;
+}
+
+// withTextColor adds a contrasting color to a style that sets a parseable fill and no color.
+function withTextColor(style) {
+  if (/(?:^|[,;])\s*color\s*:/i.test(style)) return style;
+  const m = style.match(/(?:^|[,;])\s*fill\s*:\s*(#[0-9a-f]+|rgba?\([^)]*\))/i);
+  const rgb = m && parseColor(m[1]);
+  return rgb ? `${style.replace(/[\s;]+$/, "")},color:${textOn(rgb)}` : style;
+}
+
+// A sequence rect's background: the template's two delta colours map to their
+// soft tokens and any other rgb()/rgba() to --sunk, so message text stays on a theme background.
+function rectFill(value) {
+  const rgb = parseColor(value);
+  if (!rgb) return value;
+  const key = rgb.join(",");
+  if (key === "212,247,212") return hexToRgb(token("new-soft"));
+  if (key === "253,233,184") return hexToRgb(token("chg-soft"));
+  return hexToRgb(token("sunk"));
+}
+
+// Kit class names a flowchart or state diagram uses (class X name, X:::name)
+// without a classDef of its own.
+function undefinedKitClasses(src, cls) {
+  if (!/^[ \t]*(flowchart|graph|stateDiagram)/m.test(src)) return [];
+  const defined = new Set();
+  for (const m of src.matchAll(/^[ \t]*classDef[ \t]+([\w,-]+)/gm)) m[1].split(",").forEach((n) => defined.add(n));
+  const used = new Set();
+  for (const m of src.matchAll(/:::([\w-]+)/g)) used.add(m[1]);
+  for (const m of src.matchAll(/^[ \t]*class[ \t]+\S+[ \t]+([\w-]+)[ \t]*;?[ \t]*$/gm)) used.add(m[1]);
+  return [...used].filter((n) => cls[n] && !defined.has(n));
+}
+
+// Before each render: the kit classes (defined or only used) and the template's
+// sequence rects become theme tokens, and any other classDef or style with a
+// literal fill gets a text colour that contrasts with that fill.
 function themeSource(src) {
-  const cls = {
-    new: `fill:${token("new-soft")},stroke:${token("new")},color:${token("fg")},stroke-width:1.6px`,
-    changed: `fill:${token("chg-soft")},stroke:${token("chg")},color:${token("fg")},stroke-width:1.6px`,
-    removed: `fill:${token("del-soft")},stroke:${token("del")},color:${token("fg")},stroke-width:1.6px,stroke-dasharray:5 4`,
-  };
+  const cls = kitClasses();
   const ser = xySeries(src);
   if (ser && !initPalette(src)) {
     const pal = ser.map((x, i) => x.token || TOKENS[i % 5]);
     src = `%%{init: ${JSON.stringify({ themeVariables: { xyChart: xyTheme(pal) } })}}%%\n` + src;
   }
+  const add = undefinedKitClasses(src, cls);
+  if (add.length) src = src.replace(/\s*$/, "\n") + add.map((n) => `    classDef ${n} ${cls[n]}`).join("\n") + "\n";
   return src
-    .replace(/^(\s*)classDef (new|changed|removed)\b.*$/gm, (_, ind, n) => `${ind}classDef ${n} ${cls[n]}`)
-    .replace(/rect rgb\(212,\s*247,\s*212\)/g, `rect ${hexToRgb(token("new-soft"))}`)
-    .replace(/rect rgb\(253,\s*233,\s*184\)/g, `rect ${hexToRgb(token("chg-soft"))}`);
+    .replace(/^([ \t]*)classDef[ \t]+([\w,-]+)(?:[ \t]+(.*))?$/gm, (line, ind, names, style = "") => {
+      const list = names.split(",");
+      if (list.every((n) => cls[n])) return list.map((n) => `${ind}classDef ${n} ${cls[n]}`).join("\n");
+      return style ? `${ind}classDef ${names} ${withTextColor(style)}` : line;
+    })
+    .replace(/^([ \t]*)style[ \t]+(\S+)[ \t]+(.*)$/gm, (_, ind, id, style) => `${ind}style ${id} ${withTextColor(style)}`)
+    .replace(/^([ \t]*)rect[ \t]+(rgba?\([^)]*\))/gm, (_, ind, v) => `${ind}rect ${rectFill(v)}`);
 }
 
 let mermaidMod = null;
@@ -398,7 +472,8 @@ async function init(scope = document) {
   await renderMermaid();
 }
 
-window.aimanKit = { init, render: renderMermaid };
+// themeSource is exposed for mermaid_test.mjs.
+window.aimanKit = { init, render: renderMermaid, themeSource };
 if (root.dataset.kitAuto !== "off") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => init());
   else init();
