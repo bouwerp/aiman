@@ -43,7 +43,7 @@ func newWSFixture(t *testing.T) wsFixture {
 		origin := filepath.Join(base, name+".git")
 		gitRun(t, base, "init", "--bare", "-q", origin)
 		gitRun(t, main, "init", "-q", "-b", "main")
-		putFile(t, filepath.Join(main, "a.txt"), "a\n")
+		putWorktreeFile(t, filepath.Join(main, "a.txt"), "a\n")
 		gitRun(t, main, "add", ".")
 		gitRun(t, main, "commit", "-qm", "init")
 		gitRun(t, main, "remote", "add", "origin", origin)
@@ -55,8 +55,8 @@ func newWSFixture(t *testing.T) wsFixture {
 		})
 	}
 	// aiman's scaffolding in the workspace directory, as create leaves it.
-	putFile(t, filepath.Join(f.ws, domain.AimanTaskFileName), "task\n")
-	putFile(t, filepath.Join(f.ws, ".claude/skills/aiman/SKILL.md"), "skill")
+	putWorktreeFile(t, filepath.Join(f.ws, domain.AimanTaskFileName), "task\n")
+	putWorktreeFile(t, filepath.Join(f.ws, ".claude/skills/aiman/SKILL.md"), "skill")
 	return f
 }
 
@@ -162,7 +162,7 @@ func TestTerminateWorkspaceKeepsDirWithOtherFiles(t *testing.T) {
 	r := newLifecycleRig(t)
 	f := newWSFixture(t)
 	s := r.workspaceSession(f)
-	putFile(t, filepath.Join(f.ws, "notes.txt"), "mine\n")
+	putWorktreeFile(t, filepath.Join(f.ws, "notes.txt"), "mine\n")
 
 	got := lifecycleResult(t, r.terminate(s.ID, false))
 	for _, e := range wsRepos(t, got) {
@@ -186,7 +186,9 @@ func TestTerminateWorkspaceRefusesDirtyMember(t *testing.T) {
 		check func(t *testing.T, d WorktreeDirtyData)
 	}{
 		"uncommitted file": {
-			dirty: func(t *testing.T, f wsFixture) { putFile(t, filepath.Join(f.member("aiman-phone"), "x.txt"), "x\n") },
+			dirty: func(t *testing.T, f wsFixture) {
+				putWorktreeFile(t, filepath.Join(f.member("aiman-phone"), "x.txt"), "x\n")
+			},
 			check: func(t *testing.T, d WorktreeDirtyData) {
 				if d.ChangedFiles < 1 || !slices.Contains(d.Paths, "aiman-phone/x.txt") {
 					t.Fatalf("%+v", d)
@@ -196,7 +198,7 @@ func TestTerminateWorkspaceRefusesDirtyMember(t *testing.T) {
 		"unpushed commit": {
 			dirty: func(t *testing.T, f wsFixture) {
 				m := f.member("aiman")
-				putFile(t, filepath.Join(m, "c.txt"), "c\n")
+				putWorktreeFile(t, filepath.Join(m, "c.txt"), "c\n")
 				gitRun(t, m, "add", ".")
 				gitRun(t, m, "commit", "-qm", "unpushed")
 			},
@@ -238,7 +240,7 @@ func TestTerminateWorkspaceDiscardRemovesDirtyMember(t *testing.T) {
 	r := newLifecycleRig(t)
 	f := newWSFixture(t)
 	s := r.workspaceSession(f)
-	putFile(t, filepath.Join(f.member("aiman-phone"), "x.txt"), "x\n")
+	putWorktreeFile(t, filepath.Join(f.member("aiman-phone"), "x.txt"), "x\n")
 
 	got := lifecycleResult(t, r.terminate(s.ID, true))
 	for repo, e := range wsRepos(t, got) {

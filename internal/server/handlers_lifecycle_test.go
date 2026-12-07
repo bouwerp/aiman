@@ -32,7 +32,7 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func putFile(t *testing.T, path, content string) {
+func putWorktreeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func newGitFixture(t *testing.T) gitFixture {
 	origin := filepath.Join(base, "origin.git")
 	gitRun(t, base, "init", "--bare", "-q", origin)
 	gitRun(t, f.main, "init", "-q", "-b", "main")
-	putFile(t, filepath.Join(f.main, "a.txt"), "a\n")
+	putWorktreeFile(t, filepath.Join(f.main, "a.txt"), "a\n")
 	gitRun(t, f.main, "add", ".")
 	gitRun(t, f.main, "commit", "-qm", "init")
 	gitRun(t, f.main, "remote", "add", "origin", origin)
@@ -70,7 +70,7 @@ func newGitFixture(t *testing.T) gitFixture {
 
 func (f gitFixture) commitUnpushed(t *testing.T) {
 	t.Helper()
-	putFile(t, filepath.Join(f.linked, "committed.txt"), "c\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "committed.txt"), "c\n")
 	gitRun(t, f.linked, "add", ".")
 	gitRun(t, f.linked, "commit", "-qm", "unpushed")
 }
@@ -243,7 +243,7 @@ func TestTerminateCleanWorktreeRemovesItKeepsBranch(t *testing.T) {
 	f := newGitFixture(t)
 	s := r.session(domain.Session{ID: "s1", WorktreePath: f.linked, WorkingDirectory: f.linked, Branch: "feature", RepoName: "o/repo"})
 	// Scaffolding every real worktree holds must not read as work.
-	putFile(t, filepath.Join(f.linked, ".claude/skills/aiman/SKILL.md"), "skill")
+	putWorktreeFile(t, filepath.Join(f.linked, ".claude/skills/aiman/SKILL.md"), "skill")
 
 	got := lifecycleResult(t, r.terminate(s.ID, false))
 	want := map[string]any{"type": "session_terminated", "session": "s1", "worktree_removed": true, "branch": "feature"}
@@ -278,8 +278,8 @@ func TestTerminateRefusesDirtyWorktreeBeforeStoppingAnything(t *testing.T) {
 	r := newLifecycleRig(t)
 	f := newGitFixture(t)
 	s := r.session(domain.Session{ID: "s1", WorktreePath: f.linked, WorkingDirectory: f.linked, Branch: "feature"})
-	putFile(t, filepath.Join(f.linked, "a.txt"), "changed\n")
-	putFile(t, filepath.Join(f.linked, "new.txt"), "new\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "a.txt"), "changed\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "new.txt"), "new\n")
 	f.commitUnrelated(t)
 
 	resp := r.terminate(s.ID, false)
@@ -305,7 +305,7 @@ func TestTerminateRefusesDirtyWorktreeBeforeStoppingAnything(t *testing.T) {
 // commitUnrelated commits an unrelated file, leaving the rest of the tree dirty.
 func (f gitFixture) commitUnrelated(t *testing.T) {
 	t.Helper()
-	putFile(t, filepath.Join(f.linked, "committed.txt"), "c\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "committed.txt"), "c\n")
 	gitRun(t, f.linked, "add", "committed.txt")
 	gitRun(t, f.linked, "commit", "-qm", "unpushed")
 }
@@ -319,7 +319,7 @@ func TestWorktreeDirtyDataCrossesTheSocket(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	putFile(t, filepath.Join(f.linked, "new.txt"), "new\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "new.txt"), "new\n")
 	sock := startTestServer(t, repo)
 	t.Setenv("AIMAN_ID", "")
 	resp, err := Call(sock, "session.terminate", map[string]any{"session": "s1"})
@@ -347,7 +347,7 @@ func TestTerminateCapsListedPathsAtTwenty(t *testing.T) {
 	f := newGitFixture(t)
 	s := r.session(domain.Session{ID: "s1", WorktreePath: f.linked, WorkingDirectory: f.linked})
 	for i := range 25 {
-		putFile(t, filepath.Join(f.linked, "n"+strings.Repeat("x", i)+".txt"), "x")
+		putWorktreeFile(t, filepath.Join(f.linked, "n"+strings.Repeat("x", i)+".txt"), "x")
 	}
 	resp := r.terminate(s.ID, false)
 	wantCode(t, resp, CodeWorktreeDirty)
@@ -385,7 +385,7 @@ func TestTerminateDiscardRemovesDirtyLinkedWorktree(t *testing.T) {
 	r := newLifecycleRig(t)
 	f := newGitFixture(t)
 	s := r.session(domain.Session{ID: "s1", WorktreePath: f.linked, WorkingDirectory: f.linked})
-	putFile(t, filepath.Join(f.linked, "a.txt"), "changed\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "a.txt"), "changed\n")
 	got := lifecycleResult(t, r.terminate(s.ID, true))
 	if got["worktree_removed"] != true || pathExists(f.linked) {
 		t.Fatalf("%v", got)
@@ -401,7 +401,7 @@ func TestTerminateNeverRemovesMainCheckout(t *testing.T) {
 		r := newLifecycleRig(t)
 		f := newGitFixture(t)
 		s := r.session(domain.Session{ID: "s1", WorktreePath: f.main, WorkingDirectory: f.main, Branch: "main"})
-		putFile(t, filepath.Join(f.main, "dirty.txt"), "keep me\n")
+		putWorktreeFile(t, filepath.Join(f.main, "dirty.txt"), "keep me\n")
 
 		got := lifecycleResult(t, r.terminate(s.ID, discard))
 		if got["worktree_removed"] != false || got["branch"] != "main" {
@@ -424,7 +424,7 @@ func TestTerminateNeverRemovesMainCheckout(t *testing.T) {
 
 func TestTerminateWithoutAWorktreeStopsAndForgets(t *testing.T) {
 	plain := t.TempDir()
-	putFile(t, filepath.Join(plain, "keep.txt"), "keep")
+	putWorktreeFile(t, filepath.Join(plain, "keep.txt"), "keep")
 	cases := map[string]domain.Session{
 		"no path":        {ID: "s1", WorkingDirectory: plain},
 		"missing path":   {ID: "s1", WorktreePath: filepath.Join(plain, "gone"), WorkingDirectory: plain},
@@ -454,7 +454,7 @@ func TestTerminateSubdirectoryOfALinkedWorktreeRemovesNothing(t *testing.T) {
 	r := newLifecycleRig(t)
 	f := newGitFixture(t)
 	sub := filepath.Join(f.linked, "sub")
-	putFile(t, filepath.Join(sub, "x"), "x")
+	putWorktreeFile(t, filepath.Join(sub, "x"), "x")
 	s := r.session(domain.Session{ID: "s1", WorktreePath: sub, WorkingDirectory: sub})
 	got := lifecycleResult(t, r.terminate(s.ID, true))
 	if got["worktree_removed"] != false || !pathExists(filepath.Join(sub, "x")) {
@@ -475,7 +475,7 @@ func TestTerminateKeepsWorktreeSharedWithAnotherSession(t *testing.T) {
 			f := newGitFixture(t)
 			s := r.session(domain.Session{ID: "s1", WorktreePath: f.linked, WorkingDirectory: f.linked})
 			r.session(mk(f.linked))
-			putFile(t, filepath.Join(f.linked, "work.txt"), "the other session's work\n")
+			putWorktreeFile(t, filepath.Join(f.linked, "work.txt"), "the other session's work\n")
 
 			got := lifecycleResult(t, r.terminate(s.ID, true))
 			if got["worktree_removed"] != false {
@@ -554,7 +554,7 @@ func TestTerminateChildrenAndHelpers(t *testing.T) {
 	consultBase := t.TempDir()
 	r.srv.SetConsultDir(consultBase)
 	consultDir := filepath.Join(consultBase, "consult-1")
-	putFile(t, filepath.Join(consultDir, "brief"), "x")
+	putWorktreeFile(t, filepath.Join(consultDir, "brief"), "x")
 	s := r.session(domain.Session{ID: "s1", WorktreePath: f.linked, WorkingDirectory: f.linked})
 	r.session(domain.Session{ID: "kid", ParentID: "s1", WorkingDirectory: scratch})
 	r.session(domain.Session{ID: "grandkid", ParentID: "kid", WorkingDirectory: scratch})

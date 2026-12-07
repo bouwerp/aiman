@@ -547,6 +547,9 @@ components:
             - review_assessment_rejected
             - review_already_approved
             - worktree_dirty
+            - file_too_large
+            - inbox_full
+            - upload_limit
             - needs_operator
             - session_scope
             - aws_no_sso
@@ -865,6 +868,12 @@ components:
             - artifact.delete
             - artifact.defaults
             - artifact.defaults_set
+            - file.put_start
+            - file.put_chunk
+            - file.put_finish
+            - file.list
+            - file.get
+            - file.delete
             - local_models.list
             - local_models.detect
             - local_models.add
@@ -3283,6 +3292,125 @@ components:
         design_pages:
           type: boolean
         note:
+          type: string
+    FileUploadResult:
+      type: object
+      description: >
+        file.put_start {session, name, size, sha256, mime?, caption?, batch?,
+        source?} and file.put_chunk {upload, offset, data} (data base64 of at
+        most 512 KiB, offset equal to received). Operator only
+        (needs_operator). put_start refuses file_too_large (over 50 MiB),
+        inbox_full (the inbox plus size over 500 MiB), upload_limit (a fifth
+        open upload for the session), invalid_params for a hidden helper, a
+        bad name or a sha256 that is not 64 hex, and not_found for an
+        unknown session. An upload idle for 10 minutes is dropped
+        (not_found). Off the device allowlist.
+      required: [type, upload, received]
+      properties:
+        type:
+          type: string
+          const: file_upload
+        upload:
+          type: string
+        received:
+          type: integer
+    FileSharedResult:
+      type: object
+      description: >
+        file.put_finish {upload, last?}: the file moved into the session's
+        inbox (~/.aiman/inbox/<session id>/, outside the worktree; a taken
+        name becomes name-2.ext). A short file or a sha256 mismatch is
+        invalid_params and drops the upload. Records file.shared and steers
+        the session once per upload, or once per batch at the finish with
+        last or 30s after the batch's latest finish.
+      required: [type, session, name, path, bytes, sha256, mime]
+      properties:
+        type:
+          type: string
+          const: file_shared
+        session:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+        bytes:
+          type: integer
+        sha256:
+          type: string
+        mime:
+          type: string
+    InboxResult:
+      type: object
+      description: >
+        file.list {session}: the session's inbox, oldest first. Any in-scope
+        caller. A device read method.
+      required: [type, session, bytes, files]
+      properties:
+        type:
+          type: string
+          const: inbox
+        session:
+          type: string
+        bytes:
+          type: integer
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, bytes, mime, sha256, sent_at, by, path]
+            properties:
+              name:
+                type: string
+              bytes:
+                type: integer
+              mime:
+                type: string
+              sha256:
+                type: string
+              sent_at:
+                type: string
+                format: date-time
+              by:
+                type: string
+                enum: [cli, tui, phone]
+              path:
+                type: string
+    InboxFileResult:
+      type: object
+      description: >
+        file.get {session, name, offset?, limit?}: one page of a stored file,
+        base64 of at most 512 KiB. Operator only. A device read method.
+      required: [type, session, name, offset, bytes, data, eof]
+      properties:
+        type:
+          type: string
+          const: inbox_file
+        session:
+          type: string
+        name:
+          type: string
+        offset:
+          type: integer
+        bytes:
+          type: integer
+        data:
+          type: string
+        eof:
+          type: boolean
+    InboxDeletedResult:
+      type: object
+      description: >
+        file.delete {session, name}: removes a stored file. Operator only; the
+        agent is not told. A device write method.
+      required: [type, session, name]
+      properties:
+        type:
+          type: string
+          const: inbox_deleted
+        session:
+          type: string
+        name:
           type: string
     ArtifactListResult:
       type: object

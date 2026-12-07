@@ -410,6 +410,7 @@ func runServe() error {
 	srv.SetRepoLister(gitManager)
 	srv.SetRestartDeps(server.RestartDeps{Config: cfg, Engine: flow.SkillEngine, Ignorer: gitManager})
 	srv.SetConsultDir(filepath.Join(dir, "consults"))
+	srv.SetInboxRoot(filepath.Join(dir, "inbox"))
 	srv.SetOverviewDir(filepath.Join(dir, "overviews"))
 	srv.SetOverviewTimeout(cfg.Overview.RunTimeout())
 	srv.CleanStaleOverviews(ctx)

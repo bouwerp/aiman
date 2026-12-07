@@ -85,7 +85,7 @@ func TestF13SessionCannotTerminateItself(t *testing.T) {
 
 func TestF13DirtyChildNeedsDiscard(t *testing.T) {
 	r, f := f13Rig(t)
-	putFile(t, filepath.Join(f.linked, "a.txt"), "changed\n")
+	putWorktreeFile(t, filepath.Join(f.linked, "a.txt"), "changed\n")
 	wantCode(t, f13Terminate(r, "a", "c", false), CodeWorktreeDirty)
 	if len(r.pty.Kills()) != 0 || !pathExists(f.linked) || !r.rowExists("c") {
 		t.Fatal("a refused dirty terminate touched the session")
