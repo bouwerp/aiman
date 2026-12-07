@@ -375,6 +375,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 		return true, runArtifact(rest[1:], os.Getenv)
 	case "land":
 		return true, runLand(rest[1:], os.Getenv)
+	case "secret":
+		return true, runSecret(rest[1:])
 	case "review":
 		return true, runReview(rest[1:], os.Getenv)
 	case "ci":

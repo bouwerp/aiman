@@ -865,6 +865,10 @@ components:
             - artifact.delete
             - artifact.defaults
             - artifact.defaults_set
+            - secret.set
+            - secret.list
+            - secret.delete
+            - secret.get
             - local_models.list
             - local_models.detect
             - local_models.add
@@ -3346,6 +3350,65 @@ components:
             domains:
               type: array
               items:
+                type: string
+    SecretResult:
+      type: object
+      description: >
+        Write-only per-session secrets. secret.set {session, name, value,
+        ttl?, source?} (operator only; ttl a Go duration; source tui, phone
+        or cli) answers {type: secret, session, name, bytes, expires_at?},
+        records secret.set (name, bytes, ttl, by) and steers the session one
+        note naming aiman secret run. secret.list {session?} answers {type:
+        secrets, session, secrets: [{name, bytes, set_at, expires_at?, by,
+        inherited_from?}]}, the session's own secrets then its ancestors'
+        unshadowed ones, nearest first; a session caller defaults to itself
+        and is scope-checked. secret.delete {session, name, source?}
+        (operator only) answers {type: secret_deleted, session, name} and
+        records secret.deleted. secret.get {name} answers {type:
+        secret_value, name, value, from} only to a process inside a session
+        holder, for that session's secret or its nearest ancestor's; a call
+        from outside every holder is session_scope. No reply but
+        secret.get carries a value. A hidden helper target is
+        invalid_params, a bad name or value invalid_params, and a host
+        without a store unavailable.
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [secret, secrets, secret_deleted, secret_value]
+        session:
+          type: string
+        name:
+          type: string
+        bytes:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+        value:
+          type: string
+        from:
+          type: string
+        secrets:
+          type: array
+          items:
+            type: object
+            required: [name, bytes, set_at, by]
+            properties:
+              name:
+                type: string
+              bytes:
+                type: integer
+              set_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              by:
+                type: string
+                enum: [tui, phone, cli]
+              inherited_from:
                 type: string
     HarnessShareResult:
       type: object

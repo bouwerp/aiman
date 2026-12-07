@@ -28,6 +28,7 @@ import (
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 	"github.com/bouwerp/aiman/internal/review"
+	"github.com/bouwerp/aiman/internal/secretstore"
 	"github.com/bouwerp/aiman/internal/selfupdate"
 	"github.com/bouwerp/aiman/internal/todo"
 	"github.com/bouwerp/aiman/internal/usage"
@@ -188,6 +189,10 @@ type Server struct {
 	designer *design.Publisher
 	// artifacts publishes artifact pages; nil until SetArtifactPublisher.
 	artifacts *artifact.Publisher
+	// secrets is the per-session secret store; nil until SetSecretStore.
+	secrets *secretstore.Store
+	// secretValues caches exactRedactions' read of the store.
+	secretValues secretValueCache
 	// artifactDefaults is the host's default share list; nil until
 	// SetArtifactDefaults.
 	artifactDefaults ArtifactDefaultsStore
@@ -534,6 +539,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchHarness(ctx, req)
 	case "gateway.announce", "harness.share", "harness.unshare", "harness.share_get":
 		return s.dispatchHarnessShare(ctx, req)
+	case "secret.set", "secret.list", "secret.delete", "secret.get":
+		return s.dispatchSecret(ctx, req)
 	case "design.publish":
 		return s.handleDesignPublish(ctx, req)
 	case "artifact.publish", "artifact.list", "artifact.get", "artifact.share", "artifact.unshare", "artifact.delete",
@@ -647,6 +654,7 @@ func (s *Server) EnableNotifications(rec *notify.Recorder, log NotifyLog) {
 	defer s.notifyMu.Unlock()
 	s.notifyRec = rec
 	s.notifyLog = log
+	rec.SetRedact(s.redactNotice)
 }
 
 // dispatchHandover routes the handover methods.

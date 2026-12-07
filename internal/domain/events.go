@@ -53,6 +53,12 @@ const (
 	// EventArtifactDefaultsSet records an operator change of the host's
 	// default share list: counts and the switch, never the addresses.
 	EventArtifactDefaultsSet EventKind = "artifact.defaults_set"
+	// EventSecretSet records an operator secret for the session: name, bytes,
+	// ttl and source, never the value.
+	EventSecretSet EventKind = "secret.set"
+	// EventSecretDeleted records an operator delete of a secret: name and
+	// source.
+	EventSecretDeleted EventKind = "secret.deleted"
 	// EventConsultFinished records a consult's report on its parent's ledger:
 	// objection counts by severity and the verdict.
 	EventConsultFinished EventKind = "consult.finished"
