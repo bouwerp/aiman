@@ -10,7 +10,7 @@ This order replaces the design's Breakdown groups. Removal (P8) moves before the
 
 | Group | Pieces | Starts when |
 |---|---|---|
-| A | P0, P1, P4a | at once |
+| A | P1, P4a, then P0 | at once (P0 starts when P1 has landed: its tests use the §4.3/§4.4 feeddb API) |
 | B | P2, P3, P5, P8, then P4b | A has landed (P4b also needs P4a) |
 | C | P6, P7 | B has landed |
 | D | P9 | C has landed |
@@ -1055,3 +1055,152 @@ P0 owns the file and adds every new key with its accessor (`RetentionOrDefault`,
 | P10 | aiman-phone | the design's phone mockups, against §11.1 and §7.3 |
 
 ## 16. Additions settled while writing the acceptance tests
+
+Every acceptance test file carries the build tag `acceptance_<piece>` (P3's file also builds for `acceptance_p3b`), so the branch builds and `make ci` passes while other pieces are open. Run a piece's tests with its tag. The coordinator removes the tags in one commit after every piece has landed and runs all of them together.
+
+### Acceptance commands
+
+| Piece | Command |
+|---|---|
+| P0 | `go test -tags acceptance_p0 ./internal/feedsources ./internal/feedcollect -run 'TestStore|TestReload|TestFactory|TestPollNoMutes|TestPurge|TestBackfill' && go test -tags acceptance_p0 ./internal/infra/config -run TestFeedConfig` |
+| P1 | `go test -tags acceptance_p1 ./internal/feeddb -run 'TestSearch|TestEntities|TestDocuments|TestInsights|TestPruneCascade|TestRequests' && go test -tags acceptance_p1 ./internal/domain -run 'TestEntities|TestInsights'` |
+| P2 | `go test -tags acceptance_p2 ./internal/feedcollect -run TestJira` |
+| P3 | `go test -tags acceptance_p3 ./internal/feedcollect -run 'TestAWSStacks|TestAWSAlarms|TestAWSPollCap'` |
+| P3b | `go test -tags acceptance_p3b ./internal/feedcollect -run 'TestAWSLogs|TestAWSTrail'` |
+| P4a | `TMPDIR=/tmp go test -tags acceptance_p4a ./internal/infra/google ./internal/server ./internal/agenthook ./cmd/aiman ./internal/aimanskill ./internal/infra/skills -run TestGoogle` |
+| P4b | `go test -tags acceptance_p4b ./internal/feedcollect -run TestMeet` |
+| P5 | `go test -tags acceptance_p5 ./internal/feedcollect -run 'TestGitHubEnrich|TestExtract'` |
+| P6 | `go test -tags acceptance_p6 ./internal/feed -run 'TestCondense|TestInsightVersions|TestDailySummary'` |
+| P7 | `go test -tags acceptance_p7 ./internal/feedpush ./internal/usecase ./internal/server -run 'TestPush|TestIntelFile'` |
+| P8 | `go test -tags acceptance_p8 ./internal/feed ./internal/gateway ./internal/infra/sqlite ./internal/feeddb ./internal/server -run Feed` |
+| P9 | `go test -tags acceptance_p9 ./internal/server -run 'TestFeedSearch|TestFeedEvent|TestFeedInsights|TestFeedSources|TestOpenAPI' && TMPDIR=/tmp go test -tags acceptance_p9 ./internal/gateway ./cmd/aiman ./internal/ui -run Feed` |
+
+### Older tests a piece must update
+
+A piece may edit an older test (one without an `acceptance_` tag) when this contract changes the API that test uses. It may never edit a tagged file.
+
+- P0 or P1: `internal/feedcollect/collector_acceptance_test.go` (`Name()`, mutes), `internal/feedcollect/github_enrich_acceptance_test.go` (3-argument `Poll`, `NewGitHubSource`), `internal/feeddb/feeddb_acceptance_test.go` (events without `Sub`; `MuteWriter` goes in P8).
+- P4a: `gateGroups` in `internal/agenthook/slack_guard_test.go`.
+- P8: delete `internal/feed/act_acceptance_test.go`, `trace_acceptance_test.go`, `internal/gateway/feed_gate_acceptance_test.go` and the sources `internal/feed/{act,dismiss,trace,memory}.go`, `internal/gateway/gate_feed.go`; edit the action parts of `internal/feed/manager_acceptance_test.go`, `manager_test.go`, `reply_acceptance_test.go`, `batch_acceptance_test.go`, `internal/gateway/notify_allowlist_acceptance_test.go`, `internal/infra/sqlite/repository_feed_acceptance_test.go`, `internal/feeddb/feeddb_acceptance_test.go`, `internal/server/handlers_feed_test.go`, `internal/server/feed_batches_acceptance_test.go`, `cmd/aiman/feed_cmd_acceptance_test.go`, `internal/ui/feed_acceptance_test.go`, `internal/ui/feed_settings_test.go`, `internal/infra/config/feed_acceptance_test.go`, `internal/domain/feed_acceptance_test.go`; and outside tests `cmd/aiman/rpc_cmd.go`, the dispatch in `internal/server/server.go`, `api/openapi.yaml`, `internal/domain/notification.go`.
+
+### P0
+- `feedsources.ImportLegacy(store Store, cfg config.FeedConfig, slackLoggedIn bool) error`; a second run adds nothing; unset source switches import as enabled; no Slack login means no `slack/main`.
+- `feedcollect.Options` gains `Store feedsources.Store`, `Deps Deps`, `DefaultRetention time.Duration` and `ReloadEvery time.Duration` (0 is 5s).
+- `Run` prunes (per-sub retention, then orphans) once at start, then hourly.
+- `Store.Load` and the collector never call `Validate`; a kind with a registered factory runs even outside `FeedKinds()` (tests register their own kinds). `Validate` refuses a kind outside `FeedKinds()`.
+- `SourcesFromConfig` puts an enabled subscription of an unregistered kind in `errs` with text containing `unknown kind`; a disabled one gets neither a source nor an error.
+- The collector writes a health row with state `off` or `paused` (never deletes it); an unknown kind is `failing` with detail `unknown kind`.
+- State priority follows §3's table order: `needs_auth` and `needs_permission` win over `failing`.
+- `Subscription.Validate`: `ID == Kind+"/"+Name`; jira needs exactly one of `projects` and `jql`, enabled or not; aws kinds need `regions` even when disabled; `log_groups` and `trail.sources` are required only when enabled.
+- `RetentionOr` clamps to 1d..180d, the passed default included.
+- A `test` request on a source without `Tester` polls once with empty cursors, stores nothing, and its result JSON still has a `checks` key.
+- `feed.retention` over 180d is cut to 180d.
+- The existing `collector_acceptance_test.go` (`Name()`, mutes) and `feeddb_acceptance_test.go` (events without `Sub`, `MuteWriter`) use the old API; P0, P1 and P8 update them.
+- P0's tests need the §4.3/§4.4 feeddb API, so P0 lands after P1.
+
+### P1
+- `Reader.ByEntity` returns newest first (`id DESC`).
+- `Reader.Document` returns `sql.ErrNoRows` when the event has no document; `Reader.Event` of an unknown id too.
+- Search `Since` is inclusive, `Until` exclusive.
+- `Writer.StartRequest` stores the given `StartedAt` (zero is now); `Reader.Requests` lists newest `started_at` first.
+
+### P4a
+- Server seam: `type GoogleOptions struct{ Home string; HTTP *http.Client; Addr string; Now func() time.Time }` and `func (s *Server) SetGoogle(o GoogleOptions)`; files under `Home/.aiman`; empty `Addr` is `google.ListenAddr`; without `SetGoogle` every `google.*` answers `unavailable`.
+- CLI seam: `func runGoogle(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error` (args after `google`); the laptop opens the URL through `slack.BrowserOpen`.
+- `Load` and `LoadClient` of a missing file return an error wrapping `ErrUnconfigured`; `FileTokens.Token` with no login file too.
+- `ParseClient` needs both id and secret.
+- `Login.Wait` writes no file; serve stores the credentials it returns.
+- `Credentials.Scopes` holds the short names of granted `ScopeURL` scopes, without openid and email.
+- With an `addr` port of 0 the redirect_uri carries the bound port; the listener closes once the code is exchanged or the login expires.
+- A 403 whose error reason is `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (or whose `WWW-Authenticate` says `insufficient_scope`) is `*ScopeError` naming the called API's short scope.
+- `google.auth_start` with no client is `google_unconfigured`; an unknown scope name is `invalid_params`.
+- RPC params are checked before Google is called (`meet_transcript` without `record`, `drive_read` without `id` are `invalid_params` while logged in).
+- `google.logout` deletes `google-oauth.json` and keeps `google-client.json`.
+- `aiman google auth login --remote` sends the client file to `$HOME/.local/bin/aiman google auth app` on ssh stdin, then runs the login with `--scopes` and `--timeout` passed through; an unknown remote runs no ssh.
+- The new google guard group changes `gateGroups` in `internal/agenthook/slack_guard_test.go`; the child updates that test.
+
+### P2
+
+- The search endpoint is `/rest/api/3/search/jql` (GET or POST, `nextPageToken` paging) with basic auth `<email>:<api_token>`.
+- The `state:<KEY>` cursor value is `<status>|<assignee account id>|<last seen unix ms>`; the age field is what lets the source drop keys older than 30 days, which it does by leaving them out of the returned cursors.
+- HTTP 401 wraps `ErrNeedsAuth`; HTTP 403 wraps `ErrNeedsPermission`.
+- The JQL `updated >=` date may be written in UTC or host local time; tests accept either.
+- One event per issue per poll; `At` is the issue's `updated`.
+- The `updated` cursor is the newest issue actually read, so a poll cut by the page cap resumes where it stopped.
+
+### P3
+
+- The "dry-run count" named for P3 is `aws_trail`'s `DryRunner`, which §15 places in P3b; P3 tests do not cover a dry run.
+- A `Tester` returns the failed check (`Name`, `OK: false`, `Permission` = the IAM action) and its error is nil or wraps `ErrNeedsPermission`/`ErrNeedsAuth`; `Test` calls the first read action exactly once.
+- An `ErrNeedsPermission` error's text names the IAM action.
+- Cursors never return an event twice; for alarms, history items at exactly the cursor timestamp are excluded.
+- `Poll` sets its own deadline of at most 20s on the context it passes to the AWS runner.
+- With an alarm map, only alarms matching a prefix are kept (longest prefix wins for the repo); with no map, every alarm is kept.
+- The timestamp part of `ExternalID` is the CLI's value as printed; tests check its prefix and that ids are distinct.
+
+### P3b
+
+- Log windows are `[end-300s, end)` with `end` a multiple of 300 s, after the cursor and not after now.
+- The first poll of a log group queries only the last full window.
+- At most 5 windows per group per poll, oldest first.
+- The source polls `get-query-results` until `Complete`.
+- A logs event's `ThreadKey` is `repo:<repo>` when the group maps to a repo.
+- Trail events are `Class` ambient.
+- The trail dry run uses `--start-time <since>` and counts every source and name (no allow list applied).
+- A trail event's body never carries an access key id from `CloudTrailEvent`.
+
+### P4b
+
+- The source may call `google.calendar_list` around the record's times to find the event whose `meeting_code` matches; none, or a failed call (including `google_scope`), puts the meeting code in the title.
+- Running records and records with no transcript entries are skipped.
+- The source follows transcript `next` pages.
+- The `since` param of `google.meet_list` is RFC 3339.
+- Records ending at or before the cursor are not emitted again.
+- Issue keys are extracted from the title and the transcript text.
+
+### P5
+
+- The enrichment table's row order is the precedence among PR kinds.
+- With no earlier event for the PR, a review counts as newer.
+- The source remembers, per PR, the newest review it reported and the last state it saw, in a cursor, so `pr.reopened` and "newer review" work across polls.
+- Enrichment reads `pulls/<n>`, `pulls/<n>/files` and `pulls/<n>/reviews`; a failed read keeps the event with the notification reason as its kind.
+- Entity extraction refuses issue keys with prefixes UTF, SHA, ISO, RFC, CVE, HTTP, TLS, AES, UTC, GMT, lower-case keys, `-0` numbers, one-letter projects and projects over 10 letters.
+
+### P8
+
+- `feed.act`, `feed.actions` and `feed.memory` leave serve's dispatch entirely, so serve answers `invalid_params` `unknown method <m>` even with the feed off (today the feed-off path answers `unavailable` first).
+- `domain.NotifyFeedAction` is removed from `AllNotifyKinds` and `NeedsYou`, not only from the gateway's `pushKinds`.
+- `feed.memory` is removed with `feed.act`/`feed.actions` (the spec lists act, dismiss and trace; memory and decisions go with them since no action reads them).
+- `feeddb`'s `mutes` and `floor` tables are dropped by `OpenWriter`; `Writer.Mutes`, `Writer.SetFloor` and `Reader.Mutes` go.
+- The batch directory no longer holds `decisions.md` or `memory.md`; a reply that still carries `actions` or `memory_ops` parses and they are ignored.
+
+### P6
+
+- The "known groups" a topic or daily update may name are the groups of the sessions in `ManagerOptions.Context`; any other group is stored as "".
+- `batch.md` renders each event's entities as topics (`issue:PROJ-12`) beside sub and account, inside the UNTRUSTED fence.
+- Two `daily` entries for one group in one reply: the last wins, one stored insight per group.
+- The stored topic is the normalised `FeedEntity.Topic()` of the parsed update (`issue:proj-16` is stored as `issue:PROJ-16`).
+- After P8 the manager's `EventReader` needs only `After`, `ByIDs` and `Thread`, and `Store` only the batch methods (no `Mutes`, no `FeedThreadHeld`); the tests' fakes implement only those.
+- The hub event published when insights are stored is not named; not tested.
+
+### P7
+
+- `feedpush.Pusher` has `Record func(ctx context.Context, sessionID string, ids []int64) error`, called after a successful `Send` with the ids the note shows; nil skips it. A failed `Send` records nothing, keeps the hits and does not set `last_sent`.
+- `usecase.RenderIntel` sorts rows newest first itself; the Topic column is the event's `ThreadKey`, Source is `Source`.
+- The 14-day window and the 20-row cap are applied by the `feed.intel` handler, not by `RenderIntel`.
+- Serve exposes `Server.FeedPushTargets(ctx) ([]feedpush.Target, error)` (repos lower case, workspace members included) and `Server.FeedPushRecord(ctx, sessionID, ids) error`, which writes ledger `feed.pushed` `{events, count}` on that session.
+- The server tests are named `TestPush…`, so the piece's command includes `./internal/server`.
+
+### P9
+
+- `FeedDeps.Events` accepts a `*feeddb.Reader`, `FeedDeps.Sources` is a `feedsources.Store`, and `FeedDeps.Accounts func(ctx) ([]FeedAccount, error)` with `FeedAccount{Kind domain.FeedSource; Name, Detail string}` lists accounts; AWS profiles are listed with kind `aws`.
+- `feed.insights` takes `topics []string` beside `topic`, so the sessions panel reads every entity of a session in one call.
+- `feed.intel` is tested under the `TestFeedInsights…` prefix; an unknown session is an error and another session's caller gets `session_scope`.
+- `feed.event`'s `document` is `{offset, bytes, text, eof}` (64 KiB pages), absent for an event with no document; `insights` holds only the newest version per entity.
+- `feed.source_remove` answers `requests` with the queued purge, whose `Before` is zero (everything).
+- `feed.source_purge --before` takes RFC 3339; the CLI asks the operator to type the id again unless `--yes`.
+- TUI seams `feedRPC` and `feedNow` and `viewStateFeed` stay; the F page's Events tab reads `feed.search`, Topics `feed.insights {kind: topic}`, Daily `feed.insights {kind: daily}`, Sources `feed.sources`; tab cycles them and wraps.
+- The panel's enter on an insight opens the F page on Topics at that topic.
+- Gateway and cmd/aiman tests are named `TestFeed…`; google allowlist rows (§7.3) belong to P4a but are checked in P9's gateway test.
+- A `feed.source_set` with only `id` and `paused_until` passes for any device through `gate_feed_sources.go`; anything else needs `allow_destructive` and is refused 403 `forbidden` with `data {method, needs:"allow_destructive"}`.
+
