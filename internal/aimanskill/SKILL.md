@@ -1,6 +1,6 @@
 ---
 name: aiman
-description: "Use in any Aiman coding session: coordinate work, split it into child sessions, manage the session to-do list, control Aiman sessions on this host, read or post Slack only through aiman slack, never another Slack integration, and publish every web page only through aiman artifact publish, never Claude's Artifact tool or another host. Use only when AIMAN_ENV=1 is set. Requires AIMAN_ENV=1."
+description: "Use in any Aiman coding session: coordinate work, split it into child sessions, manage the session to-do list, control Aiman sessions on this host, read or post Slack only through aiman slack, never another Slack integration, read Google Meet, Calendar, Drive and Gmail only through aiman google, never a Google MCP tool, and publish every web page only through aiman artifact publish, never Claude's Artifact tool or another host. Use only when AIMAN_ENV=1 is set. Requires AIMAN_ENV=1."
 ---
 
 # Aiman
@@ -509,6 +509,34 @@ aiman slack dm U1[,U2]
 - `draft` saves a draft in your Drafts & Sent and does not send it. aiman converts the text to Slack rich text, so it renders as `send` does: `<@U…>`, `<#C…>`, `<!here>`, links (`<url|label>`, `[label](url)`, bare URLs), `*bold*`/`**bold**`, `_italic_`, `~strike~`, `` `code` ``, ``` fences, `> ` quotes, and `• `, `- `, `* ` or `1. ` lists (two spaces per nesting level). Anything else stays literal. A channel holds one draft: `attached_draft_exists` means delete or send the existing one in Slack first. aiman cannot list, edit or delete drafts.
 - `wait` returns the next message in the thread that is not from the approving member, or exits `slack_timeout`.
 - A host can make agents read-only with `slack.writes: off` in `~/.aiman/config.yaml`; writes then fail with `slack_writes_off`. Tell the operator if you need one.
+
+## Google
+
+Use `aiman google` for every Google read: Meet transcripts, Calendar events, Drive files and Gmail threads. Do not use a Google MCP tool, plugin or connector, even when your tools list one. In Claude, aiman's hook refuses those tools in a session.
+
+Google access is read-only. `aiman serve` keeps the token on the host. Only the operator logs in. Agents do not run `auth app`, `auth login` or `auth logout`.
+
+When `aiman google` fails, stop and tell the operator the command you ran and its error. Error codes:
+
+- `google_unconfigured`: no client or no login on the host. The operator runs `aiman google auth login`.
+- `google_scope`: the login lacks the scope in `data.scope`. The operator runs `aiman google auth login --scopes <scope>`.
+- `google_api`: Google refused the call (`data.status`).
+
+```bash
+aiman google auth app --client-file F
+aiman google auth login [--remote NAME] [--client-file F] [--scopes meet,calendar,drive,gmail] [--timeout 5m]
+aiman google auth status
+aiman google auth logout
+aiman google meet list [--since T]
+aiman google meet transcript <record>
+aiman google calendar list [--from T] [--to T] [--q Q]
+aiman google drive search <q>
+aiman google drive read <id> [--offset N]
+aiman google gmail search <q>
+aiman google gmail thread <id>
+```
+
+All commands print JSON.
 
 ## Artifacts
 

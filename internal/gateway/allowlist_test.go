@@ -66,6 +66,7 @@ func TestAllowlistDestructiveSet(t *testing.T) {
 		"agents.install", "agents.move_prefix", "agents.update",
 		"aws.credentials_put", "aws.login_code", "aws.login_start", "aws.logout",
 		"gateway.restart_serve",
+		"google.auth_start", "google.logout",
 		"host.logs", "host.restart", "host.update",
 		"local_models.add", "local_models.detect", "local_models.remove", "local_models.set",
 		"overview.run",

@@ -76,12 +76,16 @@ var AuthorizeBase = "https://slack.com/oauth/v2/authorize"
 // this so a login does not launch a browser.
 var BrowserOpen = openBrowser
 
+// GoogleConsentPrefix is the other consent page BrowserOpen opens: a host's
+// Google login (aiman google auth login --remote) shares its rules.
+const GoogleConsentPrefix = "https://accounts.google.com/o/oauth2/"
+
 func openBrowser(rawURL string) error {
-	if !strings.HasPrefix(rawURL, AuthorizeBase+"?") {
-		return fmt.Errorf("refusing to open a non-Slack URL")
+	if !strings.HasPrefix(rawURL, AuthorizeBase+"?") && !strings.HasPrefix(rawURL, GoogleConsentPrefix) {
+		return fmt.Errorf("refusing to open a URL that is not a Slack or Google consent page")
 	}
-	// The URL is the consent page this process just built.
-	cmd := exec.Command("xdg-open", rawURL) //nolint:gosec // G204: Slack consent URL built above
+	// The URL is a consent page a login printed.
+	cmd := exec.Command("xdg-open", rawURL) //nolint:gosec // G204: Slack or Google consent URL checked above
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
