@@ -116,7 +116,7 @@ func SanitizeShareName(name string) (string, error)
 
 ### CLI (`cmd/aiman/file_share_cmd.go`)
 
-`aiman file put --session S [--caption C] PATH...` (one batch, `last` on the final file), `aiman file ls --session S [--json]`, `aiman file rm --session S NAME`.
+`aiman file put --session S [--caption C] PATH...` (one batch, `last` on the final file), `aiman file ls [--session S] [--json]` (a session with no `--session` lists its own inbox), `aiman file rm --session S NAME`.
 
 ```go
 type rpcCaller func(method string, params any, out any) error
