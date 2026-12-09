@@ -522,7 +522,14 @@ func (s *Server) handleFileList(ctx context.Context, req Request) Response {
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return errResp(req.ID, CodeInvalidParams, err.Error())
 	}
-	sess, fail, ok := s.inboxSession(ctx, req, p.Session)
+	target := strings.TrimSpace(p.Session)
+	if target == "" {
+		// A session lists its own inbox, as secret.list does.
+		if scope, isSession := s.sessionScopeOf(ctx, req); isSession {
+			target = scope.caller
+		}
+	}
+	sess, fail, ok := s.inboxSession(ctx, req, target)
 	if !ok {
 		return fail
 	}

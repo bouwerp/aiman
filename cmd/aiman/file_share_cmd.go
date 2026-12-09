@@ -15,7 +15,7 @@ import (
 
 const fileShareUsage = `usage:
   aiman file put --session S [--caption C] PATH...
-  aiman file ls --session S [--json]
+  aiman file ls [--session S] [--json]   no --session in a session: its own inbox
   aiman file rm --session S NAME`
 
 // rpcCaller calls one serve method and decodes its result into out.
@@ -39,7 +39,7 @@ func runFileShare(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *session == "" {
+	if *session == "" && verb != "ls" {
 		fs.Usage()
 		return errors.New("--session is required")
 	}
@@ -78,7 +78,11 @@ func runFileShare(args []string) error {
 				Path   string    `json:"path"`
 			} `json:"files"`
 		}
-		if err := call("file.list", map[string]any{"session": *session}, &out); err != nil {
+		params := map[string]any{}
+		if *session != "" {
+			params["session"] = *session
+		}
+		if err := call("file.list", params, &out); err != nil {
 			return err
 		}
 		if *asJSON {
