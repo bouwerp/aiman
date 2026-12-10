@@ -20,6 +20,7 @@ tags:
   - name: health
   - name: rpc
   - name: sessions
+  - name: files
   - name: events
   - name: terminal
   - name: pairing
@@ -209,6 +210,61 @@ paths:
                 $ref: "#/components/schemas/RpcResponse"
         "401":
           description: unauthorized
+  /v1/sessions/{id}/files:
+    post:
+      tags: [files]
+      operationId: uploadSessionFile
+      summary: >
+        Share a file with a session. The body is the raw file; the gateway
+        streams it to serve in chunks (file.put_start, file.put_chunk,
+        file.put_finish) and answers with put_finish's result.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - in: header
+          name: X-Aiman-File-Name
+          required: true
+          schema: {type: string}
+          description: URL-escaped UTF-8 file name.
+        - in: header
+          name: X-Aiman-File-Sha256
+          required: true
+          schema: {type: string, pattern: "^[0-9a-fA-F]{64}$"}
+        - in: header
+          name: Content-Length
+          required: true
+          schema: {type: integer}
+          description: Missing is 411; over the share limit (50 MiB) is 413.
+        - in: header
+          name: X-Aiman-File-Caption
+          schema: {type: string}
+          description: URL-escaped caption.
+        - in: header
+          name: X-Aiman-File-Batch
+          schema: {type: string}
+        - in: header
+          name: X-Aiman-File-Last
+          schema: {type: string, enum: ["1", "true"]}
+          description: Marks the last file of a batch.
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: file.put_finish result wrapped in RpcResponse
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RpcResponse"
+        "400":
+          description: bad headers, a body that ends early, or a serve error
+        "401":
+          description: unauthorized
+        "411":
+          description: Content-Length missing
+        "413":
+          description: file too large
   /v1/sessions/{id}/terminal:
     get:
       tags: [terminal]
@@ -547,6 +603,9 @@ components:
             - review_assessment_rejected
             - review_already_approved
             - worktree_dirty
+            - file_too_large
+            - inbox_full
+            - upload_limit
             - needs_operator
             - session_scope
             - aws_no_sso
@@ -866,6 +925,16 @@ components:
             - artifact.delete
             - artifact.defaults
             - artifact.defaults_set
+            - secret.set
+            - secret.list
+            - secret.delete
+            - secret.get
+            - file.put_start
+            - file.put_chunk
+            - file.put_finish
+            - file.list
+            - file.get
+            - file.delete
             - local_models.list
             - local_models.detect
             - local_models.add
@@ -3285,6 +3354,125 @@ components:
           type: boolean
         note:
           type: string
+    FileUploadResult:
+      type: object
+      description: >
+        file.put_start {session, name, size, sha256, mime?, caption?, batch?,
+        source?} and file.put_chunk {upload, offset, data} (data base64 of at
+        most 512 KiB, offset equal to received). Operator only
+        (needs_operator). put_start refuses file_too_large (over 50 MiB),
+        inbox_full (the inbox plus size over 500 MiB), upload_limit (a fifth
+        open upload for the session), invalid_params for a hidden helper, a
+        bad name or a sha256 that is not 64 hex, and not_found for an
+        unknown session. An upload idle for 10 minutes is dropped
+        (not_found). Off the device allowlist.
+      required: [type, upload, received]
+      properties:
+        type:
+          type: string
+          const: file_upload
+        upload:
+          type: string
+        received:
+          type: integer
+    FileSharedResult:
+      type: object
+      description: >
+        file.put_finish {upload, last?}: the file moved into the session's
+        inbox (~/.aiman/inbox/<session id>/, outside the worktree; a taken
+        name becomes name-2.ext). A short file or a sha256 mismatch is
+        invalid_params and drops the upload. Records file.shared and steers
+        the session once per upload, or once per batch at the finish with
+        last or 30s after the batch's latest finish.
+      required: [type, session, name, path, bytes, sha256, mime]
+      properties:
+        type:
+          type: string
+          const: file_shared
+        session:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+        bytes:
+          type: integer
+        sha256:
+          type: string
+        mime:
+          type: string
+    InboxResult:
+      type: object
+      description: >
+        file.list {session}: the session's inbox, oldest first. Any in-scope
+        caller. A device read method.
+      required: [type, session, bytes, files]
+      properties:
+        type:
+          type: string
+          const: inbox
+        session:
+          type: string
+        bytes:
+          type: integer
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, bytes, mime, sha256, sent_at, by, path]
+            properties:
+              name:
+                type: string
+              bytes:
+                type: integer
+              mime:
+                type: string
+              sha256:
+                type: string
+              sent_at:
+                type: string
+                format: date-time
+              by:
+                type: string
+                enum: [cli, tui, phone]
+              path:
+                type: string
+    InboxFileResult:
+      type: object
+      description: >
+        file.get {session, name, offset?, limit?}: one page of a stored file,
+        base64 of at most 512 KiB. Operator only. A device read method.
+      required: [type, session, name, offset, bytes, data, eof]
+      properties:
+        type:
+          type: string
+          const: inbox_file
+        session:
+          type: string
+        name:
+          type: string
+        offset:
+          type: integer
+        bytes:
+          type: integer
+        data:
+          type: string
+        eof:
+          type: boolean
+    InboxDeletedResult:
+      type: object
+      description: >
+        file.delete {session, name}: removes a stored file. Operator only; the
+        agent is not told. A device write method.
+      required: [type, session, name]
+      properties:
+        type:
+          type: string
+          const: inbox_deleted
+        session:
+          type: string
+        name:
+          type: string
     ArtifactListResult:
       type: object
       description: >
@@ -3347,6 +3535,65 @@ components:
             domains:
               type: array
               items:
+                type: string
+    SecretResult:
+      type: object
+      description: >
+        Write-only per-session secrets. secret.set {session, name, value,
+        ttl?, source?} (operator only; ttl a Go duration; source tui, phone
+        or cli) answers {type: secret, session, name, bytes, expires_at?},
+        records secret.set (name, bytes, ttl, by) and steers the session one
+        note naming aiman secret run. secret.list {session?} answers {type:
+        secrets, session, secrets: [{name, bytes, set_at, expires_at?, by,
+        inherited_from?}]}, the session's own secrets then its ancestors'
+        unshadowed ones, nearest first; a session caller defaults to itself
+        and is scope-checked. secret.delete {session, name, source?}
+        (operator only) answers {type: secret_deleted, session, name} and
+        records secret.deleted. secret.get {name} answers {type:
+        secret_value, name, value, from} only to a process inside a session
+        holder, for that session's secret or its nearest ancestor's; a call
+        from outside every holder is session_scope. No reply but
+        secret.get carries a value. A hidden helper target is
+        invalid_params, a bad name or value invalid_params, and a host
+        without a store unavailable.
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [secret, secrets, secret_deleted, secret_value]
+        session:
+          type: string
+        name:
+          type: string
+        bytes:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+        value:
+          type: string
+        from:
+          type: string
+        secrets:
+          type: array
+          items:
+            type: object
+            required: [name, bytes, set_at, by]
+            properties:
+              name:
+                type: string
+              bytes:
+                type: integer
+              set_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              by:
+                type: string
+                enum: [tui, phone, cli]
+              inherited_from:
                 type: string
     HarnessShareResult:
       type: object

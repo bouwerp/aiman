@@ -75,6 +75,7 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureOptionalScript(ciGatePath(home), ciGateScript, opts.CIGate))
 	record(ensureHookScript(slackGuardPath(home), slackGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
+	record(ensureHookScript(secretGuardPath(home), secretGuardScript))
 	record(ensureDeepcodeLauncher(home))
 	record(ensureOpenCodeLauncher(home))
 	record(ensureOpenCodePlugin(home))
@@ -149,11 +150,12 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		ciGate := togglePreToolUseHook(root, ciGatePath(home), CIGateMarker, opts.CIGate)
 		slack := upsertMatchedPreToolUseHook(root, slackGuardMatcher, slackGuardPath(home), SlackGuardMarker)
 		artifacts := upsertMatchedPreToolUseHook(root, artifactGuardMatcher, artifactGuardPath(home), ArtifactGuardMarker)
+		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
 		status := false
 		if editStatusLine != nil {
 			status, statusErr = editStatusLine(home, root)
 		}
-		return identity || compact || turns || todos || gate || ciGate || slack || artifacts || status
+		return identity || compact || turns || todos || gate || ciGate || slack || artifacts || secrets || status
 	})
 	// On any error settings may still point at the script, so it stays.
 	if !wrapStatusLine && err == nil && statusErr == nil {

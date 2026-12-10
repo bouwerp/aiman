@@ -49,6 +49,7 @@ type Recorder struct {
 	store    Store
 	settings Settings
 	publish  func(n domain.Notification)
+	redact   func(string) string
 	mu       sync.Mutex
 	last     map[string]domain.NotifyKind
 }
@@ -62,6 +63,23 @@ func NewRecorder(store Store, s Settings, publish func(n domain.Notification)) *
 		publish:  publish,
 		last:     map[string]domain.NotifyKind{},
 	}
+}
+
+// SetRedact sets a filter every notification text passes before it is stored
+// or sent; nil sends text as it is. Call it before the recorder is used.
+func (r *Recorder) SetRedact(fn func(string) string) {
+	if r != nil {
+		r.redact = fn
+	}
+}
+
+// format is Format through the redact filter.
+func (r *Recorder) format(label string, kind domain.NotifyKind, detail string) string {
+	text := Format(label, r.settings.Host, kind, detail)
+	if r.redact != nil {
+		text = r.redact(text)
+	}
+	return text
 }
 
 // Forget drops in-memory state for a session.
@@ -104,7 +122,7 @@ func (r *Recorder) Observe(ctx context.Context, o Observation) error {
 	label := o.Label
 	r.mu.Unlock()
 
-	text := Format(label, r.settings.Host, kind, detail)
+	text := r.format(label, kind, detail)
 	n := domain.Notification{
 		SessionID: o.SessionID,
 		Kind:      kind,
@@ -140,7 +158,7 @@ func (r *Recorder) Emit(ctx context.Context, sessionID, label string, kind domai
 	if r.settings.Events == nil || !r.settings.Events[kind] {
 		return nil
 	}
-	text := Format(label, r.settings.Host, kind, detail)
+	text := r.format(label, kind, detail)
 	n := domain.Notification{
 		SessionID: sessionID,
 		Kind:      kind,
