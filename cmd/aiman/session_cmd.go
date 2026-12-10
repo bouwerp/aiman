@@ -356,7 +356,7 @@ func applyRepoFlags(params map[string]any, values []string) error {
 var boolSessionFlags = map[string]bool{
 	"discard": true, "keep-children": true,
 	"wait": true, "force": true, "quick": true, "existing": true, "from-stdin": true, "ended": true, "dry-run": true, "if-enabled": true, "gate": true,
-	"existing-branch": true, "orphan": true, "json": true, "consult": true,
+	"existing-branch": true, "orphan": true, "json": true, "consult": true, "clear": true,
 }
 
 func takeFlags(args []string) (map[string]string, []string) {
@@ -591,13 +591,18 @@ func runSessionScope(sock string, args []string) error {
 	if args[0] == "limits" {
 		flags, rest := takeFlags(args[1:])
 		if len(rest) != 1 {
-			writeCLIError(server.CodeInvalidParams, "session limits <target> [--memory-high SIZE] [--memory-max SIZE]")
+			writeCLIError(server.CodeInvalidParams, "session limits <target> [--memory-high SIZE] [--memory-max SIZE] [--clear] [--force]")
 			return errUsage
 		}
 		params := map[string]any{"session": rest[0]}
 		for flag, param := range map[string]string{"memory-high": "memory_high", "memory-max": "memory_max"} {
 			if flags[flag] != "" {
 				params[param] = flags[flag]
+			}
+		}
+		for _, flag := range []string{"clear", "force"} {
+			if flags[flag] != "" {
+				params[flag] = true
 			}
 		}
 		return callAndPrint(sock, "session.limits", params)

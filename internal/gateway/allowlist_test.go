@@ -70,6 +70,7 @@ func TestAllowlistDestructiveSet(t *testing.T) {
 		"local_models.add", "local_models.detect", "local_models.remove", "local_models.set",
 		"overview.run",
 		"pty.create", "pty.forget", "pty.input", "pty.kill", "pty.run",
+		"resources.settings_set",
 		"review.post",
 		"secret.delete", "secret.set",
 		"session.create", "session.forget", "session.restart", "session.revive",

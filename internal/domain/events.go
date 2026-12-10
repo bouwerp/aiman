@@ -92,6 +92,10 @@ const (
 	// EventResourcesLimits records an operator's change to a session's
 	// memory limits and whether it reached the running scope.
 	EventResourcesLimits EventKind = "resources.limits"
+	// EventResourcesSettingsSet records an operator's change to the host's
+	// session defaults or sessions slice: old and new values, and how many
+	// running scopes took them. It goes on ResourcesLedger.
+	EventResourcesSettingsSet EventKind = "resources.settings_set"
 	// EventResourcesAdopted records an operator moving a running session
 	// into its scope: the scope and how many processes moved.
 	EventResourcesAdopted EventKind = "resources.adopted"
@@ -207,6 +211,10 @@ const AWSLoginLedger = "aws-login"
 // ArtifactsLedger is the ledger id of the operator's artifact share and
 // delete rows. Those actions are host-wide and belong to no session.
 const ArtifactsLedger = "artifacts"
+
+// ResourcesLedger is the ledger id of the resources.settings_set rows. The
+// settings belong to the host, not to a session.
+const ResourcesLedger = "resources"
 
 // OverviewLedger is the ledger id of the overview.* rows. A run covers the
 // whole host, so it has no session of its own.

@@ -67,6 +67,9 @@ func (s *Server) admitDevice(w http.ResponseWriter, r *http.Request, body rpcBod
 	if p.device.AllowDestructive {
 		return true
 	}
+	if !admitSessionLimits(w, body) {
+		return false
+	}
 	if body.Method == "feed.act" {
 		return s.admitFeedAct(w, body)
 	}

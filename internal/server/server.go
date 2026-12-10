@@ -106,6 +106,15 @@ type Server struct {
 	resources atomic.Pointer[ResourceOptions]
 	// sampler holds the resource sampler once RunResources started it.
 	sampler atomic.Pointer[cgroup.Sampler]
+	// resourcesMu serialises every change of session limits that reaches
+	// systemd: resources.settings_set, session.limits, a holder's scope
+	// step and an adoption, so none applies limits another has replaced.
+	resourcesMu sync.Mutex
+	// resourcesHost is the host's resources store and the pushed block;
+	// see SetResourcesStore and SetResourcesPushed.
+	resourcesHost atomic.Pointer[resourcesHost]
+	// onResources run under resourcesMu after the session defaults change.
+	onResources []func(cgroup.Limits)
 	// scratch is the last scratch janitor pass.
 	scratch atomic.Pointer[scratchPass]
 	// press is the host pressure gate, made on first use (pressure()).
@@ -512,7 +521,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handlePin(ctx, req)
 	case "session.forget":
 		return s.handleForget(ctx, req)
-	case "session.restart", "session.revive", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get":
+	case "session.restart", "session.revive", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get", "resources.settings", "resources.settings_set":
 		return s.dispatchLifecycle(ctx, req)
 	case "host.daemons", "host.logs", "host.restart":
 		return s.dispatchHostDaemons(ctx, req)
