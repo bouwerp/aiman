@@ -93,6 +93,11 @@ type Server struct {
 	sessionOfPID func(pid int) (string, bool)
 	// peerNotesOff is sessions.peer_notes: false.
 	peerNotesOff atomic.Bool
+	// steerHooksOff is sessions.steer_hooks: false.
+	steerHooksOff atomic.Bool
+	// steerDir is the root of the steering flag files (~/.aiman/steer), set
+	// before EnableTodos; empty writes no flags.
+	steerDir string
 	// agentNice is host.load.agent_nice, the nice increment pty.create
 	// gives every agent pty.
 	agentNice atomic.Int32
@@ -560,6 +565,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":
 		return s.handleTodo(ctx, req)
+	case "steer.claim", "steer.ack":
+		return s.handleSteerClaim(ctx, req)
 	case "pty.create":
 		return s.handlePTYCreate(ctx, req)
 	case "pty.list":

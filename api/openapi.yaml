@@ -967,6 +967,8 @@ components:
             - todo.approve_design
             - todo.approve_review
             - steer.send
+            - steer.claim
+            - steer.ack
             - pty.create
             - pty.list
             - pty.get
@@ -5037,6 +5039,10 @@ components:
           type: string
           format: date-time
           description: Set on steer once a note reached the agent.
+        via:
+          type: string
+          enum: [pty, hook, plugin]
+          description: On steer with delivered_at, how the notes reached the agent; pty is typed, hook and plugin were claimed by the agent with steer.claim and steer.ack.
         kind:
           type: string
           description: Notification kind on notify.

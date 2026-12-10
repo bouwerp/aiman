@@ -259,6 +259,8 @@ func runServe() error {
 		srv.SetMemoryJobs(jobs)
 	}
 	todos := todo.NewFiles(filepath.Join(dir, "todos"))
+	srv.SetSteerDir(filepath.Join(dir, "steer"))
+	srv.SetSteerHooks(cfg.Sessions.SteerHooksOn())
 	srv.EnableTodos(todos, db)
 	srv.SetSecretStore(secretstore.New(filepath.Join(dir, "secrets")))
 	go srv.RunSecretSweep(ctx)
