@@ -87,8 +87,7 @@ func (s *Server) handleSessionAdoptScope(ctx context.Context, req Request) Respo
 	if len(s.scopeProcs(ctx, key)) == 0 {
 		return errResp(req.ID, CodeInvalidParams, "session "+sess.Name+" has no running terminal")
 	}
-	limits := opts.sessionLimits(key)
-	moved, err := s.adoptKey(ctx, key, limits)
+	moved, limits, err := s.adoptKey(ctx, key)
 	if err != nil && moved == 0 {
 		return errResp(req.ID, CodeUnavailable, err.Error())
 	}
@@ -103,18 +102,25 @@ func (s *Server) handleSessionAdoptScope(ctx context.Context, req Request) Respo
 	return Response{ID: req.ID, Result: result}
 }
 
-// adoptKey moves key's running processes into its scope with limits l. It is
-// the one adoption body session.adopt_scope and the sweep share.
-func (s *Server) adoptKey(ctx context.Context, key string, l cgroup.Limits) (int, error) {
+// adoptKey moves key's running processes into its scope with the key's
+// limits, read under resourcesMu so a settings save cannot be undone by it.
+// It is the one adoption body session.adopt_scope and the sweep share, and
+// returns the limits it applied.
+func (s *Server) adoptKey(ctx context.Context, key string) (int, cgroup.Limits, error) {
+	s.resourcesMu.Lock()
+	defer s.resourcesMu.Unlock()
+	opts := s.resourceOptions()
+	l := opts.sessionLimits(key)
 	pids := func() []int { return s.scopeProcs(ctx, key) }
 	if s.adoptProcs != nil {
-		return s.adoptProcs(ctx, key, l, pids)
+		moved, err := s.adoptProcs(ctx, key, l, pids)
+		return moved, l, err
 	}
-	sd := s.resourceOptions().Systemd
-	if sd == nil {
-		return 0, fmt.Errorf("no user systemd")
+	if opts.Systemd == nil {
+		return 0, l, fmt.Errorf("no user systemd")
 	}
-	return sd.Adopt(ctx, key, l, pids)
+	moved, err := opts.Systemd.Adopt(ctx, key, l, pids)
+	return moved, l, err
 }
 
 // recordAdopted writes the resources.adopted ledger row for an adoption that
@@ -206,7 +212,7 @@ func (s *Server) adoptSweep(ctx context.Context) {
 		return
 	}
 	for _, u := range s.unscopedHolders(ctx) {
-		moved, err := s.adoptKey(ctx, u.ID, opts.sessionLimits(u.ID))
+		moved, _, err := s.adoptKey(ctx, u.ID)
 		s.noteAdoptResult(u, err)
 		s.recordAdopted(ctx, u.ID, domain.EventActorAiman, u.ID, moved, err)
 	}

@@ -859,6 +859,8 @@ components:
             - host.logs
             - host.restart
             - resources.get
+            - resources.settings
+            - resources.settings_set
             - session.limits
             - session.adopt_scope
             - session.register
@@ -1380,6 +1382,7 @@ components:
             - $ref: "#/components/schemas/GatewayRestartServeResult"
             - $ref: "#/components/schemas/ResourcesResult"
             - $ref: "#/components/schemas/SessionLimitsResult"
+            - $ref: "#/components/schemas/ResourcesSettingsResult"
             - $ref: "#/components/schemas/SessionScopeResult"
             - $ref: "#/components/schemas/LimitsResult"
             - $ref: "#/components/schemas/AWSStatusResult"
@@ -4432,11 +4435,16 @@ components:
     SessionLimitsResult:
       type: object
       description: >
-        session.limits with memory_high or memory_max ("12G", "infinity")
-        stores the session's override and applies it to a running scope;
-        with neither it reports. Setting is the operator's (needs_operator
-        for a session) and is not a device method.
-      required: [type, session, limits, applied, scoped]
+        session.limits {session, memory_high?, memory_max?, clear?, force?}
+        with memory_high or memory_max ("12G", "infinity") stores the
+        session's override and applies it to a running scope; clear removes
+        the override and applies the defaults; with none of them it reports.
+        A memory_max at or below what a running session holds is
+        invalid_params with data.over_max unless force. Setting and clearing
+        are the operator's (needs_operator for a session). On the gateway a
+        read is a device read method; a size, clear or force needs
+        allow_destructive.
+      required: [type, session, limits, applied, scoped, override, defaults]
       properties:
         type:
           type: string
@@ -4451,6 +4459,119 @@ components:
           type: boolean
         scoped:
           type: boolean
+        override:
+          type: boolean
+          description: The session has limits of its own.
+        defaults:
+          $ref: "#/components/schemas/ResourceLimits"
+    ResourcesSettingsResult:
+      type: object
+      description: >
+        resources.settings {} (any caller; a device read method) reports the
+        host's session defaults. resources.settings_set {session?:
+        {memory_high?, memory_max?, memory_swap_max?}, sessions_slice?:
+        {memory_high?}, force?} changes them ("" resets a field; the slice
+        then is derived), applies them to the sessions slice and every
+        running scope at once and saves ~/.aiman/resources.yaml. It is the
+        operator's (needs_operator for a session) and needs
+        allow_destructive on the gateway. A bad size, memory_max below
+        memory_high or a slice above the user slice is invalid_params, as is
+        a memory_max at or below a running session's held memory unless
+        force (data.over_max). The apply fields are present only on a
+        settings_set answer.
+      required: [type, session, configured, sessions_slice, user_slice, supported, source, warnings]
+      properties:
+        type:
+          type: string
+          const: resources_settings
+        session:
+          $ref: "#/components/schemas/ResourceLimits"
+        configured:
+          type: object
+          description: The values the host stores, as written ("12G").
+          properties:
+            session:
+              type: object
+              properties:
+                memory_high:
+                  type: string
+                memory_max:
+                  type: string
+                memory_swap_max:
+                  type: string
+                cpu_weight:
+                  type: integer
+                io_weight:
+                  type: integer
+                tasks_max:
+                  type: integer
+            sessions_slice:
+              type: object
+              properties:
+                memory_high:
+                  type: string
+        sessions_slice:
+          type: object
+          required: [memory_high, derived]
+          properties:
+            memory_high:
+              type: integer
+              format: int64
+            derived:
+              type: boolean
+        user_slice:
+          type: object
+          properties:
+            memory_high:
+              type: integer
+              format: int64
+            memory_max:
+              type: integer
+              format: int64
+        supported:
+          type: boolean
+        source:
+          type: string
+          enum: [pushed, operator, default]
+        warnings:
+          type: array
+          items:
+            type: string
+        applied:
+          type: array
+          items:
+            type: string
+        overridden:
+          type: array
+          items:
+            type: string
+        over_high:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeldSession"
+        failed:
+          type: array
+          items:
+            type: object
+            required: [id, error]
+            properties:
+              id:
+                type: string
+              error:
+                type: string
+        slice_error:
+          type: string
+    HeldSession:
+      type: object
+      required: [id, held]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        held:
+          type: integer
+          format: int64
     SessionScopeResult:
       type: object
       description: >

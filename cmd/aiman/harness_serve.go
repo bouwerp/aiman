@@ -9,6 +9,7 @@ import (
 	"time"
 
 	harnessscanner "github.com/bouwerp/aiman/build/harness-scanner"
+	"github.com/bouwerp/aiman/internal/cgroup"
 	"github.com/bouwerp/aiman/internal/harness"
 	"github.com/bouwerp/aiman/internal/harness/images"
 	"github.com/bouwerp/aiman/internal/harness/tools"
@@ -39,8 +40,7 @@ func wireHarness(ctx context.Context, srv *server.Server, cfg *config.Config, di
 		log.Printf("harness unavailable: locate the aiman binary: %v", err)
 		return nil
 	}
-	sessionLimits, _ := cfg.Resources.SessionLimits()
-	runMemory, warns := cfg.Harness.RunMemoryBytes(sessionLimits.MemoryHigh)
+	runMemory, warns := cfg.Harness.RunMemoryBytes(srv.SessionDefaults().MemoryHigh)
 	serviceMemory, more := cfg.Harness.ServiceMemoryBytes()
 	warns = append(warns, more...)
 	bodyBytes, more := cfg.Harness.CaptureBodyBytes()
@@ -107,6 +107,12 @@ func wireHarness(ctx context.Context, srv *server.Server, cfg *config.Config, di
 		log.Printf("harness unavailable: %v", err)
 		return nil
 	}
+	// A resources.settings_set moves the session memory_high the run
+	// memory is clamped to.
+	srv.OnResourcesChanged(func(l cgroup.Limits) {
+		v, _ := cfg.Harness.RunMemoryBytes(l.MemoryHigh)
+		m.SetRunMemory(v)
+	})
 	srv.SetHarness(server.HarnessDeps{Manager: m, Repos: cfg.Repos, Images: vetter, ShareTTL: cfg.Harness.ShareTTLOrDefault()})
 	rss := &harness.RSSReader{Docker: harness.ExecDocker{}}
 	srv.SetHarnessMemory(func(ctx context.Context) (harness.Memory, error) {

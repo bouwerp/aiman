@@ -422,6 +422,8 @@ func slowCall(method string) (time.Duration, bool) {
 		return ReviewRunTimeout + 15*time.Second, true
 	case "handover.write":
 		return 30 * time.Second, true
+	case "resources.settings_set":
+		return ResourcesSettingsTimeout + 15*time.Second, true
 	case "harness.up":
 		return HarnessUpTimeout + 15*time.Second, true
 	case "harness.check":

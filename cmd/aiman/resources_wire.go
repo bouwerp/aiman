@@ -13,12 +13,26 @@ import (
 	"github.com/bouwerp/aiman/internal/server"
 )
 
-// wireResources applies the resources block: every terminal serve creates
+// wireResources applies the resources settings: every terminal serve creates
 // from here on runs in its session's systemd scope with the configured
 // limits, under a sessions slice with one aggregate limit, and gets its own
-// TMPDIR. A host without a user systemd (macOS, a container) keeps plain
-// holders; that is logged once and is not an error.
-func wireResources(ctx context.Context, srv *server.Server, mgr *ptyruntime.Manager, cfg config.ResourcesConfig, dir string) *cgroup.Systemd {
+// TMPDIR. The host's ~/.aiman/resources.yaml, once the operator saved it,
+// wins over the pushed block. A host without a user systemd (macOS, a
+// container) keeps plain holders; that is logged once and is not an error.
+func wireResources(ctx context.Context, srv *server.Server, mgr *ptyruntime.Manager, pushed config.ResourcesConfig, dir string) *cgroup.Systemd {
+	cfg := pushed
+	srv.SetResourcesPushed(pushed)
+	if home, err := os.UserHomeDir(); err == nil {
+		store := config.HostResourcesStore{Home: home}
+		srv.SetResourcesStore(store)
+		switch host, exists, err := store.Load(); {
+		case err != nil:
+			log.Printf("resources: %v; using the pushed resources block", err)
+		case exists:
+			log.Printf("resources: using %s; the pushed resources block is ignored", config.HostResourcesPath(home))
+			cfg = host
+		}
+	}
 	limits, warns := cfg.SessionLimits()
 	sliceHigh, sliceWarns := cfg.SliceMemoryHigh()
 	for _, w := range append(warns, sliceWarns...) {
@@ -58,7 +72,7 @@ func wireResources(ctx context.Context, srv *server.Server, mgr *ptyruntime.Mana
 	}
 	opts.Systemd = sd
 	opts.SliceMemoryHigh = sliceHigh
-	mgr.Scopes = sd
+	mgr.Scopes = srv.ScopeLauncher(sd)
 	srv.SetResources(opts)
 	return sd
 }

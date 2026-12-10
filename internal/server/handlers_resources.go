@@ -253,11 +253,21 @@ func (s *Server) createLimits(ctx context.Context, req Request, p limitParams, i
 	return nil
 }
 
+// sessionLimitsParams is session.limits' params.
+type sessionLimitsParams struct {
+	limitParams
+	// Clear removes the session's override, so it gets the defaults.
+	Clear bool `json:"clear"`
+	// Force applies a memory_max at or below the memory the session holds.
+	Force bool `json:"force"`
+}
+
 // handleSessionLimits answers session.limits {session, memory_high?,
-// memory_max?}: store the override and apply it to the running scope. With
-// no value it reports the session's limits.
+// memory_max?, clear?, force?}: store the override (or, with clear, remove
+// it) and apply the result to the running scope. With no value it reports
+// the session's limits.
 func (s *Server) handleSessionLimits(ctx context.Context, req Request) Response {
-	var p limitParams
+	var p sessionLimitsParams
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return errResp(req.ID, CodeInvalidParams, err.Error())
 	}
@@ -265,32 +275,77 @@ func (s *Server) handleSessionLimits(ctx context.Context, req Request) Response 
 	if !ok {
 		return bad
 	}
-	opts := s.resourceOptions()
 	applied := false
-	if !p.empty() {
+	if !p.empty() || p.Clear || p.Force {
 		if s.isSessionCall(ctx, req) {
 			return errResp(req.ID, CodeNeedsOperator, "only the operator may set a session's memory limits")
 		}
-		over, err := p.limits()
-		if err != nil {
-			return errResp(req.ID, CodeInvalidParams, err.Error())
+		if p.Clear && !p.empty() {
+			return errResp(req.ID, CodeInvalidParams, "clear takes no sizes")
 		}
-		if _, err := opts.Overrides.Set(sess.ID, over); err != nil {
-			return errResp(req.ID, CodeInvalidParams, err.Error())
+		var resp *Response
+		applied, resp = s.changeSessionLimits(ctx, req, sess, p)
+		if resp != nil {
+			return *resp
 		}
-		if sd := opts.Systemd; sd != nil && sd.Active(sess.ID) {
-			if err := sd.SetLimits(ctx, sess.ID, opts.sessionLimits(sess.ID)); err != nil {
-				return errResp(req.ID, CodeUnavailable, err.Error())
-			}
-			applied = true
-		}
-		s.appendEvent(ctx, sess.ID, domain.EventActorUser, domain.EventResourcesLimits, map[string]any{
-			"memory_high": over.MemoryHigh, "memory_max": over.MemoryMax, "applied": applied,
-		})
 	}
+	opts := s.resourceOptions()
 	return Response{ID: req.ID, Result: map[string]any{
 		"type": "session_limits", "session": sess.ID, "name": sess.Name,
 		"limits": opts.sessionLimits(sess.ID), "applied": applied,
-		"scoped": opts.Systemd != nil && opts.Systemd.Active(sess.ID),
+		"scoped":   opts.Systemd != nil && opts.Systemd.Active(sess.ID),
+		"override": opts.Overrides.Get(sess.ID) != (cgroup.Limits{}),
+		"defaults": opts.Limits,
 	}}
+}
+
+// changeSessionLimits stores or clears sess's override and applies it to the
+// running scope under resourcesMu. It returns whether the scope took it, or
+// a refusal.
+func (s *Server) changeSessionLimits(ctx context.Context, req Request, sess domain.Session, p sessionLimitsParams) (bool, *Response) {
+	fail := func(code, msg string) (bool, *Response) { r := errResp(req.ID, code, msg); return false, &r }
+	var over cgroup.Limits
+	if !p.empty() {
+		var err error
+		if over, err = p.limits(); err != nil {
+			return fail(CodeInvalidParams, err.Error())
+		}
+	}
+	s.resourcesMu.Lock()
+	defer s.resourcesMu.Unlock()
+	opts := s.resourceOptions()
+	sd := opts.Systemd
+	next := opts.Limits
+	if !p.Clear {
+		next = opts.sessionLimits(sess.ID).Merge(over)
+	}
+	if sd != nil && sd.Active(sess.ID) && !p.Force {
+		refs := []cgroup.SessionRef{{ID: sess.ID, Name: sess.Name}}
+		if list := heldOver(sd, refs, func(string) cgroup.Limits { return next }, memoryMaxOf); len(list) > 0 {
+			r := Response{ID: req.ID, Error: &Error{
+				Code:    CodeInvalidParams,
+				Message: "session " + sess.Name + " holds at least the new memory_max and would be killed; pass force to apply anyway",
+				Data:    OverMaxData{OverMax: list},
+			}}
+			return false, &r
+		}
+	}
+	if p.Clear {
+		opts.Overrides.Remove(sess.ID)
+	} else if !p.empty() {
+		if _, err := opts.Overrides.Set(sess.ID, over); err != nil {
+			return fail(CodeInvalidParams, err.Error())
+		}
+	}
+	applied := false
+	if sd != nil && sd.Active(sess.ID) {
+		if err := sd.SetLimits(ctx, sess.ID, opts.sessionLimits(sess.ID)); err != nil {
+			return fail(CodeUnavailable, err.Error())
+		}
+		applied = true
+	}
+	s.appendEvent(ctx, sess.ID, domain.EventActorUser, domain.EventResourcesLimits, map[string]any{
+		"memory_high": over.MemoryHigh, "memory_max": over.MemoryMax, "clear": p.Clear, "applied": applied,
+	})
+	return applied, nil
 }
