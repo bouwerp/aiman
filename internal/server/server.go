@@ -468,6 +468,14 @@ func (s *Server) decodeAdmit(ctx context.Context, line []byte) (Request, context
 	return req, ctx, done, nil
 }
 
+// dispatchVerify routes the verify methods.
+func (s *Server) dispatchVerify(ctx context.Context, req Request) Response {
+	if req.Method == "verify.start" {
+		return s.handleVerifyStart(ctx, req)
+	}
+	return s.handleVerifyStatus(ctx, req)
+}
+
 func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 	req, ctx, done, refused := s.decodeAdmit(ctx, line)
 	if refused != nil {
@@ -516,10 +524,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handleNotifySince(ctx, req)
 	case "session.events_since":
 		return s.handleEventsSince(ctx, req)
-	case "verify.start":
-		return s.handleVerifyStart(ctx, req)
-	case "verify.status":
-		return s.handleVerifyStatus(ctx, req)
+	case "verify.start", "verify.status":
+		return s.dispatchVerify(ctx, req)
 	case "ci.get", "ci.watch", "ci.local", "ci.status", "ci.gate", "ci.ready":
 		return s.dispatchCI(ctx, req)
 	case "context.put", "context.get", "context.list", "context.find", "context.pack", "context.stats", "context.verify":
