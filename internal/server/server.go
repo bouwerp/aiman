@@ -532,7 +532,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchContext(ctx, req)
 	case "usage.get", "limits.get":
 		return s.dispatchUsage(ctx, req)
-	case "feed.status", "feed.batches", "feed.events":
+	case "feed.status", "feed.batches", "feed.events", "feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources",
+		"feed.source_add", "feed.source_set", "feed.source_remove", "feed.source_test", "feed.source_backfill", "feed.source_purge", "feed.source_dryrun":
 		return s.dispatchFeed(ctx, req)
 	case "overview.run", "overview.get", "overview.list":
 		return s.dispatchOverview(ctx, req)

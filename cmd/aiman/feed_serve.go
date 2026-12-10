@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,13 +89,109 @@ func (l *lazyFeedDB) Health(ctx context.Context) ([]feeddb.Health, error) {
 	return rd.Health(ctx)
 }
 
-// feedEvents is what the feed RPCs read: digest ids resolved, plus health.
+// feedEvents is what the feed RPCs read: digest ids resolved, plus the
+// browser's reads straight from feed.db.
 type feedEvents struct {
 	feed.DigestReader
 	db *lazyFeedDB
 }
 
 func (f feedEvents) Health(ctx context.Context) ([]feeddb.Health, error) { return f.db.Health(ctx) }
+
+func (f feedEvents) Search(ctx context.Context, q feeddb.SearchQuery) ([]feeddb.SearchHit, bool, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return nil, false, err
+	}
+	return rd.Search(ctx, q)
+}
+
+func (f feedEvents) Event(ctx context.Context, id int64) (domain.FeedEvent, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return domain.FeedEvent{}, err
+	}
+	return rd.Event(ctx, id)
+}
+
+func (f feedEvents) Document(ctx context.Context, id int64, offset, limit int) (feeddb.Document, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return feeddb.Document{}, err
+	}
+	return rd.Document(ctx, id, offset, limit)
+}
+
+func (f feedEvents) ByEntity(ctx context.Context, e domain.FeedEntity, beforeID int64, limit int) ([]domain.FeedEvent, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return nil, err
+	}
+	return rd.ByEntity(ctx, e, beforeID, limit)
+}
+
+func (f feedEvents) Counts(ctx context.Context, since time.Time) (map[string]feeddb.SubCount, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return nil, err
+	}
+	return rd.Counts(ctx, since)
+}
+
+func (f feedEvents) Requests(ctx context.Context, sub string) ([]feeddb.Request, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return nil, err
+	}
+	return rd.Requests(ctx, sub)
+}
+
+func (f feedEvents) Insights(ctx context.Context, q feeddb.InsightQuery) ([]domain.FeedInsight, error) {
+	rd, err := f.db.handle()
+	if err != nil {
+		return nil, err
+	}
+	return rd.Insights(ctx, q)
+}
+
+// feedAccounts lists the accounts a subscription may name on this host
+// (docs/specs/intel-feed.md §2.4): never a credential.
+func feedAccounts(cfg *config.Config, dir string) func(context.Context) ([]server.FeedAccount, error) {
+	home := filepath.Dir(dir)
+	return func(context.Context) ([]server.FeedAccount, error) {
+		out := []server.FeedAccount{{Kind: domain.FeedKindAiman, Name: "local"}, {Kind: domain.FeedKindGitHub, Name: "github.com"}}
+		if slackConfigured(slack.TokenPath(dir)) {
+			out = append(out, server.FeedAccount{Kind: domain.FeedKindSlack, Name: "main"})
+		}
+		if j := cfg.Integrations.Jira; j.URL != "" {
+			out = append(out, server.FeedAccount{Kind: domain.FeedKindJira, Name: "default", Detail: hostOfURL(j.URL)})
+		}
+		accts, err := feedsources.LoadAccounts(home)
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range accts.Jira {
+			out = append(out, server.FeedAccount{Kind: domain.FeedKindJira, Name: j.Name, Detail: hostOfURL(j.URL)})
+		}
+		for _, d := range cfg.AWS.Delegations {
+			if d.Profile != "" {
+				out = append(out, server.FeedAccount{Kind: "aws", Name: d.Profile, Detail: strings.Join(d.Regions, ",")})
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "google-oauth.json")); err == nil {
+			out = append(out, server.FeedAccount{Kind: domain.FeedKindMeet, Name: "google"})
+		}
+		return out, nil
+	}
+}
+
+// hostOfURL is the host of a site URL, else the text as it is.
+func hostOfURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return raw
+}
 
 // feedAgent is feed.agent and feed.model when set, else the first entry of
 // feed.tier whose agent the job container can run and is on PATH.
@@ -185,7 +282,8 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		return nil
 	}
 	go insights.prune(ctx, f.InsightRetentionOrDefault())
-	srv.SetFeed(server.FeedDeps{Enabled: true, Store: db, Events: events, Dir: fdir, Settings: f})
+	srv.SetFeed(server.FeedDeps{Enabled: true, Store: db, Events: events, Dir: fdir, Settings: f,
+		Sources: subs.store, Accounts: feedAccounts(cfg, dir)})
 	if f.PushOn() {
 		pusher := srv.FeedPusher(filepath.Join(fdir, "push.json"), f.PushMinGapOrDefault())
 		go srv.RunFeedPush(ctx, pusher, events, feedPushOn(dir))

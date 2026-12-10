@@ -211,6 +211,9 @@ func (m *Model) applyFeedRead(msg feedReadMsg) tea.Cmd {
 	st.err = ""
 	st.read, st.readAt, st.off = true, time.Now(), msg.off
 	st.status = msg.status
+	if !msg.off {
+		cmds = append(cmds, m.feedIntelSelected(msg.host))
+	}
 	if p := m.feedPage; p != nil && p.host == msg.host && m.state == viewStateFeed {
 		cmds = append(cmds, m.feedPageReadCmd(p))
 	}
@@ -225,6 +228,11 @@ func (m *Model) routeFeedMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case feedPageMsg:
 		m.applyFeedPage(msg)
 		return m, m.drainPending()
+	case feedIntelMsg:
+		m.applyFeedIntel(msg)
+		return m, m.drainPending()
+	case feedSourceOpMsg:
+		return m, m.applyFeedSourceOp(msg)
 	}
 	return m, nil
 }
@@ -235,12 +243,6 @@ func feedBatchTime(b domain.FeedBatch) time.Time {
 	}
 	return b.StartedAt
 }
-
-// feedMaxAge is how long a digest event stays on the Feed page.
-const feedMaxAge = 24 * time.Hour
-
-// feedNow is the clock of the page's age cutoff. Tests replace it.
-var feedNow = time.Now
 
 func firstLineOf(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")

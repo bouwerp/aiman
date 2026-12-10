@@ -65,6 +65,8 @@ func TestAllowlistDestructiveSet(t *testing.T) {
 	want := []string{
 		"agents.install", "agents.move_prefix", "agents.update",
 		"aws.credentials_put", "aws.login_code", "aws.login_start", "aws.logout",
+		"feed.source_add", "feed.source_backfill", "feed.source_dryrun", "feed.source_purge",
+		"feed.source_remove", "feed.source_test",
 		"gateway.restart_serve",
 		"google.auth_start", "google.logout",
 		"host.logs", "host.restart", "host.update",

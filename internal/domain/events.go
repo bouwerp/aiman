@@ -180,6 +180,10 @@ const (
 	// EventFeedPushed records a feed note sent to a session: the event ids it
 	// shows and their count, never a title.
 	EventFeedPushed EventKind = "feed.pushed"
+	// EventFeedSourceChanged records an operator change to the feed
+	// subscriptions on FeedLedger: op (add, set, remove, test, backfill,
+	// purge, dryrun) and ids.
+	EventFeedSourceChanged EventKind = "feed.source_changed"
 	// EventHarnessAWSWrite records the operator's write to a run's aws
 	// service: run, service, op, the bucket, table or queue, key_sha256 and
 	// payload_sha256, never a key or value; a reset adds resources and calls.
@@ -213,6 +217,10 @@ const ArtifactsLedger = "artifacts"
 // GoogleLedger is the ledger id of the operator's google.* reads. A read
 // from a session goes on that session's ledger.
 const GoogleLedger = "google"
+
+// FeedLedger is the ledger id of the feed.source_* rows. Subscriptions
+// belong to the host, not to a session.
+const FeedLedger = "feed"
 
 // OverviewLedger is the ledger id of the overview.* rows. A run covers the
 // whole host, so it has no session of its own.

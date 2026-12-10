@@ -53,6 +53,34 @@ func (f *feedFakeEvents) Thread(context.Context, string, int64, int) ([]domain.F
 
 func (f *feedFakeEvents) Health(context.Context) ([]feeddb.Health, error) { return f.health, f.err() }
 
+func (f *feedFakeEvents) Search(context.Context, feeddb.SearchQuery) ([]feeddb.SearchHit, bool, error) {
+	return nil, false, f.err()
+}
+
+func (f *feedFakeEvents) Event(context.Context, int64) (domain.FeedEvent, error) {
+	return domain.FeedEvent{}, f.err()
+}
+
+func (f *feedFakeEvents) Document(context.Context, int64, int, int) (feeddb.Document, error) {
+	return feeddb.Document{}, f.err()
+}
+
+func (f *feedFakeEvents) ByEntity(context.Context, domain.FeedEntity, int64, int) ([]domain.FeedEvent, error) {
+	return nil, f.err()
+}
+
+func (f *feedFakeEvents) Counts(context.Context, time.Time) (map[string]feeddb.SubCount, error) {
+	return nil, f.err()
+}
+
+func (f *feedFakeEvents) Requests(context.Context, string) ([]feeddb.Request, error) {
+	return nil, f.err()
+}
+
+func (f *feedFakeEvents) Insights(context.Context, feeddb.InsightQuery) ([]domain.FeedInsight, error) {
+	return nil, f.err()
+}
+
 type feedRig struct {
 	srv    *Server
 	repo   *sqlite.Repository

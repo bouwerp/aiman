@@ -95,17 +95,6 @@ func (f FeedConfig) SourceOn(source string) bool {
 	return p == nil || *p
 }
 
-// OffSources lists the sources switched off.
-func (f FeedConfig) OffSources() []string {
-	var out []string
-	for _, s := range []string{FeedSourceAiman, FeedSourceGitHub, FeedSourceSlack} {
-		if !f.SourceOn(s) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // IntervalOrDefault is the batch interval; a value outside 1m..60m or one
 // that does not parse keeps the default.
 func (f FeedConfig) IntervalOrDefault() time.Duration {
