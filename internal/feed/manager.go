@@ -36,7 +36,7 @@ type ManagerOptions struct {
 	Store  Store
 	RunJob func(ctx context.Context, j agentjob.Job) (agentjob.JobResult, error)
 	Now    func() time.Time
-	// Dir is ~/.aiman/feed: batch directories and memory.md.
+	// Dir is ~/.aiman/feed: the batch directories.
 	Dir, Agent, Model   string
 	Interval, UrgentGap time.Duration
 	// DailyBatches caps the batches cut per day; 0 is no cap.
@@ -49,13 +49,18 @@ type ManagerOptions struct {
 	// Context lists the operator's visible sessions for context.md; nil
 	// writes none.
 	Context func(ctx context.Context) ([]SessionFacts, error)
-	// OffSources are sources switched off: their events never join a batch.
-	OffSources []domain.FeedSource
+	// CondenseOff names the subscriptions whose events never join a batch;
+	// nil condenses every subscription. It is read once per batch.
+	CondenseOff func() map[string]bool
+	// Insights stores the condensed topic and daily texts; nil stores none.
+	Insights InsightStore
 	// Gate answers false while the host is under pressure; nil is open.
 	Gate func() bool
 	// OnBatch reports a batch change (hub event).
 	OnBatch func(domain.FeedBatch)
-	Log     func(format string, args ...any)
+	// OnInsights reports that a batch stored n > 0 insights (hub event).
+	OnInsights func(batch int64, n int)
+	Log        func(format string, args ...any)
 }
 
 // Batch states the manager writes.
@@ -73,7 +78,7 @@ const (
 )
 
 // Manager cuts batches from feed.db, runs one agent call per batch and
-// stores its summary and digest lines.
+// stores its topic insights, daily summaries and batch summary.
 type Manager struct {
 	o  ManagerOptions
 	mu sync.Mutex // one Tick at a time
@@ -203,11 +208,15 @@ func (m *Manager) Tick(ctx context.Context) error {
 }
 
 // pending is the oldest maxBatchEvents events above the high-water
-// mark that are not the operator's own and whose source is on.
+// mark that are not the operator's own and whose subscription condenses.
 func (m *Manager) pending(ctx context.Context) ([]domain.FeedEvent, error) {
 	hw, err := m.o.Store.FeedHighWater(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var off map[string]bool
+	if m.o.CondenseOff != nil {
+		off = m.o.CondenseOff()
 	}
 	var out []domain.FeedEvent
 	for after := hw; len(out) < maxBatchEvents; {
@@ -219,7 +228,7 @@ func (m *Manager) pending(ctx context.Context) ([]domain.FeedEvent, error) {
 			if len(out) == maxBatchEvents {
 				break
 			}
-			if !e.Own && !slices.Contains(m.o.OffSources, e.Source) {
+			if !e.Own && !off[e.Sub] {
 				out = append(out, e)
 			}
 		}
@@ -254,7 +263,9 @@ func (m *Manager) process(ctx context.Context, b domain.FeedBatch, raw []domain.
 		res, err = m.runBatch(ctx, in)
 		if err == nil {
 			b.Agent, b.Model = res.Agent, res.Model
-			m.store(b, res.Reply)
+			if n := m.storeInsights(context.WithoutCancel(ctx), b, res.Reply, raw, knownGroups(in.Context)); n > 0 && m.o.OnInsights != nil {
+				m.o.OnInsights(b.ID, n)
+			}
 			b.State, b.Summary = BatchDone, cutBytes(oneLine(res.Reply.Summary), MaxSummaryBytes)
 		}
 	}
@@ -273,7 +284,7 @@ func (m *Manager) process(ctx context.Context, b domain.FeedBatch, raw []domain.
 }
 
 // input builds the batch's files: digests folded and stored, open threads,
-// session facts and summaries.
+// session facts and the current insights of the topics the events name.
 func (m *Manager) input(ctx context.Context, b domain.FeedBatch, raw []domain.FeedEvent) (BatchInput, error) {
 	threads := map[string][]domain.FeedEvent{}
 	folded := FoldDigests(raw)
@@ -312,8 +323,8 @@ func (m *Manager) input(ctx context.Context, b domain.FeedBatch, raw []domain.Fe
 			m.o.Log("feed: session context: %v", err)
 		}
 	}
-	if in.Summaries, err = m.summaries(ctx, b.ID); err != nil {
-		return in, err
+	if in.Insights, err = m.currentInsights(ctx, raw); err != nil {
+		return in, fmt.Errorf("read current insights: %w", err)
 	}
 	return in, nil
 }
@@ -325,31 +336,6 @@ func firstInThread(events []domain.FeedEvent, key string) int64 {
 		}
 	}
 	return 0
-}
-
-func (m *Manager) summaries(ctx context.Context, current int64) ([]string, error) {
-	bs, err := m.o.Store.ListFeedBatches(ctx, 20)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, b := range bs {
-		if b.ID != current && b.State == BatchDone && b.Summary != "" {
-			out = append(out, b.Summary)
-			if len(out) == maxSummaries {
-				break
-			}
-		}
-	}
-	slices.Reverse(out)
-	return out, nil
-}
-
-// store writes the reply's digest lines.
-func (m *Manager) store(b domain.FeedBatch, r Reply) {
-	if err := writeDigestLines(m.o.Dir, b.ID, r.Digest); err != nil {
-		m.o.Log("feed: batch %d: digest lines: %v", b.ID, err)
-	}
 }
 
 func (m *Manager) batchChanged(b domain.FeedBatch) {

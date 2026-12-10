@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -157,24 +158,32 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 	runJob := feed.NewJobRunner(agentjob.Options{
 		Image: image.Ensure, AimanBin: bin, UID: os.Getuid(), GID: os.Getgid(),
 	})
-	groups := f.Sessions.Groups
+	subs := feedSubscriptions{store: feedsources.Store{Path: feedsources.Path(filepath.Dir(dir))}}
+	insights := &lazyInsights{path: lazy.path, db: lazy}
 	m, err := feed.NewManager(feed.ManagerOptions{
 		Events: events, Store: db, RunJob: runJob, Dir: fdir,
 		Agent: agent, Model: model,
 		Interval: f.IntervalOrDefault(), UrgentGap: f.UrgentGapOrDefault(),
 		DailyBatches: f.DailyBatchesOrDefault(), RunTimeout: f.RunTimeoutOrDefault(),
-		Digests:    db,
-		Context:    func(ctx context.Context) ([]feed.SessionFacts, error) { return srv.FeedContext(ctx, groups) },
-		Gate:       srv.PressureOpen,
-		OffSources: feedOffSources(f),
-		OnBatch:    srv.FeedBatchChanged,
-		Log:        log.Printf,
+		Digests: db,
+		Context: func(ctx context.Context) ([]feed.SessionFacts, error) {
+			return srv.FeedContext(ctx, subs.groups())
+		},
+		Gate:        srv.PressureOpen,
+		CondenseOff: subs.condenseOff,
+		Insights:    insights,
+		OnBatch:     srv.FeedBatchChanged,
+		OnInsights: func(batch int64, _ int) {
+			srv.FeedBatchChanged(domain.FeedBatch{ID: batch, State: domain.FeedBatchState("insights")})
+		},
+		Log: log.Printf,
 	})
 	if err != nil {
 		log.Printf("feed unavailable: %v", err)
 		lazy.Close()
 		return nil
 	}
+	go insights.prune(ctx, f.InsightRetentionOrDefault())
 	srv.SetFeed(server.FeedDeps{Enabled: true, Store: db, Events: events, Dir: fdir, Settings: f})
 	if f.PushOn() {
 		pusher := srv.FeedPusher(filepath.Join(fdir, "push.json"), f.PushMinGapOrDefault())
@@ -185,7 +194,10 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 	} else {
 		go m.Run(ctx)
 	}
-	return lazy.Close
+	return func() {
+		insights.Close()
+		lazy.Close()
+	}
 }
 
 // importFeedSources turns feed.sessions, feed.github and feed.slack into
@@ -211,11 +223,48 @@ func importFeedSources(dir string, f config.FeedConfig) {
 	log.Printf("feed: imported feed.sessions, feed.github and feed.slack into %s", store.Path)
 }
 
-// feedOffSources is the config's switched-off sources as feed sources.
-func feedOffSources(f config.FeedConfig) []domain.FeedSource {
-	var out []domain.FeedSource
-	for _, s := range f.OffSources() {
-		out = append(out, domain.FeedSource(s))
+// feedSubscriptions reads the subscription store for the manager: the
+// groups the aiman subscriptions narrow context.md to, and the subscriptions
+// whose events are not condensed. An unreadable store keeps the last good
+// answer.
+type feedSubscriptions struct {
+	store feedsources.Store
+	mu    sync.Mutex
+	last  feedsources.File
+	err   string
+}
+
+func (f *feedSubscriptions) load() feedsources.File {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	file, err := f.store.Load()
+	if err != nil {
+		if err.Error() != f.err {
+			f.err = err.Error()
+			log.Printf("feed: read subscriptions: %v", err)
+		}
+		return f.last
+	}
+	f.last, f.err = file, ""
+	return file
+}
+
+// groups is the union of the enabled aiman subscriptions' groups; empty is
+// every group.
+func (f *feedSubscriptions) groups() []string {
+	var out []string
+	for _, s := range f.load().Subscriptions {
+		if s.Kind != domain.FeedKindAiman || !s.Enabled {
+			continue
+		}
+		if len(s.Scope.Groups) == 0 {
+			return nil
+		}
+		for _, g := range s.Scope.Groups {
+			if !slices.Contains(out, g) {
+				out = append(out, g)
+			}
+		}
 	}
 	return out
 }
@@ -248,5 +297,101 @@ func feedPushOn(dir string) func(sub string) bool {
 			}
 		}
 		return false
+	}
+}
+
+// condenseOff names the subscriptions with condense off.
+func (f *feedSubscriptions) condenseOff() map[string]bool {
+	off := map[string]bool{}
+	for _, s := range f.load().Subscriptions {
+		if !s.CondenseOn() {
+			off[s.ID] = true
+		}
+	}
+	return off
+}
+
+// lazyInsights is feed.InsightStore over feed.db: Put through an
+// InsightWriter opened on first use (the collector creates the file), Current
+// through the shared reader.
+type lazyInsights struct {
+	path string
+	db   *lazyFeedDB
+	mu   sync.Mutex
+	w    *feeddb.InsightWriter
+}
+
+func (l *lazyInsights) writer() (*feeddb.InsightWriter, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.w != nil {
+		return l.w, nil
+	}
+	w, err := feeddb.OpenInsightWriter(l.path)
+	if err != nil {
+		return nil, err
+	}
+	l.w = w
+	return w, nil
+}
+
+func (l *lazyInsights) Close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.w != nil {
+		_ = l.w.Close()
+	}
+}
+
+func (l *lazyInsights) Put(ctx context.Context, in domain.FeedInsight) (domain.FeedInsight, error) {
+	w, err := l.writer()
+	if err != nil {
+		return in, err
+	}
+	return w.Put(ctx, in)
+}
+
+// insightQueryMax is feeddb's largest Insights page.
+const insightQueryMax = 200
+
+func (l *lazyInsights) Current(ctx context.Context, topics []string) ([]domain.FeedInsight, error) {
+	rd, err := l.db.handle()
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.FeedInsight
+	for chunk := range slices.Chunk(topics, insightQueryMax) {
+		got, err := rd.Insights(ctx, feeddb.InsightQuery{Topics: chunk, Limit: insightQueryMax})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+	}
+	return out, nil
+}
+
+// prune deletes insights older than retention once an hour until ctx ends.
+func (l *lazyInsights) prune(ctx context.Context, retention time.Duration) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		w, err := l.writer()
+		if errors.Is(err, feeddb.ErrNoDatabase) {
+			continue
+		}
+		if err != nil {
+			log.Printf("feed: prune insights: %v", err)
+			continue
+		}
+		if n, err := w.PruneInsights(ctx, time.Now().Add(-retention)); err != nil {
+			log.Printf("feed: prune insights: %v", err)
+		} else if n > 0 {
+			log.Printf("feed: pruned %d insights older than %s", n, retention)
+		}
 	}
 }
