@@ -186,6 +186,7 @@ const (
 	viewStateFeed               // the Feed page (F): digest, batches
 	viewStateFeedSettings       // Admin Menu → Feed
 	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
+	viewStateShare              // `>` on a session: send a secret or file, list the inbox
 )
 
 type mainTab int
@@ -374,6 +375,7 @@ type Model struct {
 	agentAPICursor   int                            // selected remote on the Agent API settings page
 	agentAPIProbing  map[string]bool                // host → probe SSH call in flight
 	localModels      *localModelsView               // "Local models on <host>" page state
+	share            *shareView                     // share menu of the selected session
 	artifactDefaults *artifactDefaultsView          // "Artifact sharing on <host>" page state
 	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
 	overview         *overviewView                  // Overview page state
@@ -907,6 +909,7 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 			key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "rename session or group")),
 			key.NewBinding(key.WithKeys("g"), key.WithHelp("g", "assign session group")),
 			key.NewBinding(key.WithKeys("*"), key.WithHelp("*", "pin / unpin session")),
+			key.NewBinding(key.WithKeys(">"), key.WithHelp(">", "share a secret or file")),
 			key.NewBinding(key.WithKeys("enter", " ", "space"), key.WithHelp("enter", "collapse/expand group")),
 			key.NewBinding(key.WithKeys("ctrl+r", "s"), key.WithHelp("s", "resume / restart (auto agent)")),
 			key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "switch agent")),
@@ -3178,7 +3181,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applySessionCreateMsg(msg, cmds)
 	case daemonProbeMsg, serviceOpMsg, rtkInstallMsg, agentsStatusMsg, agentsUpdateMsg, agentsPollMsg, agentsMoveMsg, localModelsMsg, artifactDefaultsMsg,
 		gatewayPairMsg, gatewayPairTickMsg, githubReleaseMsg, githubReleaseDueMsg, resourcesMsg, resourcesTickMsg,
-		sessionIdentitySyncMsg, overviewMsg, overviewStartedMsg, overviewStatusMsg,
+		sessionIdentitySyncMsg, shareListMsg, shareDoneMsg, shareTickMsg, overviewMsg, overviewStartedMsg, overviewStatusMsg,
 		feedReadMsg, feedPageMsg,
 		selfUpdateStageMsg, selfUpdateStepMsg:
 		return m.routeRemoteServiceMsg(msg)
@@ -3278,7 +3281,7 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults:
+	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
 
@@ -3721,7 +3724,7 @@ func (m *Model) renderView() string {
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults:
+	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		return m.renderHostPage()
 
 	case viewStateSnapshotBrowser:
@@ -5105,12 +5108,8 @@ func (m *Model) handleNavigationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.state = viewStateRenameSession
 		return m, m.genericInput.Init(), true
 	}
-	if msg.String() == "*" && m.currentTab == tabSessions {
-		it, ok := m.selectedSessionItem()
-		if !ok {
-			return m, nil, true
-		}
-		return m, m.toggleSessionPin(it.session.ID), true
+	if sessionRowKey(msg.String()) && m.currentTab == tabSessions {
+		return m, m.sessionRowAction(msg.String()), true
 	}
 	if msg.String() == "g" {
 		it, ok := m.selectedSessionItem()

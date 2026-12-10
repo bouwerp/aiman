@@ -56,6 +56,9 @@ type ManagerOptions struct {
 	Insights InsightStore
 	// Gate answers false while the host is under pressure; nil is open.
 	Gate func() bool
+	// Exact returns the values serve masks in every batch file; nil masks
+	// none beyond what the collector redacted.
+	Exact func() []string
 	// OnBatch reports a batch change (hub event).
 	OnBatch func(domain.FeedBatch)
 	// OnInsights reports that a batch stored n > 0 insights (hub event).
@@ -317,6 +320,9 @@ func (m *Manager) input(ctx context.Context, b domain.FeedBatch, raw []domain.Fe
 		threads[e.ThreadKey] = earlier
 	}
 	in := BatchInput{Batch: b, Events: folded, Threads: threads, Nonce: newNonce(), Now: m.o.Now()}
+	if m.o.Exact != nil {
+		in.Exact = append([]string{}, m.o.Exact()...)
+	}
 	var err error
 	if m.o.Context != nil {
 		if in.Context, err = m.o.Context(ctx); err != nil {

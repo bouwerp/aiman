@@ -170,6 +170,7 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 			return srv.FeedContext(ctx, subs.groups())
 		},
 		Gate:        srv.PressureOpen,
+		Exact:       srv.ExactRedactions,
 		CondenseOff: subs.condenseOff,
 		Insights:    insights,
 		OnBatch:     srv.FeedBatchChanged,

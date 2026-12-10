@@ -28,6 +28,7 @@ var (
 		"feed.status", "feed.batches", "feed.events",
 		"local_models.list",
 		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
+		"secret.list", "file.list", "file.get",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
 	// todo.mirror is left out: it stands for the agent's own task list, which
@@ -45,6 +46,7 @@ var (
 		"todo.ensure_done", "todo.mark_met", "todo.gate",
 		"todo.approve_design", "todo.approve_review",
 		"ci.watch",
+		"file.delete",
 		"push.register", "push.unregister",
 	}
 	// deviceDestructiveMethods kill terminals, drop sessions, post to GitHub,
@@ -71,6 +73,7 @@ var (
 		"overview.run",
 		"host.update", "host.restart", "host.logs",
 		"gateway.restart_serve",
+		"secret.set", "secret.delete",
 		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",
 		"google.auth_start", "google.logout",
 	}

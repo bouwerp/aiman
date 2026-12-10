@@ -111,13 +111,13 @@ func TestConfineOutputPath(t *testing.T) {
 func TestProcessOutputWindow(t *testing.T) {
 	data := make([]byte, ProcessOutputMaxBytes+10)
 	var o processOutputResult
-	o.fill(data, nil)
+	o.fill(data, nil, nil)
 	if o.Offset != 10 || !o.Truncated || len(o.Data) != ProcessOutputMaxBytes {
 		t.Fatalf("tail: %+v", o.Offset)
 	}
 	since := int64(len(data) + 5)
 	o = processOutputResult{}
-	o.fill(data, &since)
+	o.fill(data, &since, nil)
 	if o.Offset != int64(len(data)) || o.Truncated || o.Data != "" {
 		t.Fatalf("since past the end: offset %d truncated %v", o.Offset, o.Truncated)
 	}
