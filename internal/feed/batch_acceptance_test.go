@@ -71,18 +71,18 @@ func longestRun(s string, c byte) int {
 func TestWriteBatchDirFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "12")
 	in := feed.BatchInput{
-		Batch:     domain.FeedBatch{ID: 12, EventIDs: []int64{1, 2}, UpToEventID: 2, State: domain.FeedBatchState("running")},
-		Events:    []domain.FeedEvent{ev(1, func(e *domain.FeedEvent) { e.Enrichment = "enrich-1" }), ev(2, nil)},
-		Context:   []feed.SessionFacts{{ID: "s1", Name: "fix-login", Repo: "o/r", Todos: []string{"todo-a"}}},
-		Summaries: []string{"summary-one"},
-		Nonce:     batchNonce,
-		Now:       feedT0,
+		Batch:    domain.FeedBatch{ID: 12, EventIDs: []int64{1, 2}, UpToEventID: 2, State: domain.FeedBatchState("running")},
+		Events:   []domain.FeedEvent{ev(1, func(e *domain.FeedEvent) { e.Enrichment = "enrich-1" }), ev(2, nil)},
+		Context:  []feed.SessionFacts{{ID: "s1", Name: "fix-login", Repo: "o/r", Todos: []string{"todo-a"}}},
+		Insights: []domain.FeedInsight{{Topic: "issue:PROJ-1", Version: 3, Text: "insight-one", At: feedT0}},
+		Nonce:    batchNonce,
+		Now:      feedT0,
 	}
 	if err := feed.WriteBatchDir(dir, in); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"brief.md": "", "batch.md": "body-1", "context.md": "fix-login", "summaries.md": "summary-one",
+		"brief.md": "", "batch.md": "body-1", "context.md": "fix-login", "insights.md": "insight-one",
 	}
 	for name, needle := range want {
 		b, err := os.ReadFile(filepath.Join(dir, name))

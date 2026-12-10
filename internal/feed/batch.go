@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,13 +16,14 @@ import (
 
 // BatchInput is everything serve writes for one run.
 type BatchInput struct {
-	Batch     domain.FeedBatch
-	Events    []domain.FeedEvent            // the batch, after digest folding
-	Threads   map[string][]domain.FeedEvent // open threads: earlier events per thread key, at most 20, oldest first
-	Context   []SessionFacts
-	Summaries []string // last 3
-	Nonce     string
-	Now       time.Time
+	Batch   domain.FeedBatch
+	Events  []domain.FeedEvent            // the batch, after digest folding
+	Threads map[string][]domain.FeedEvent // open threads: earlier events per thread key, at most 20, oldest first
+	Context []SessionFacts
+	// Insights is the newest version of each topic a batch event names.
+	Insights []domain.FeedInsight
+	Nonce    string
+	Now      time.Time
 }
 
 // WriteBatchDir writes the four files of a run into dir.
@@ -35,8 +37,8 @@ func WriteBatchDir(dir string, in BatchInput) error {
 	files := []struct{ name, body string }{
 		{"brief.md", briefText},
 		{"batch.md", renderBatch(in)},
+		{"insights.md", renderInsights(in)},
 		{"context.md", renderContext(in)},
-		{"summaries.md", renderSummaries(in)},
 	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(dir, f.name), []byte(f.body), 0o600); err != nil {
@@ -102,7 +104,7 @@ func writeEvent(b *strings.Builder, nonce string, e domain.FeedEvent, h string, 
 	if e.Title != "" {
 		text = e.Title + "\n\n" + text
 	}
-	b.WriteString(fence(nonce, cutBytes(text, bodyMax)))
+	b.WriteString(fence(nonce, eventFacts(e)+cutBytes(text, bodyMax)))
 	if e.Enrichment != "" {
 		b.WriteString("\nEnrichment:\n\n")
 		b.WriteString(fence(nonce, cutBytes(e.Enrichment, maxEnrichmentB)))
@@ -112,7 +114,15 @@ func writeEvent(b *strings.Builder, nonce string, e domain.FeedEvent, h string, 
 
 func renderContext(in BatchInput) string {
 	var b strings.Builder
-	b.WriteString("# Work context\n\nThe operator's visible sessions.\n\n")
+	b.WriteString("# Work context\n\n## Groups\n\n")
+	groups := knownGroups(in.Context)
+	if len(groups) == 0 {
+		b.WriteString("none\n")
+	}
+	for _, g := range groups {
+		fmt.Fprintf(&b, "- %s\n", oneLine(g))
+	}
+	b.WriteString("\n# Sessions\n\nThe operator's visible sessions.\n\n")
 	if len(in.Context) == 0 {
 		b.WriteString("none\n")
 	}
@@ -131,18 +141,56 @@ func renderContext(in BatchInput) string {
 	return b.String()
 }
 
-func renderSummaries(in BatchInput) string {
+// eventFacts are the collector's fields that come from the source itself
+// (subscription, account, entities); they go inside the fence.
+func eventFacts(e domain.FeedEvent) string {
 	var b strings.Builder
-	b.WriteString("# Earlier batch summaries\n\n")
-	ss := in.Summaries
-	if len(ss) > maxSummaries {
-		ss = ss[len(ss)-maxSummaries:]
+	if e.Sub != "" {
+		fmt.Fprintf(&b, "sub: %s\n", oneLine(e.Sub))
 	}
-	if len(ss) == 0 {
-		b.WriteString("none\n")
+	if e.Account != "" {
+		fmt.Fprintf(&b, "account: %s\n", oneLine(e.Account))
 	}
-	for _, s := range ss {
-		fmt.Fprintf(&b, "- %s\n", oneLine(s))
+	if len(e.Entities) > 0 {
+		topics := make([]string, len(e.Entities))
+		for i, en := range e.Entities {
+			topics[i] = oneLine(en.Topic())
+		}
+		fmt.Fprintf(&b, "entities: %s\n", strings.Join(topics, ", "))
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+func renderInsights(in BatchInput) string {
+	var b strings.Builder
+	b.WriteString("# Current insights\n\nThe newest version of each topic a batch event names. A topic update replaces it.\n\n")
+	if len(in.Insights) == 0 {
+		b.WriteString("none\n")
+	}
+	ins := slices.Clone(in.Insights)
+	slices.SortFunc(ins, func(a, b domain.FeedInsight) int { return strings.Compare(a.Topic, b.Topic) })
+	for _, x := range ins {
+		fmt.Fprintf(&b, "### %s (v%d, %s)\n\n", oneLine(x.Topic), x.Version, x.At.UTC().Format(time.RFC3339))
+		if x.Group != "" {
+			fmt.Fprintf(&b, "- group: %s\n\n", oneLine(x.Group))
+		}
+		b.WriteString(fence(in.Nonce, x.Text))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// knownGroups are the groups of the context's sessions, sorted.
+func knownGroups(ss []SessionFacts) []string {
+	var out []string
+	for _, s := range ss {
+		if s.Group != "" && !slices.Contains(out, s.Group) {
+			out = append(out, s.Group)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

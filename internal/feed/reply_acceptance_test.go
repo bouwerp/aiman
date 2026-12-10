@@ -10,7 +10,7 @@ func TestParseReplyTakesTheLastObject(t *testing.T) {
 	stdout := "Thinking about it.\n" +
 		`{"summary":"draft one"}` + "\nOn reflection:\n```json\n" +
 		`{
-  "digest": [{"event": 812, "line": "deploy finished"}],
+  "topics": [{"topic": "repo:acme/api", "text": "deploy finished", "events": [812]}],
   "summary": "one question"
 }` + "\n```\nDone.\n"
 	r, err := feed.ParseReply(stdout)
@@ -20,8 +20,8 @@ func TestParseReplyTakesTheLastObject(t *testing.T) {
 	if r.Summary != "one question" {
 		t.Errorf("Summary = %q, want the last object's", r.Summary)
 	}
-	if len(r.Digest) != 1 || r.Digest[0].Event != 812 || r.Digest[0].Line != "deploy finished" {
-		t.Errorf("Digest = %+v", r.Digest)
+	if len(r.Topics) != 1 || r.Topics[0].Events[0] != 812 || r.Topics[0].Text != "deploy finished" {
+		t.Errorf("Topics = %+v", r.Topics)
 	}
 }
 

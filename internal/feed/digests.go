@@ -71,30 +71,8 @@ func digestLinesPath(dir string, batch int64) string {
 	return filepath.Join(dir, "digest", strconv.FormatInt(batch, 10)+".json")
 }
 
-// writeDigestLines keeps the agent's digest lines of one batch, by event id.
-func writeDigestLines(dir string, batch int64, lines []DigestLine) error {
-	if len(lines) == 0 {
-		return nil
-	}
-	m := map[int64]string{}
-	for _, l := range lines {
-		if t := cutBytes(oneLine(l.Line), digestMessageBytes); t != "" {
-			m[l.Event] = t
-		}
-	}
-	b, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	p := digestLinesPath(dir, batch)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(p, b, 0o600)
-}
-
-// ReadDigestLines reads a batch's digest lines by event id; none when the
-// batch has no file.
+// ReadDigestLines reads a batch's digest lines by event id from batches
+// condensed before insights; none when the batch has no file.
 func ReadDigestLines(dir string, batch int64) map[int64]string {
 	b, err := os.ReadFile(digestLinesPath(dir, batch))
 	if err != nil {
