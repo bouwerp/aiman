@@ -416,6 +416,10 @@ func runServe() error {
 	srv.SetAgentChoice(cfg.Agents, scanner.Installed)
 	srv.SetRepoLister(gitManager)
 	srv.SetRestartDeps(server.RestartDeps{Config: cfg, Engine: flow.SkillEngine, Ignorer: gitManager})
+	if home != "" {
+		// Revive on first use (attach, prompt, session.revive), never in bulk at start.
+		srv.SetReviveDeps(server.ReviveDeps{AimanDir: filepath.Join(home, config.DirName)})
+	}
 	srv.SetConsultDir(filepath.Join(dir, "consults"))
 	srv.SetInboxRoot(filepath.Join(dir, "inbox"))
 	srv.SetOverviewDir(filepath.Join(dir, "overviews"))

@@ -49,24 +49,18 @@ func (s *Server) handlePTYCreate(ctx context.Context, req Request) Response {
 	if refused, ok := s.refuseCreateOutOfScope(ctx, req, params.ID, params.ParentID); ok {
 		return refused
 	}
-	res := s.resourceOptions()
-	scope := s.scopeKey(ctx, params.ID)
-	info, err := s.pty.Create(ptyruntime.Spec{
+	info, err := s.pty.Create(s.ptySpec(ctx, ptyruntime.Spec{
 		ID:      params.ID,
 		Name:    params.Name,
 		Dir:     params.Dir,
 		Command: params.Command,
-		Env:     res.tmpEnv(scope, params.Env),
+		Env:     params.Env,
 		Cols:    params.Cols,
 		Rows:    params.Rows,
 
 		Role:     params.Role,
 		ParentID: params.ParentID,
-
-		AgentNice: int(s.agentNice.Load()),
-		ScopeKey:  scope,
-		Limits:    res.sessionLimits(scope),
-	})
+	}))
 	if err != nil {
 		return s.ptyErrResp(req.ID, err)
 	}
@@ -486,6 +480,10 @@ func (s *Server) handlePTYAttach(ctx context.Context, conn io.ReadWriter, req Re
 		writeResponse(conn, refused)
 		return
 	}
+	if failed := s.attachRevive(ctx, req, params.ID); failed != nil {
+		writeResponse(conn, *failed)
+		return
+	}
 	_, live, unsub, err := s.pty.Subscribe(params.ID)
 	if err != nil {
 		writeResponse(conn, s.ptyErrResp(req.ID, err))
@@ -792,4 +790,31 @@ func (s *Server) handlePTYAttachConn(ctx context.Context, conn net.Conn, line []
 	}
 	defer admitted()
 	s.handlePTYAttach(ctx, conn, req)
+}
+
+// dispatchPTY routes the plain pty.* methods; pty.attach takes over its
+// connection and is routed before dispatch.
+func (s *Server) dispatchPTY(ctx context.Context, req Request) Response {
+	switch req.Method {
+	case "pty.create":
+		return s.handlePTYCreate(ctx, req)
+	case "pty.list":
+		return s.handlePTYList(ctx, req)
+	case "pty.get":
+		return s.handlePTYGet(ctx, req)
+	case "pty.input":
+		return s.handlePTYInput(ctx, req)
+	case "pty.run":
+		return s.handlePTYRun(ctx, req)
+	case "pty.wait-output":
+		return s.handlePTYWaitOutput(ctx, req)
+	case "pty.capture":
+		return s.handlePTYCapture(ctx, req)
+	case "pty.resize":
+		return s.handlePTYResize(ctx, req)
+	case "pty.kill":
+		return s.handlePTYKill(ctx, req)
+	default: // pty.forget
+		return s.handlePTYForget(ctx, req)
+	}
 }

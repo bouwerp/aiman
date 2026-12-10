@@ -22,6 +22,10 @@ const (
 	EventUsageBudget      EventKind = "usage.budget"
 	EventSessionEnded     EventKind = "session.ended"
 	EventSessionRestarted EventKind = "session.restarted"
+	// EventSessionRevived: serve relaunched a session whose holder was gone,
+	// with its resume flag. Payload {reason, agent, resume_id_source, by},
+	// never the native id.
+	EventSessionRevived EventKind = "session.revived"
 	// EventPeerNote records a peer note on both the sending and the receiving
 	// session: ids, names and length, never the text. Untyped, so it reads as
 	// a plain string too.

@@ -71,7 +71,7 @@ func writeCLIError(code, msg string) {
 
 func runSession(args []string) error {
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "Usage: aiman session <list|get|children|create|rename|move|pin|unpin|forget|restart|terminate|prompt|wait|read|log|replay|report-agent-session|deepcode-watch> …\n")
+		fmt.Fprintf(os.Stderr, "Usage: aiman session <list|get|children|create|rename|move|pin|unpin|forget|restart|revive|terminate|prompt|wait|read|log|replay|report-agent-session|deepcode-watch> …\n")
 		fmt.Fprintf(os.Stderr, "Are you an AI? Run: aiman --skill\n")
 		return errUsage
 	}
@@ -213,6 +213,12 @@ func runSession(args []string) error {
 			params["effort"] = flags["effort"]
 		}
 		return callAndPrint(sock, "session.restart", params)
+	case "revive":
+		if len(args) < 2 {
+			writeCLIError(server.CodeInvalidParams, "session revive <target>")
+			return errUsage
+		}
+		return callAndPrint(sock, "session.revive", map[string]any{"session": args[1]})
 	case "terminate":
 		flags, rest := takeFlags(args[1:])
 		if len(rest) < 1 {
