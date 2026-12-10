@@ -34,6 +34,8 @@ var (
 // writes while it is nil.
 func (s *Server) EnableTodos(store todoStore, notes SteerStore) {
 	st := newSteerer(notes, s.target, s.hub.Publish, steerCoalesceWindow)
+	st.dir = s.steerDir
+	st.onHookDelivered = s.recordSteerHookDelivery
 	ctx, cancel := context.WithTimeout(context.Background(), steerOpTimeout)
 	defer cancel()
 	if err := st.Load(ctx); err != nil {

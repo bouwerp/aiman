@@ -53,6 +53,9 @@ type SessionEvent struct {
 	Queued *int `json:"queued,omitempty"`
 	// DeliveredAt is RFC3339Nano, set on steer once a message reached the agent.
 	DeliveredAt string `json:"delivered_at,omitempty"`
+	// Via says how a steer delivery reached the agent: pty (typed), hook or
+	// plugin (claimed by the agent's hook or plugin).
+	Via string `json:"via,omitempty"`
 	// Kind classifies a notify event.
 	Kind string `json:"kind,omitempty"`
 	// Subagent names the sub-agent whose transcript moved on transcript.

@@ -52,6 +52,8 @@ var rpcMethods = map[string]bool{
 	"todo.approve_design":   true,
 	"todo.approve_review":   true,
 	"steer.send":            true,
+	"steer.claim":           true,
+	"steer.ack":             true,
 	"handover.write":        true,
 	"handover.point":        true,
 	"usage.get":             true,
