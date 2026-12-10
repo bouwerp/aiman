@@ -155,7 +155,7 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		slack := upsertMatchedPreToolUseHook(root, slackGuardMatcher, slackGuardPath(home), SlackGuardMarker)
 		artifacts := upsertMatchedPreToolUseHook(root, artifactGuardMatcher, artifactGuardPath(home), ArtifactGuardMarker)
 		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
-		steer := toggleSteerHook(root, "PostToolUse", steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
+		steer := toggleSteerHook(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
 		status := false
 		if editStatusLine != nil {
 			status, statusErr = editStatusLine(home, root)
@@ -177,7 +177,7 @@ func ensureGrok(home, command, todoReporter string, opts Options) (InstallResult
 	}
 	root := claudeOwnedDoc(command)
 	upsertTodoHook(root, todoReporter, grokTodoMatcher)
-	toggleSteerHook(root, "PostToolUse", steerHookCommand(home, SteerVendorGrok), opts.SteerHooks)
+	toggleSteerHook(root, "PostToolUse", SteerVendorGrok, steerHookCommand(home, SteerVendorGrok), opts.SteerHooks)
 	return writeJSONFile(filepath.Join(home, ".grok", "hooks", "aiman.json"), root)
 }
 
@@ -200,7 +200,7 @@ func ensureCodex(home, command string, opts Options) (InstallResult, error) {
 		identity := upsertIdentityHooks(root, command)
 		compact := upsertCompactHook(root, command)
 		turns := upsertTurnHooks(root, command)
-		steer := toggleSteerHook(root, "PostToolUse", steerHookCommand(home, SteerVendorCodex), opts.SteerHooks)
+		steer := toggleSteerHook(root, "PostToolUse", SteerVendorCodex, steerHookCommand(home, SteerVendorCodex), opts.SteerHooks)
 		return identity || compact || turns || steer
 	})
 }
@@ -212,7 +212,7 @@ func ensureCopilot(home, command string, opts Options) (InstallResult, error) {
 	}
 	return upsertJSONFile(filepath.Join(dir, "settings.json"), func(root map[string]any) bool {
 		identity := upsertIdentityHooks(root, command)
-		steer := toggleSteerHook(root, "postToolUse", steerHookCommand(home, SteerVendorCopilot), opts.SteerHooks)
+		steer := toggleSteerHook(root, "postToolUse", SteerVendorCopilot, steerHookCommand(home, SteerVendorCopilot), opts.SteerHooks)
 		return identity || steer
 	})
 }
@@ -222,7 +222,7 @@ func ensureGemini(home, command string, opts Options) (InstallResult, error) {
 		return InstallResult{}, nil
 	}
 	root := claudeOwnedDoc(command)
-	toggleSteerHook(root, "PreInvocation", steerHookCommand(home, SteerVendorAgy), opts.SteerHooks)
+	toggleSteerHook(root, "PreInvocation", SteerVendorAgy, steerHookCommand(home, SteerVendorAgy), opts.SteerHooks)
 	return writeJSONFile(filepath.Join(home, ".gemini", "config", "hooks", "aiman.json"), root)
 }
 

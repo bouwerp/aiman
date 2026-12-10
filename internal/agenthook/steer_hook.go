@@ -20,6 +20,21 @@ const (
 	SteerVendorText    = "text"
 )
 
+// steerHookVendors are the agents whose hook channel was shown to put a hook's
+// context in front of the model (live check, piece S2). Copilot could not be
+// run on the check host and agy never fired its hook, so both stay off until
+// a check passes.
+var steerHookVendors = []string{SteerVendorClaude, SteerVendorCodex, SteerVendorGrok}
+
+func steerVendorEnabled(vendor string) bool {
+	for _, v := range steerHookVendors {
+		if v == vendor {
+			return true
+		}
+	}
+	return false
+}
+
 func steerHookPath(home string) string {
 	return filepath.Join(home, ".aiman", "hooks", SteerHookMarker)
 }
@@ -86,8 +101,8 @@ func SteerHookOutput(vendor, text string) ([]byte, error) {
 }
 
 // toggleSteerHook installs or removes the steer group under event.
-func toggleSteerHook(root map[string]any, event, command string, on bool) bool {
-	if on {
+func toggleSteerHook(root map[string]any, event, vendor, command string, on bool) bool {
+	if on && steerVendorEnabled(vendor) {
 		return upsertClaudeHook(root, event, command, "", SteerHookMarker)
 	}
 	return removeEventGroups(root, event, SteerHookMarker)
