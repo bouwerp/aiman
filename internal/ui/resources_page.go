@@ -53,13 +53,74 @@ type resSettings struct {
 		High int64 `json:"memory_high"`
 		Max  int64 `json:"memory_max"`
 	} `json:"user_slice"`
-	Warnings []string `json:"warnings"`
+	// Nested is the form serve sends: configured.session and
+	// configured.sessions_slice. Config structs on serve carry no json tags,
+	// so the keys may also come as Go field names.
+	Nested   resConfiguredNested `json:"-"`
+	Warnings []string            `json:"warnings"`
 	// Fields of a settings_set answer.
 	Applied    []string `json:"applied"`
 	Overridden []string `json:"overridden"`
 	OverHigh   []string `json:"over_high"`
 	Failed     []string `json:"failed"`
 	SliceError string   `json:"slice_error"`
+}
+
+type resConfiguredNested struct {
+	Session       resConfiguredSession `json:"session"`
+	SessionsSlice struct {
+		High  string `json:"memory_high"`
+		High2 string `json:"MemoryHigh"`
+	} `json:"sessions_slice"`
+}
+
+type resConfiguredSession struct {
+	High  string `json:"memory_high"`
+	High2 string `json:"MemoryHigh"`
+	Max   string `json:"memory_max"`
+	Max2  string `json:"MemoryMax"`
+	Swap  string `json:"memory_swap_max"`
+	Swap2 string `json:"MemorySwapMax"`
+}
+
+func firstText(vs ...string) string {
+	for _, v := range vs {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// UnmarshalJSON reads the flat and the nested form of "configured".
+func (r *resSettings) UnmarshalJSON(b []byte) error {
+	type plain resSettings
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	var n struct {
+		Configured resConfiguredNested `json:"configured"`
+	}
+	if err := json.Unmarshal(b, &n); err != nil {
+		// A flat "configured" object has no nested session: not an error.
+		n = struct {
+			Configured resConfiguredNested `json:"configured"`
+		}{}
+	}
+	*r = resSettings(p)
+	c := n.Configured.Session
+	r.Nested = n.Configured
+	if v := firstText(c.High, c.High2); v != "" {
+		r.Configured.High = v
+	}
+	if v := firstText(c.Max, c.Max2); v != "" {
+		r.Configured.Max = v
+	}
+	if v := firstText(c.Swap, c.Swap2); v != "" {
+		r.Configured.Swap = v
+	}
+	return nil
 }
 
 type resSession struct {
@@ -284,6 +345,9 @@ func (v *resourcesPageView) fieldValue(i int) string {
 			return v.settings.Configured.Swap
 		}
 		return resSizeText(v.settings.Session.Swap)
+	}
+	if sl := v.settings.Nested.SessionsSlice; firstText(sl.High, sl.High2) != "" {
+		return firstText(sl.High, sl.High2)
 	}
 	if v.settings.Slice.Derived {
 		return "derived"
