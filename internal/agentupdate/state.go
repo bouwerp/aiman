@@ -74,9 +74,35 @@ type State struct {
 	// for. A new latest version replaces the entry, so the set stays one
 	// key per agent.
 	Notified map[string]string `json:"notified,omitempty"`
-	// InstallFailed maps an agent that is not installed to the first log
-	// line of its last failed install.
-	InstallFailed map[string]string `json:"install_failed,omitempty"`
+	// InstallFailed maps an agent that is not installed to its last failed
+	// install.
+	InstallFailed map[string]InstallFailure `json:"install_failed,omitempty"`
+}
+
+// InstallFailure records failed installs of one agent. Count restarts at 1
+// when AimanVersion differs from the version that failed before.
+type InstallFailure struct {
+	// Reason is the first log line of the last failure.
+	Reason       string    `json:"reason"`
+	At           time.Time `json:"at"`
+	Count        int       `json:"count"`
+	AimanVersion string    `json:"aiman_version"`
+}
+
+// UnmarshalJSON reads the object form and the older bare reason string.
+func (f *InstallFailure) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*f = InstallFailure{Reason: s}
+		return nil
+	}
+	type plain InstallFailure
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*f = InstallFailure(p)
+	return nil
 }
 
 // NewState returns an empty state.

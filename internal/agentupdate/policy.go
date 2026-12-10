@@ -96,6 +96,11 @@ type Policy struct {
 	// Hold lists agents that are never updated automatically. Manual
 	// updates still run.
 	Hold []string
+	// Install lists the agents auto mode installs when they are missing.
+	Install []string
+	// InstallExplicit is true when the list was configured, as opposed to
+	// the default; notify mode only announces a missing agent then.
+	InstallExplicit bool
 }
 
 // NewPolicy parses the config values; empty mode and window take the defaults.

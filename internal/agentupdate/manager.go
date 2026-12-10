@@ -111,10 +111,23 @@ type Manager struct {
 	BaseCtx context.Context
 	Logf    func(format string, args ...any)
 	Now     func() time.Time
+	// Version is serve's release; install failures are counted per version.
+	Version string
+	// PressureOpen reports whether the host may start new work. Nil is open.
+	PressureOpen func() bool
+	// OnMissing runs once per agent in an explicit install list that is not
+	// installed, in notify mode. It re-arms when the agent is installed or
+	// leaves the list.
+	OnMissing func(agent string)
 
 	mu       sync.Mutex
 	state    *State
 	updating map[string]bool
+	// installs is the subset of updating that are installs.
+	installs map[string]bool
+	// missingNotified and skipLogged hold per-Manager once-only memory.
+	missingNotified map[string]bool
+	skipLogged      map[string]bool
 	// applyMu holds the gate check and the update together, so a session
 	// cannot start working between them unnoticed by another update.
 	applyMu sync.Mutex
@@ -180,6 +193,23 @@ func (m *Manager) Updating() int {
 	defer m.mu.Unlock()
 	n := 0
 	for _, on := range m.updating {
+		if on {
+			n++
+		}
+	}
+	return n
+}
+
+// InstallsRunning counts agent installs that are running. A nil Manager has
+// none.
+func (m *Manager) InstallsRunning() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, on := range m.installs {
 		if on {
 			n++
 		}
@@ -253,6 +283,9 @@ func (m *Manager) refresh(ctx context.Context) []AgentState {
 			probed[agent] = missingAfterUpdate(old, m.now())
 		}
 	}
+	for agent := range probed {
+		delete(st.InstallFailed, agent)
+	}
 	st.Agents = probed
 	st.CheckedAt = m.now().UTC()
 	var fresh []AgentState
@@ -314,7 +347,7 @@ func (m *Manager) Status(ctx context.Context, refresh bool) ([]AgentStatus, erro
 		}
 		a, ok := st.Agents[e.Agent]
 		if !ok {
-			out = append(out, AgentStatus{AgentState: AgentState{Agent: e.Agent}, Status: StatusNotInstalled, Reason: st.InstallFailed[e.Agent], Held: m.Policy.Held(e.Agent)})
+			out = append(out, AgentStatus{AgentState: AgentState{Agent: e.Agent}, Status: StatusNotInstalled, Reason: st.InstallFailed[e.Agent].Reason, Held: m.Policy.Held(e.Agent)})
 			continue
 		}
 		row := AgentStatus{AgentState: a, Held: m.Policy.Held(e.Agent)}
@@ -553,6 +586,8 @@ func (m *Manager) Sweep(ctx context.Context) {
 	}
 	m.ensureProbed(ctx, true)
 	m.ApplyDue(ctx)
+	m.InstallDue(ctx)
+	m.notifyMissing()
 }
 
 // ApplyDue applies, one at a time, every outdated agent that auto mode may
@@ -621,6 +656,7 @@ func (m *Manager) Run(ctx context.Context) {
 			probe.Reset(every)
 		case <-applyC:
 			m.ApplyDue(ctx)
+			m.InstallDue(ctx)
 		}
 	}
 }

@@ -23,6 +23,9 @@ type agentUpdateDeps struct {
 	Logf        func(format string, args ...any)
 	// Home is where agents.move_prefix puts the user npm prefix.
 	Home string
+	// Version is serve's release; PressureOpen is serve's pressure gate.
+	Version      string
+	PressureOpen func() bool
 }
 
 // newAgentUpdates builds the manager for agents.update. State lives in
@@ -44,6 +47,8 @@ func newAgentUpdates(cfg config.AgentUpdateConfig, dir string, deps agentUpdateD
 		}
 		pol, _ = agentupdate.NewPolicy(string(mode), "", cfg.Hold)
 	}
+	pol.Install = cfg.InstallOrDefault()
+	pol.InstallExplicit = cfg.Install != nil
 	m := &agentupdate.Manager{
 		Prober:          &agentupdate.Prober{Exec: deps.Exec, HTTP: deps.HTTP},
 		Runner:          agentupdate.NewRunner(deps.Exec, filepath.Join(dir, "logs", "agent-updates.log")),
@@ -53,6 +58,8 @@ func newAgentUpdates(cfg config.AgentUpdateConfig, dir string, deps agentUpdateD
 		FirstProbeDelay: agentupdate.DefaultFirstProbeDelay,
 		Logf:            logf,
 		Home:            deps.Home,
+		Version:         deps.Version,
+		PressureOpen:    deps.PressureOpen,
 	}
 	if deps.EnsureHooks != nil {
 		m.AfterUpdate = func(string) { deps.EnsureHooks() }
@@ -80,6 +87,9 @@ func wireAgentUpdateNotify(ctx context.Context, m *agentupdate.Manager, n agentN
 			return
 		}
 		emit(a.Agent, agentNewVersionText(a, host))
+	}
+	m.OnMissing = func(agent string) {
+		emit(agent, fmt.Sprintf("%s is not installed on %s (press i on Agents)", agent, host))
 	}
 	m.OnApplied = func(a agentupdate.Applied) {
 		switch {
@@ -160,4 +170,10 @@ func agentPATH(home string) string {
 	}
 	dirs = append(dirs, "/usr/local/bin")
 	return strings.Trim(strings.Join(dirs, ":"), ":")
+}
+
+// hostLongCalls is the host update gate's first busy counter, the only one
+// that survives MaxDefer: long calls in flight plus running agent installs.
+func hostLongCalls(inflight func() int, m *agentupdate.Manager) func() int {
+	return func() int { return inflight() + m.InstallsRunning() }
 }
