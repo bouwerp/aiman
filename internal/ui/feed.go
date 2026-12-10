@@ -187,15 +187,6 @@ func (m *Model) feedEventFetch(host string) tea.Cmd {
 	return cmd
 }
 
-// feedFocusFetch rereads every host with a feed, in the foreground.
-func (m *Model) feedFocusFetch() tea.Cmd {
-	var cmds []tea.Cmd
-	for _, host := range m.feedHosts() {
-		cmds = append(cmds, m.feedReadCmd(host, true))
-	}
-	return tea.Batch(cmds...)
-}
-
 // feedHosts are the hosts whose feed is on, sorted.
 func (m *Model) feedHosts() []string {
 	var hosts []string
@@ -236,21 +227,6 @@ func (m *Model) routeFeedMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.drainPending()
 	}
 	return m, nil
-}
-
-// feedLastBatch is the newest last batch any host reports.
-func (m *Model) feedLastBatch() *domain.FeedBatch {
-	var last *domain.FeedBatch
-	for _, host := range m.feedHosts() {
-		b := m.feed[host].status.LastBatch
-		if b == nil {
-			continue
-		}
-		if last == nil || feedBatchTime(*b).After(feedBatchTime(*last)) {
-			last = b
-		}
-	}
-	return last
 }
 
 func feedBatchTime(b domain.FeedBatch) time.Time {
