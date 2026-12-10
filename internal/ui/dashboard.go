@@ -3288,11 +3288,7 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
-	case viewStateResources:
-		model, cmd := m.handleResourcesUpdate(msg)
-		return model, cmd, true
-
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
+	case viewStateResources, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
 
@@ -3735,10 +3731,7 @@ func (m *Model) renderView() string {
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
 
-	case viewStateResources:
-		return m.renderResourcesView()
-
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
+	case viewStateResources, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		return m.renderHostPage()
 
 	case viewStateSnapshotBrowser:

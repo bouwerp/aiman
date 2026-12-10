@@ -151,12 +151,11 @@ type resourcesPageView struct {
 	editing int
 	input   string
 	// sessEdit is the session row open for L: its high then max.
-	sessEdit  bool
-	sessStep  int
-	sessHigh  string
-	overMax   []resOverMax
-	lastSave  map[string]any
-	lastForce bool
+	sessEdit bool
+	sessStep int
+	sessHigh string
+	overMax  []resOverMax
+	lastSave map[string]any
 }
 
 type resPageReadMsg struct {
