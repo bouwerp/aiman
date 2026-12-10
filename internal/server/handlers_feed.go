@@ -6,20 +6,38 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/feed"
 	"github.com/bouwerp/aiman/internal/feeddb"
+	"github.com/bouwerp/aiman/internal/feedsources"
 	"github.com/bouwerp/aiman/internal/infra/sqlite"
 )
 
 // FeedEvents is feed.db as the feed RPCs read it: the manager's reader plus
-// the collector's health. Every method answers feeddb.ErrNoDatabase while
-// the collector has not created the file.
+// the browser's reads (*feeddb.Reader has every method). Every method
+// answers feeddb.ErrNoDatabase while the collector has not created the file.
 type FeedEvents interface {
 	feed.EventReader
 	Health(ctx context.Context) ([]feeddb.Health, error)
+	Search(ctx context.Context, q feeddb.SearchQuery) ([]feeddb.SearchHit, bool, error)
+	Event(ctx context.Context, id int64) (domain.FeedEvent, error)
+	Document(ctx context.Context, eventID int64, offset, limit int) (feeddb.Document, error)
+	ByEntity(ctx context.Context, e domain.FeedEntity, beforeID int64, limit int) ([]domain.FeedEvent, error)
+	Counts(ctx context.Context, since time.Time) (map[string]feeddb.SubCount, error)
+	Requests(ctx context.Context, sub string) ([]feeddb.Request, error)
+	Insights(ctx context.Context, q feeddb.InsightQuery) ([]domain.FeedInsight, error)
+}
+
+// FeedAccount is one account a subscription may name: a host AWS profile
+// (kind aws), the JIRA sites, the gh host, and so on. Detail is shown, never
+// a credential.
+type FeedAccount struct {
+	Kind   domain.FeedSource `json:"kind"`
+	Name   string            `json:"name"`
+	Detail string            `json:"detail,omitempty"`
 }
 
 // FeedDeps is what the feed.* RPCs need. With Enabled false they answer
@@ -28,6 +46,11 @@ type FeedDeps struct {
 	Enabled bool
 	Store   feed.Store
 	Events  FeedEvents
+	// Sources is the subscription store (feed.sources and feed.source_*).
+	Sources feedsources.Store
+	// Accounts lists the accounts feed.sources shows and feed.source_add
+	// checks; nil skips the check.
+	Accounts func(ctx context.Context) ([]FeedAccount, error)
 	// Dir is the manager's directory (digest lines live under it).
 	Dir string
 	// Settings is the feed config block as serve read it.
@@ -90,11 +113,24 @@ func (s *Server) dispatchFeed(ctx context.Context, req Request) Response {
 	if d == nil || !d.Enabled || d.Store == nil {
 		return errResp(req.ID, CodeUnavailable, "the feed is off on this host (feed.enabled)")
 	}
+	if strings.HasPrefix(req.Method, "feed.source_") {
+		return s.dispatchFeedSources(ctx, req, d)
+	}
 	switch req.Method {
 	case "feed.batches":
 		return handleFeedBatches(ctx, req, d)
 	case "feed.events":
 		return handleFeedEvents(ctx, req, d)
+	case "feed.search":
+		return handleFeedSearch(ctx, req, d)
+	case "feed.event":
+		return handleFeedEvent(ctx, req, d)
+	case "feed.insights":
+		return handleFeedInsights(ctx, req, d)
+	case "feed.intel":
+		return s.handleFeedIntel(ctx, req, d)
+	case "feed.sources":
+		return handleFeedSources(ctx, req, d)
 	default:
 		return errResp(req.ID, CodeInvalidParams, "unknown method "+req.Method)
 	}

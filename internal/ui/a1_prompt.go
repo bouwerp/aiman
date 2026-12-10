@@ -22,6 +22,7 @@ const (
 	focusList a1Focus = iota
 	focusPrompt
 	focusTodos
+	focusFeed
 )
 
 // applyTrackedSessionMsg handles a to-do load, a failed to-do write, a reply,
@@ -154,7 +155,7 @@ func (m *Model) forwardWhileReplying(msg tea.Msg, cmds []tea.Cmd) (tea.Model, te
 // ctrl+c is not consumed: it still quits. A to-do focus whose session row is
 // gone drops the key instead of editing the list.
 func (m *Model) handleFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
-	if msg.String() == "ctrl+c" || (m.focus != focusPrompt && m.focus != focusTodos) {
+	if msg.String() == "ctrl+c" || (m.focus != focusPrompt && m.focus != focusTodos && m.focus != focusFeed) {
 		return m, nil, false
 	}
 	m.exitFocusIfSessionGone()
@@ -164,6 +165,9 @@ func (m *Model) handleFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		return model, cmd, true
 	case focusTodos:
 		model, cmd := m.handleTodoKey(msg)
+		return model, cmd, true
+	case focusFeed:
+		model, cmd := m.handleFeedKey(msg)
 		return model, cmd, true
 	default:
 		return m, nil, true
@@ -409,6 +413,8 @@ func hintFor(focus a1Focus) string {
 	switch focus {
 	case focusPrompt:
 		return "enter send · esc back"
+	case focusFeed:
+		return "j/k move · enter open the topic · esc back"
 	case focusTodos:
 		return "a add · e edit · space done · s start · d drop · x delete · J/K move · v expand · esc back"
 	default:
@@ -421,7 +427,7 @@ func hintFor(focus a1Focus) string {
 const a1Chrome = 4
 
 func (m *Model) sessionChrome() int {
-	rows := a1Chrome
+	rows := a1Chrome + m.feedPanelHeight()
 	if m.helpWraps() {
 		return rows + 1
 	}

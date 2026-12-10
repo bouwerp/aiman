@@ -18,26 +18,16 @@ type feedSetting struct {
 	key, def, meaning string
 }
 
-// feedSettings are the keys of the feed block (docs/designs/event-feed.md
-// Settings), in the page's order.
+// feedSettings are the keys of the feed block the page edits (intel-feed
+// spec §11.3), in the page's order. Subscriptions are the Feed page's
+// Sources tab, not config.
 var feedSettings = []feedSetting{
 	{"enabled", "false", "turn the feed on (serve's manager and the aiman-feed unit)"},
 	{"interval", "5m", "how often a batch can run, 1m to 60m"},
-	{"urgent_gap", "1m", "shortest gap before an urgent event starts a batch; 0 is off"},
-	{"daily_batches", "150", "cap on runs per day; 0 is no cap"},
 	{"tier", "smart", "tier the batch agent is picked from (smart or worker)"},
-	{"agent", "", "a named agent instead of the tier"},
-	{"model", "", "the named agent's model"},
-	{"run_timeout", "5m", "limit for one run"},
-	{"sessions.enabled", "true", "read aiman sessions (waiting input, CI, ended, errors)"},
-	{"github.enabled", "true", "read GitHub notifications"},
-	{"slack.enabled", "true", "read Slack (needs a Slack login on the host)"},
-	{"slack.exclude", "none", "channel ids never read, comma separated"},
-	{"slack.calls_per_minute", "40", "budget of Slack history and replies calls"},
-	{"slack.bots", "none", "bot ids whose messages count as events"},
-	{"github.repos", "none", "repositories for PR and push events"},
-	{"sessions.groups", "all", "groups whose root sessions count"},
 	{"retention", "30d", "how long events are kept"},
+	{"insight_retention", "365d", "how long condensed insights are kept"},
+	{"push", "true", "push insights into the sessions they name"},
 }
 
 // applyFeedSetting sets one feed key from the page's text. An empty value
@@ -46,20 +36,15 @@ var feedSettings = []feedSetting{
 func applyFeedSetting(f *config.FeedConfig, key, value string) error {
 	v := strings.TrimSpace(value)
 	switch key {
-	case "enabled", "sessions.enabled", "github.enabled", "slack.enabled":
+	case "enabled", "push":
 		p, err := parseFeedSwitch(key, v)
 		if err != nil {
 			return err
 		}
-		switch key {
-		case "enabled":
+		if key == "enabled" {
 			f.Enabled = p
-		case "sessions.enabled":
-			f.Sessions.Enabled = p
-		case "github.enabled":
-			f.GitHub.Enabled = p
-		default:
-			f.Slack.Enabled = p
+		} else {
+			f.Push.Enabled = p
 		}
 	case "interval":
 		if v != "" {
@@ -69,54 +54,22 @@ func applyFeedSetting(f *config.FeedConfig, key, value string) error {
 			}
 		}
 		f.Interval = v
-	case "urgent_gap":
-		if v != "" {
-			if d, ok := parseFeedSettingDuration(v); !ok || d < 0 {
-				return fmt.Errorf("urgent_gap %q: want a duration, or 0 for off", v)
-			}
-		}
-		f.UrgentGap = v
-	case "run_timeout", "retention":
+	case "retention", "insight_retention":
 		if v != "" {
 			if d, ok := parseFeedSettingDuration(v); !ok || d <= 0 {
-				return fmt.Errorf("%s %q: want a positive duration such as 5m, 24h or 30d", key, v)
+				return fmt.Errorf("%s %q: want a positive duration such as 24h or 30d", key, v)
 			}
 		}
-		switch key {
-		case "run_timeout":
-			f.RunTimeout = v
-		default:
+		if key == "retention" {
 			f.Retention = v
+		} else {
+			f.InsightRetention = v
 		}
-	case "daily_batches":
-		n, err := parseFeedInt(key, v, 0)
-		if err != nil {
-			return err
-		}
-		f.DailyBatches = n
-	case "slack.calls_per_minute":
-		n, err := parseFeedInt(key, v, 1)
-		if err != nil {
-			return err
-		}
-		f.Slack.CallsPerMinute = n
 	case "tier":
 		if v != "" && !config.ValidTier(v) {
 			return fmt.Errorf("tier %q: want %s or %s", v, config.TierSmart, config.TierWorker)
 		}
 		f.Tier = v
-	case "agent":
-		f.Agent = v
-	case "model":
-		f.Model = v
-	case "slack.exclude":
-		f.Slack.Exclude = splitFeedList(v)
-	case "slack.bots":
-		f.Slack.Bots = splitFeedList(v)
-	case "github.repos":
-		f.GitHub.Repos = splitFeedList(v)
-	case "sessions.groups":
-		f.Sessions.Groups = splitFeedList(v)
 	default:
 		return fmt.Errorf("unknown feed setting %q", key)
 	}
@@ -125,47 +78,19 @@ func applyFeedSetting(f *config.FeedConfig, key, value string) error {
 
 // feedSettingValue is the key's stored text, "" when unset.
 func feedSettingValue(f config.FeedConfig, key string) string {
-	intText := func(p *int) string {
-		if p == nil {
-			return ""
-		}
-		return strconv.Itoa(*p)
-	}
 	switch key {
 	case "enabled":
 		return boolText(f.Enabled)
-	case "sessions.enabled":
-		return boolText(f.Sessions.Enabled)
-	case "github.enabled":
-		return boolText(f.GitHub.Enabled)
-	case "slack.enabled":
-		return boolText(f.Slack.Enabled)
+	case "push":
+		return boolText(f.Push.Enabled)
 	case "interval":
 		return f.Interval
-	case "urgent_gap":
-		return f.UrgentGap
-	case "daily_batches":
-		return intText(f.DailyBatches)
 	case "tier":
 		return f.Tier
-	case "agent":
-		return f.Agent
-	case "model":
-		return f.Model
-	case "run_timeout":
-		return f.RunTimeout
-	case "slack.exclude":
-		return strings.Join(f.Slack.Exclude, ", ")
-	case "slack.calls_per_minute":
-		return intText(f.Slack.CallsPerMinute)
-	case "slack.bots":
-		return strings.Join(f.Slack.Bots, ", ")
-	case "github.repos":
-		return strings.Join(f.GitHub.Repos, ", ")
-	case "sessions.groups":
-		return strings.Join(f.Sessions.Groups, ", ")
 	case "retention":
 		return f.Retention
+	case "insight_retention":
+		return f.InsightRetention
 	}
 	return ""
 }
@@ -194,17 +119,6 @@ func parseFeedSwitch(key, v string) (*bool, error) {
 	return &b, nil
 }
 
-func parseFeedInt(key, v string, lo int) (*int, error) {
-	if v == "" {
-		return nil, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < lo {
-		return nil, fmt.Errorf("%s %q: want a whole number from %d", key, v, lo)
-	}
-	return &n, nil
-}
-
 // parseFeedSettingDuration reads a Go duration, "<n>d" or "0", as the
 // config accessors do.
 func parseFeedSettingDuration(v string) (time.Duration, bool) {
@@ -220,16 +134,6 @@ func parseFeedSettingDuration(v string) (time.Duration, bool) {
 	}
 	d, err := time.ParseDuration(v)
 	return d, err == nil
-}
-
-func splitFeedList(v string) []string {
-	var out []string
-	for _, p := range strings.Split(v, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // feedSettingsView is Admin Menu → Feed: one tab per remote for its status,

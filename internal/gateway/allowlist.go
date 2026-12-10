@@ -26,6 +26,7 @@ var (
 		"aws.status", "aws.login_status", "aws.log", "aws.setup_script", "aws.mint_spec",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.batches", "feed.events",
+		"feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources",
 		"local_models.list",
 		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 		"secret.list", "file.list", "file.get",
@@ -35,7 +36,9 @@ var (
 	// a phone does not have. session.terminate stops an agent, but any paired
 	// phone may call it: the app confirms, and it refuses work it would lose
 	// without an explicit discard. todo.update and todo.remove on a gate item
-	// also need allow_destructive (gate_todo.go). todo.approve_design and
+	// also need allow_destructive (gate_todo.go). feed.source_set is here for
+	// pausing; any other field needs allow_destructive (gate_feed_sources.go).
+	// todo.approve_design and
 	// todo.approve_review stay here because serve accepts them only from the
 	// list's own session, and a device has no caller.
 	deviceWriteMethods = []string{
@@ -47,6 +50,7 @@ var (
 		"todo.approve_design", "todo.approve_review",
 		"ci.watch",
 		"file.delete",
+		"feed.source_set",
 		"push.register", "push.unregister",
 	}
 	// deviceDestructiveMethods kill terminals, drop sessions, post to GitHub,
@@ -60,7 +64,9 @@ var (
 	// sign-in code and the other ends a profile's console session.
 	// aws.credentials_put is here because it replaces a profile's host
 	// credentials. google.auth_start and google.logout are here because they
-	// replace or remove the host's Google login.
+	// replace or remove the host's Google login. The feed.source_* writes are
+	// here because they change what the host reads from other systems and
+	// delete stored events.
 	// host.update, host.restart and gateway.restart_serve are here because they
 	// restart daemons. host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
@@ -76,6 +82,8 @@ var (
 		"secret.set", "secret.delete",
 		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",
 		"google.auth_start", "google.logout",
+		"feed.source_add", "feed.source_remove", "feed.source_test", "feed.source_backfill",
+		"feed.source_purge", "feed.source_dryrun",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.
 	gatewayMethods = []string{"push.register", "push.unregister", "gateway.restart_serve"}
