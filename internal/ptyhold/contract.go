@@ -105,6 +105,9 @@ type Meta struct {
 	// Role and ParentID are copied from the Spec.
 	Role     string `json:"role,omitempty"`
 	ParentID string `json:"parent_id,omitempty"`
+	// BootID is the kernel boot id the holder started in; a different one
+	// means the host rebooted and PID is stale.
+	BootID string `json:"boot_id,omitempty"`
 }
 
 // Activity is the holder's rolling view of a live session, refreshed as output
