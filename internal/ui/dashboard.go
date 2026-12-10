@@ -5204,12 +5204,9 @@ func (m *Model) handleSessionActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool
 				return m, m.legacyTmuxToast(s), true
 			}
 			mgr := ssh.NewManager(ssh.Config{Host: remote.Host, User: remote.User, Root: remote.Root})
-			// A serve restart on the remote kills PTY processes but not the
-			// conversations. Revive with the agent's native resume flag so
-			// attach picks the conversation back up.
-			reviveCtx, reviveCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			revived, rerr := usecase.ReviveIfNeeded(reviveCtx, mgr, &s, usecase.ReviveOptions{NoUpdateGuard: !m.cfg.AgentUpdateGuards()})
-			reviveCancel()
+			// Serve revives a dead holder with the agent's native resume
+			// flag; an old serve falls back to the laptop revive.
+			revived, rerr := reviveForAttach(remote, &s, usecase.ReviveOptions{NoUpdateGuard: !m.cfg.AgentUpdateGuards()})
 			if rerr != nil {
 				m.showSessionActionError(fmt.Sprintf("Cannot attach: %v (use 's' to restart the session instead)", rerr))
 				return m, nil, true
