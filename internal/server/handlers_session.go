@@ -71,6 +71,10 @@ type SessionInfo struct {
 	StateMessage     string `json:"state_message,omitempty"`
 	StateSource      string `json:"state_source,omitempty"`
 	Ended            bool   `json:"ended,omitempty"`
+	// Terminal is "running" while the session's holder runs and "exited"
+	// once it is gone (the agent exited, or the host rebooted); a revive
+	// starts it again.
+	Terminal string `json:"terminal,omitempty"`
 	// Unprotected means before_pr is on but the agent has no pre-tool hook
 	// to block gh pr create, so the gate is advisory only.
 	Unprotected bool `json:"unprotected,omitempty"`
@@ -170,6 +174,12 @@ func (s *Server) decorateState(ctx context.Context, info *SessionInfo, sess doma
 	live := s.liveSession(ctx, sess)
 	info.Title = live.AgentTitle
 	info.Ended = live.AgentEnded
+	if s.pty != nil && !live.IsLegacyTmux() {
+		info.Terminal = string(ptyruntime.StatusExited)
+		if s.ptyRunning(live.ID) {
+			info.Terminal = string(ptyruntime.StatusRunning)
+		}
+	}
 	info.Unprotected = s.verifier != nil && s.verifier.BeforePR() && live.ReviewPR == "" && live.FixPR == "" && !agenthook.GuardsPRCreate(live.AgentName)
 	st, conf := s.classify(ctx, live)
 	info.State = string(st)
@@ -783,11 +793,15 @@ func (s *Server) handlePrompt(ctx context.Context, req Request) Response {
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		return errResp(req.ID, CodeInvalidParams, err.Error())
 	}
-	if scope, isSession := s.sessionScopeOf(ctx, req); isSession && !scope.covers(sess.ID) {
+	scope, isSession := s.sessionScopeOf(ctx, req)
+	if isSession && !scope.covers(sess.ID) {
 		return s.handlePeerPrompt(ctx, req, scope, sess, params)
 	}
 	if sess.IsLegacyTmux() {
 		return legacyTerminalResp(req.ID, sess)
+	}
+	if failed := s.promptRevive(ctx, req, sess, scope, isSession); failed != nil {
+		return *failed
 	}
 	submitted, refused := s.submitPrompt(ctx, req, sess, params)
 	if refused != nil {

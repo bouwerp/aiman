@@ -257,6 +257,8 @@ func (m *Model) handleHostPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch m.state {
+	case viewStateResources:
+		return m.handleResourcesUpdate(msg)
 	case viewStateOverview:
 		return m.handleOverviewUpdate(msg)
 	case viewStateFeed:
@@ -278,6 +280,8 @@ func (m *Model) renderHostPage() string {
 		return m.renderSelfUpdateView()
 	}
 	switch m.state {
+	case viewStateResources:
+		return m.renderResourcesView()
 	case viewStateOverview:
 		return m.renderOverviewView()
 	case viewStateFeed:

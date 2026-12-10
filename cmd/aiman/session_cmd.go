@@ -71,7 +71,7 @@ func writeCLIError(code, msg string) {
 
 func runSession(args []string) error {
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "Usage: aiman session <list|get|children|create|rename|move|pin|unpin|forget|restart|terminate|prompt|wait|read|log|replay|report-agent-session|deepcode-watch> …\n")
+		fmt.Fprintf(os.Stderr, "Usage: aiman session <list|get|children|create|rename|move|pin|unpin|forget|restart|revive|terminate|prompt|wait|read|log|replay|report-agent-session|deepcode-watch> …\n")
 		fmt.Fprintf(os.Stderr, "Are you an AI? Run: aiman --skill\n")
 		return errUsage
 	}
@@ -193,12 +193,8 @@ func runSession(args []string) error {
 			return errUsage
 		}
 		return callAndPrint(sock, "session.pin", map[string]any{"id": args[1], "pinned": args[0] == "pin"})
-	case "forget":
-		if len(args) < 2 {
-			writeCLIError(server.CodeInvalidParams, "session forget requires a target")
-			return errUsage
-		}
-		return callAndPrint(sock, "session.forget", map[string]any{"id": args[1]})
+	case "forget", "revive":
+		return runSessionTarget(sock, args)
 	case "restart":
 		flags, rest := takeFlags(args[1:])
 		if len(rest) < 1 || flags["agent"] == "" {
@@ -239,6 +235,18 @@ func runSession(args []string) error {
 		writeCLIError(server.CodeInvalidParams, "unknown session command "+args[0])
 		return errUsage
 	}
+}
+
+// runSessionTarget runs a session command that takes only a target.
+func runSessionTarget(sock string, args []string) error {
+	if len(args) < 2 {
+		writeCLIError(server.CodeInvalidParams, "session "+args[0]+" <target>")
+		return errUsage
+	}
+	if args[0] == "forget" {
+		return callAndPrint(sock, "session.forget", map[string]any{"id": args[1]})
+	}
+	return callAndPrint(sock, "session.revive", map[string]any{"session": args[1]})
 }
 
 // sessionCreateParams maps `session create` flags to session.create params.
@@ -348,7 +356,7 @@ func applyRepoFlags(params map[string]any, values []string) error {
 var boolSessionFlags = map[string]bool{
 	"discard": true, "keep-children": true,
 	"wait": true, "force": true, "quick": true, "existing": true, "from-stdin": true, "ended": true, "dry-run": true, "if-enabled": true, "gate": true,
-	"existing-branch": true, "orphan": true, "json": true, "consult": true,
+	"existing-branch": true, "orphan": true, "json": true, "consult": true, "clear": true,
 }
 
 func takeFlags(args []string) (map[string]string, []string) {
@@ -583,13 +591,18 @@ func runSessionScope(sock string, args []string) error {
 	if args[0] == "limits" {
 		flags, rest := takeFlags(args[1:])
 		if len(rest) != 1 {
-			writeCLIError(server.CodeInvalidParams, "session limits <target> [--memory-high SIZE] [--memory-max SIZE]")
+			writeCLIError(server.CodeInvalidParams, "session limits <target> [--memory-high SIZE] [--memory-max SIZE] [--clear] [--force]")
 			return errUsage
 		}
 		params := map[string]any{"session": rest[0]}
 		for flag, param := range map[string]string{"memory-high": "memory_high", "memory-max": "memory_max"} {
 			if flags[flag] != "" {
 				params[param] = flags[flag]
+			}
+		}
+		for _, flag := range []string{"clear", "force"} {
+			if flags[flag] != "" {
+				params[flag] = true
 			}
 		}
 		return callAndPrint(sock, "session.limits", params)

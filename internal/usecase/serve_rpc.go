@@ -20,6 +20,8 @@ var ErrServeNotRunning = errors.New("aiman serve is not running on the remote")
 type RPCError struct {
 	Code    string
 	Message string
+	// Data is serve's structured detail for the refusal, when it has one.
+	Data json.RawMessage
 }
 
 func (e *RPCError) Error() string {
@@ -38,8 +40,9 @@ var rpcUnsupportedMarkers = []string{"unknown method", "unknown command", "comma
 type rpcAnswer struct {
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
 	} `json:"error"`
 }
 
@@ -91,7 +94,7 @@ func rpcAnswerResult(ans rpcAnswer) (json.RawMessage, error) {
 	case rpcLooksUnsupported(ans.Error.Message):
 		return nil, ErrRPCUnsupported
 	}
-	return nil, &RPCError{Code: ans.Error.Code, Message: ans.Error.Message}
+	return nil, &RPCError{Code: ans.Error.Code, Message: ans.Error.Message, Data: ans.Error.Data}
 }
 
 func rpcLooksUnsupported(s string) bool {

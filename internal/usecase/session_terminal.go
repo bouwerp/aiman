@@ -99,15 +99,7 @@ func CreatePTYSession(ctx context.Context, remote TerminalExecutor, spec PTYSpec
 	for k, v := range spec.Env {
 		env[k] = v
 	}
-	if !spec.NoUpdateGuard {
-		mergeUpdateGuardEnv(env, spec.Command)
-	}
-	if infraAgent.CommandBase(spec.Command) == "qwen" {
-		// Qwen's local-model entries name this variable as their envKey.
-		if _, set := env["AIMAN_LOCAL_KEY"]; !set {
-			env["AIMAN_LOCAL_KEY"] = "none"
-		}
-	}
+	LaunchEnv(env, spec.Command, spec.NoUpdateGuard)
 	if len(env) > 0 {
 		params["env"] = env
 	}
@@ -742,12 +734,95 @@ func RevivePTYSession(ctx context.Context, remote TerminalExecutor, s *domain.Se
 	if s.IsLegacyTmux() {
 		return domain.NewLegacyTmuxError(*s)
 	}
-	if s.AgentName == "" {
-		return fmt.Errorf("session %s cannot be revived: no agent recorded", s.ID)
+	launch, err := ReviveCommand(*s, remoteSidecarID(ctx, remote, s), opts)
+	if err != nil {
+		return err
 	}
-	nativeID := NativeSessionID(ctx, remote, s)
+	if err := InstallLaunchers(ctx, remote, launch.Command); err != nil {
+		return err
+	}
+	env := map[string]string{}
+	for k, v := range aimanRuntimeEnv(s) {
+		env[k] = v
+	}
+	if s.IsWorkspace() {
+		TrustWorkspacePaths(ctx, remote, s.WorkingDirectory, "")
+		TrustWorkspaceMembers(ctx, remote, *s)
+	}
+	WriteMuseSessionID(ctx, remote, s.WorkingDirectory, launch.Command, s.ID)
+	return CreatePTYSession(ctx, remote, PTYSpec{
+		ID:            s.ID,
+		Name:          s.TerminalName,
+		Dir:           s.WorkingDirectory,
+		Command:       launch.Command,
+		Env:           env,
+		NoUpdateGuard: opts.NoUpdateGuard,
+		Role:          s.Role,
+		ParentID:      s.ParentID,
+	})
+}
+
+// Where a revive's resume id came from.
+const (
+	ResumeFromSidecar = "sidecar"
+	ResumeFromStored  = "stored"
+)
+
+// ErrReviveNeedsRestart is a revive with no vendor conversation id anywhere:
+// relaunching would silently start a fresh conversation.
+var ErrReviveNeedsRestart = errors.New("no agent session id to resume; use aiman session restart to relaunch")
+
+// ReviveLaunch is the command a revive runs.
+type ReviveLaunch struct {
+	// Command is the agent command with its model flags and resume flag.
+	Command string
+	// ResumeIDSource is ResumeFromSidecar or ResumeFromStored.
+	ResumeIDSource string
+	// Resumed reports whether the agent took a resume flag, so its own
+	// transcript comes back.
+	Resumed bool
+}
+
+// ReviveCommand builds the command that brings back s's agent with its
+// conversation: the binary and interactive flags, the launch model, then the
+// resume flag. sidecarID, the id the hooks last wrote, wins over the stored
+// one; the caller checks it fits the agent (SidecarFits). It runs nothing.
+func ReviveCommand(s domain.Session, sidecarID string, opts ReviveOptions) (ReviveLaunch, error) {
+	if s.IsLegacyTmux() {
+		return ReviveLaunch{}, domain.NewLegacyTmuxError(s)
+	}
+	if strings.TrimSpace(s.AgentName) == "" {
+		return ReviveLaunch{}, fmt.Errorf("session %s cannot be revived: no agent recorded", s.ID)
+	}
 	command := reviveAgentCommand(s.AgentName, s.WorkingDirectory, !opts.NoUpdateGuard)
 	command = skills.WithLaunchModel(command, reviveAgentBinary(s.AgentName), s.LaunchModel, s.LaunchEffort)
+	id, source := strings.TrimSpace(sidecarID), ResumeFromSidecar
+	if id == "" {
+		source = ResumeFromStored
+		if agenthook.NativeIdentityFitsCommand(command, s.AgentSessionPath) {
+			id = strings.TrimSpace(s.AgentSessionID)
+		}
+	}
+	if id == "" {
+		return ReviveLaunch{}, fmt.Errorf("session %s: %w", s.ID, ErrReviveNeedsRestart)
+	}
+	resumed := agenthook.WithResume(command, id)
+	return ReviveLaunch{Command: resumed, ResumeIDSource: source, Resumed: resumed != command}, nil
+}
+
+// SidecarFits reports whether a sidecar report belongs to s's agent, so revive
+// cannot --resume a Claude id into grok (or the reverse).
+func SidecarFits(s domain.Session, n agenthook.Report) bool {
+	if n.ID == "" {
+		return false
+	}
+	command := reviveAgentCommand(s.AgentName, s.WorkingDirectory, true)
+	return agenthook.NativeIdentityFitsCommand(command, n.Path) && agenthook.NativeVendorFitsCommand(command, n.Vendor)
+}
+
+// InstallLaunchers writes the launcher script command runs through, for the
+// agents that launch through one.
+func InstallLaunchers(ctx context.Context, remote TerminalExecutor, command string) error {
 	if strings.Contains(command, "deepcode-launch.sh") {
 		if err := skills.InstallDeepcodeLauncher(ctx, remote); err != nil {
 			return err
@@ -763,41 +838,29 @@ func RevivePTYSession(ctx context.Context, remote TerminalExecutor, s *domain.Se
 			return err
 		}
 	}
-	resumed := agenthook.WithResume(command, nativeID)
-	if resumed == command && nativeID == "" {
-		// No vendor conversation id anywhere: relaunching would start a fresh
-		// conversation silently. Refuse and let restart handle it explicitly.
-		return fmt.Errorf("session %s has no agent session id; use restart to relaunch", s.ID)
-	}
-	env := map[string]string{}
-	for k, v := range aimanRuntimeEnv(s) {
-		env[k] = v
-	}
-	if s.IsWorkspace() {
-		TrustWorkspacePaths(ctx, remote, s.WorkingDirectory, "")
-		trustWorkspaceMembers(ctx, remote, *s)
-	}
-	WriteMuseSessionID(ctx, remote, s.WorkingDirectory, resumed, s.ID)
-	if err := CreatePTYSession(ctx, remote, PTYSpec{
-		ID:            s.ID,
-		Name:          s.TerminalName,
-		Dir:           s.WorkingDirectory,
-		Command:       resumed,
-		Env:           env,
-		NoUpdateGuard: opts.NoUpdateGuard,
-		Role:          s.Role,
-		ParentID:      s.ParentID,
-	}); err != nil {
-		return err
-	}
 	return nil
 }
 
-// trustWorkspaceMembers adds safe.directory for each member worktree of a
+// LaunchEnv adds what every pty launch of command gets on top of env: the
+// update guard env unless noUpdateGuard, and Qwen's local key. A key already
+// set is kept.
+func LaunchEnv(env map[string]string, command string, noUpdateGuard bool) {
+	if !noUpdateGuard {
+		mergeUpdateGuardEnv(env, command)
+	}
+	if infraAgent.CommandBase(command) == "qwen" {
+		// Qwen's local-model entries name this variable as their envKey.
+		if _, set := env["AIMAN_LOCAL_KEY"]; !set {
+			env["AIMAN_LOCAL_KEY"] = "none"
+		}
+	}
+}
+
+// TrustWorkspaceMembers adds safe.directory for each member worktree of a
 // workspace session: every member is its own git repository, and the agent
 // runs git in them from the workspace directory. Other sessions are left
 // alone.
-func trustWorkspaceMembers(ctx context.Context, remote TerminalExecutor, s domain.Session) {
+func TrustWorkspaceMembers(ctx context.Context, remote TerminalExecutor, s domain.Session) {
 	for _, mem := range s.Members {
 		if mem.WorktreePath == "" {
 			continue
@@ -854,20 +917,48 @@ func reviveAgentBinary(agentName string) string {
 // A sidecar whose transcript path belongs to a different agent is ignored so
 // revive cannot --resume a Claude id into grok (or the reverse).
 func NativeSessionID(ctx context.Context, remote TerminalExecutor, s *domain.Session) string {
-	command := reviveAgentCommand(s.AgentName, s.WorkingDirectory, true)
-	if safe := agenthook.SafeSessionID(s.ID); safe != "" {
-		out, err := remote.Execute(ctx, fmt.Sprintf("cat \"$HOME/.aiman/native-sessions/%s\" 2>/dev/null || true", safe))
-		if err == nil {
-			if n := agenthook.ParseStored([]byte(out)); n.ID != "" {
-				if agenthook.NativeIdentityFitsCommand(command, n.Path) && agenthook.NativeVendorFitsCommand(command, n.Vendor) {
-					agenthook.ApplyReport(s, n, time.Now())
-					return n.ID
-				}
-			}
-		}
+	if id := remoteSidecarID(ctx, remote, s); id != "" {
+		return id
 	}
+	command := reviveAgentCommand(s.AgentName, s.WorkingDirectory, true)
 	if !agenthook.NativeIdentityFitsCommand(command, s.AgentSessionPath) {
 		return ""
 	}
 	return strings.TrimSpace(s.AgentSessionID)
+}
+
+// remoteSidecarID reads the remote sidecar and, when it fits the agent,
+// applies it to s and returns its id.
+func remoteSidecarID(ctx context.Context, remote TerminalExecutor, s *domain.Session) string {
+	safe := agenthook.SafeSessionID(s.ID)
+	if safe == "" {
+		return ""
+	}
+	out, err := remote.Execute(ctx, fmt.Sprintf("cat \"$HOME/.aiman/native-sessions/%s\" 2>/dev/null || true", safe))
+	if err != nil {
+		return ""
+	}
+	n := agenthook.ParseStored([]byte(out))
+	if !SidecarFits(*s, n) {
+		return ""
+	}
+	agenthook.ApplyReport(s, n, time.Now())
+	return n.ID
+}
+
+// PrepareRevive runs the host steps a revive takes before its holder starts,
+// as a restart does: trust the working directory and worktree (only the
+// working directory of a review or fixer, whose tree is an untrusted PR
+// checkout) and each workspace member, write Muse's session id, and install
+// the launcher script command runs through.
+func PrepareRevive(ctx context.Context, remote TerminalExecutor, s domain.Session, command string) error {
+	dir := RestartWorkingDir(s)
+	root := restartRoot(s, dir)
+	if s.ReviewPR != "" || s.FixPR != "" {
+		root = ""
+	}
+	TrustWorkspacePaths(ctx, remote, dir, root)
+	TrustWorkspaceMembers(ctx, remote, s)
+	WriteMuseSessionID(ctx, remote, dir, command, s.ID)
+	return InstallLaunchers(ctx, remote, command)
 }

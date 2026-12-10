@@ -10,6 +10,9 @@ package agenthook
 // The function setup returns is OpenCode's cleanup: it reports the last
 // session ended.
 const OpenCodePluginSource = `import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 // Serve ignores a report whose seq is below the last one it applied. A counter
 // would restart at 1 in every new process, so seq is time-based.
@@ -107,6 +110,17 @@ export default {
     const seen = new Set();
     let last = "";
     const abort = new AbortController();
+    // Queued notes enter OpenCode's steer queue for the session seen last.
+    // The launcher config sets steer: false until the live mid-turn check passes.
+    const stopSteer =
+      opts.steer === false
+        ? () => {}
+        : startSteer(async (text) => {
+            if (!last) {
+              throw new Error("no session yet");
+            }
+            await ctx.session.prompt({ sessionID: last, text, delivery: "steer" });
+          });
 
     const handle = (event) => {
       const session_id = sessionOf(event);
@@ -187,6 +201,7 @@ export default {
       if (last) {
         report({ session_id: last, ended: true });
       }
+      stopSteer();
       abort.abort();
       for (const d of disposers) {
         Promise.resolve(d.dispose?.()).catch(() => {});
@@ -194,4 +209,4 @@ export default {
     };
   },
 };
-`
+` + steerPluginCore

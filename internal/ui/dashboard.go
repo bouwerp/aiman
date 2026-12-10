@@ -187,6 +187,7 @@ const (
 	viewStateFeedSettings       // Admin Menu → Feed
 	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
 	viewStateShare              // `>` on a session: send a secret or file, list the inbox
+	viewStateResources          // "Resources on <host>": session memory limits through serve
 )
 
 type mainTab int
@@ -377,6 +378,7 @@ type Model struct {
 	localModels      *localModelsView               // "Local models on <host>" page state
 	share            *shareView                     // share menu of the selected session
 	artifactDefaults *artifactDefaultsView          // "Artifact sharing on <host>" page state
+	resPage          *resourcesPageView             // "Resources on <host>" page state
 	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
 	overview         *overviewView                  // Overview page state
 	overviewStatus   map[string]*overviewHostStatus // host → newest overview run, for the header banner
@@ -3286,7 +3288,7 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
+	case viewStateResources, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
 
@@ -3729,7 +3731,7 @@ func (m *Model) renderView() string {
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
 
-	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
+	case viewStateResources, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		return m.renderHostPage()
 
 	case viewStateSnapshotBrowser:
@@ -5204,12 +5206,9 @@ func (m *Model) handleSessionActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool
 				return m, m.legacyTmuxToast(s), true
 			}
 			mgr := ssh.NewManager(ssh.Config{Host: remote.Host, User: remote.User, Root: remote.Root})
-			// A serve restart on the remote kills PTY processes but not the
-			// conversations. Revive with the agent's native resume flag so
-			// attach picks the conversation back up.
-			reviveCtx, reviveCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			revived, rerr := usecase.ReviveIfNeeded(reviveCtx, mgr, &s, usecase.ReviveOptions{NoUpdateGuard: !m.cfg.AgentUpdateGuards()})
-			reviveCancel()
+			// Serve revives a dead holder with the agent's native resume
+			// flag; an old serve falls back to the laptop revive.
+			revived, rerr := reviveForAttach(remote, &s, usecase.ReviveOptions{NoUpdateGuard: !m.cfg.AgentUpdateGuards()})
 			if rerr != nil {
 				m.showSessionActionError(fmt.Sprintf("Cannot attach: %v (use 's' to restart the session instead)", rerr))
 				return m, nil, true

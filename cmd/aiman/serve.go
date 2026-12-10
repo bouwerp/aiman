@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -259,6 +260,8 @@ func runServe() error {
 		srv.SetMemoryJobs(jobs)
 	}
 	todos := todo.NewFiles(filepath.Join(dir, "todos"))
+	srv.SetSteerDir(filepath.Join(dir, "steer"))
+	srv.SetSteerHooks(cfg.Sessions.SteerHooksOn())
 	srv.EnableTodos(todos, db)
 	srv.SetSecretStore(secretstore.New(filepath.Join(dir, "secrets")))
 	go srv.RunSecretSweep(ctx)
@@ -269,7 +272,7 @@ func runServe() error {
 	srv.SetAgentNice(cfg.Host.Load.AgentNiceOrDefault())
 	sd := wireResources(ctx, srv, ptyMgr, cfg.Resources, dir)
 	go srv.RunResources(ctx)
-	runLaunch := runScopeLauncher(sd, cfg.Resources)
+	runLaunch := runScopeLauncher(sd, srv.SessionDefaults)
 	ciRunner := &cigate.Runner{
 		Dir:         filepath.Join(dir, "ci-local"),
 		MaxParallel: cfg.Host.Load.CIParallel,
@@ -414,6 +417,10 @@ func runServe() error {
 	srv.SetAgentChoice(cfg.Agents, scanner.Installed)
 	srv.SetRepoLister(gitManager)
 	srv.SetRestartDeps(server.RestartDeps{Config: cfg, Engine: flow.SkillEngine, Ignorer: gitManager})
+	if home != "" {
+		// Revive on first use (attach, prompt, session.revive), never in bulk at start.
+		srv.SetReviveDeps(server.ReviveDeps{AimanDir: filepath.Join(home, config.DirName)})
+	}
 	srv.SetConsultDir(filepath.Join(dir, "consults"))
 	srv.SetInboxRoot(filepath.Join(dir, "inbox"))
 	srv.SetOverviewDir(filepath.Join(dir, "overviews"))
@@ -571,6 +578,7 @@ func agentHookOptions(cfg *config.Config) agenthook.Options {
 	return agenthook.Options{
 		BeforePR:   cfg.Verify.BeforePR,
 		CIGate:     !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos),
+		SteerHooks: cfg.Sessions.SteerHooksOn(),
 		UpdateMode: cfg.Agents.Update.Mode,
 	}
 }
@@ -697,15 +705,17 @@ of a session's tree; REQUIRED findings become that session's to-dos.
 }
 
 // runScopeLauncher puts each CI run and verify test command in a transient
-// scope of its own under the sessions slice with the resources.session
-// limits. Without session scopes (no user systemd, or resources off) it is
-// nil and the commands run plainly.
-func runScopeLauncher(sd *cgroup.Systemd, cfg config.ResourcesConfig) cigate.Launcher {
+// scope of its own under the sessions slice with the session defaults, read
+// at each launch so a settings save reaches the next run. Without session
+// scopes (no user systemd, or resources off) it is nil and the commands run
+// plainly.
+func runScopeLauncher(sd *cgroup.Systemd, limits func() cgroup.Limits) cigate.Launcher {
 	if sd == nil {
 		return nil
 	}
-	limits, _ := cfg.SessionLimits()
-	return cigate.SystemdLauncher(cgroup.SessionsSlice, limits.Properties())
+	return func(unit string, cmd *exec.Cmd) {
+		cigate.SystemdLauncher(cgroup.SessionsSlice, limits().Properties())(unit, cmd)
+	}
 }
 
 // landedChildFinisher terminates a child once the tracker marks its item done,

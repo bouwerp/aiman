@@ -96,6 +96,9 @@ type queuedNote struct {
 	// the store mark failed. A later pass retries the mark and does not type
 	// the note again.
 	submittedAt time.Time
+	// lease is the steer.claim lease holding the note, empty when none does.
+	// A leased note is invisible to other claims and to typing.
+	lease string
 }
 
 type steerSession struct {
@@ -108,6 +111,9 @@ type steerSession struct {
 	// flushMu keeps a session's flushes in order without holding steerer.mu
 	// across store and target calls.
 	flushMu sync.Mutex
+	// deliverMu is the session lock: typing holds it, and a claim takes it
+	// with TryLock so it never waits behind a typed delivery.
+	deliverMu sync.Mutex
 
 	pending       []queuedNote
 	lastDelivered time.Time
@@ -139,6 +145,14 @@ type steerer struct {
 	// delivered holds the submit time of delivered peer notes by row id, for
 	// Delivered; entries older than peerDeliveredKeep are dropped.
 	delivered map[int64]time.Time
+	// leases holds the claimed batches waiting for their ack, by lease id.
+	leases map[string]*steerLease
+
+	// dir is the root of the flag files (<dir>/pending/<id>); empty writes
+	// none.
+	dir string
+	// onHookDelivered records an acked claim; nil records nothing.
+	onHookDelivered func(sessionID string, d SteerHookDelivery)
 }
 
 var _ Steerer = (*steerer)(nil)
@@ -164,6 +178,7 @@ func newSteerer(store SteerStore, target steerTarget, publish func(SessionEvent)
 		kick:      make(chan struct{}, 1),
 		sessions:  map[string]*steerSession{},
 		delivered: map[int64]time.Time{},
+		leases:    map[string]*steerLease{},
 	}
 }
 
@@ -343,6 +358,7 @@ func (s *steerer) flush(id string, st *steerSession) {
 		st.lastError = errors.Join(errs...).Error()
 	}
 	queued := len(st.pending)
+	s.syncFlagLocked(id, st)
 	s.mu.Unlock()
 
 	s.publish(SessionEvent{Type: "steer", ID: id, Queued: &queued})
@@ -391,11 +407,20 @@ func (s *steerer) Kick(string) {
 }
 
 // Forget drops a session's buffered and queued notes, in memory and in the
-// store.
+// store, and removes its flag.
 func (s *steerer) Forget(sessionID string) {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	st := s.sessions[sessionID]
+	s.mu.Unlock()
+	if st != nil {
+		// Drop under the session lock, so a claim in progress finishes first.
+		st.deliverMu.Lock()
+		defer st.deliverMu.Unlock()
+	}
+
 	s.mu.Lock()
 	if st := s.sessions[sessionID]; st != nil {
 		st.forgotten = true
@@ -404,6 +429,8 @@ func (s *steerer) Forget(sessionID string) {
 		}
 		delete(s.sessions, sessionID)
 	}
+	s.dropLeasesLocked(sessionID)
+	s.removeFlag(sessionID)
 	s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), steerOpTimeout)
@@ -413,7 +440,8 @@ func (s *steerer) Forget(sessionID string) {
 
 // Load restores undelivered notes and each session's last delivery time from
 // the store, so a restart neither loses nor repeats notes and the to-do merge
-// keeps its delivery guard. Notes already in memory are not added twice.
+// keeps its delivery guard. Notes already in memory are not added twice. It
+// also rebuilds the flag directory from the queue.
 func (s *steerer) Load(ctx context.Context) error {
 	recs, err := s.store.ListUndeliveredSteerNotes(ctx)
 	if err != nil {
@@ -440,10 +468,12 @@ func (s *steerer) Load(ctx context.Context) error {
 			st.lastDelivered = at
 		}
 	}
+	s.rebuildFlagsLocked()
 	return nil
 }
 
 // Run delivers queued notes until ctx is done, waking on Kick and on a tick.
+// Each tick also returns expired leases to the queue.
 func (s *steerer) Run(ctx context.Context) {
 	s.loop.Store(steerLoopRunning)
 	defer s.loop.Store(steerLoopStopped)
@@ -454,6 +484,7 @@ func (s *steerer) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			s.expireLeases()
 		case <-s.kick:
 		}
 		s.deliverAll(ctx)
@@ -481,21 +512,28 @@ func (s *steerer) deliverAll(ctx context.Context) {
 }
 
 // deliver types the next batch for one session as a single message once the
-// target reports the agent ready.
+// target reports the agent ready. Leased notes are skipped. The session lock
+// is held while typing and marking, so a claim never takes a note being typed.
 func (s *steerer) deliver(ctx context.Context, id string) {
 	s.mu.Lock()
 	st := s.sessions[id]
-	if st == nil || len(st.pending) == 0 {
+	var free []queuedNote
+	if st != nil {
+		free = typeable(st.pending)
+	}
+	if len(free) == 0 {
 		s.mu.Unlock()
 		return
 	}
-	batch := nextBatch(st.pending)
+	batch := nextBatch(free)
 	lastDelivered := st.lastDelivered
 	s.mu.Unlock()
 
 	// A note already typed stays queued until the mark lands. Retry that mark
 	// before typing anything else, and do not type the note again.
 	if sent, at, ok := submittedBatch(batch); ok {
+		st.deliverMu.Lock()
+		defer st.deliverMu.Unlock()
 		s.finishDelivery(ctx, id, sent, at)
 		return
 	}
@@ -511,6 +549,22 @@ func (s *steerer) deliver(ctx context.Context, id string) {
 			st.held = held
 		}
 		s.mu.Unlock()
+		return
+	}
+
+	st.deliverMu.Lock()
+	defer st.deliverMu.Unlock()
+	// A claim may have leased part of the batch while the gate was checked.
+	s.mu.Lock()
+	if st.forgotten || s.sessions[id] != st {
+		s.mu.Unlock()
+		return
+	}
+	batch = slices.DeleteFunc(batch, func(b queuedNote) bool {
+		return !slices.ContainsFunc(st.pending, func(q queuedNote) bool { return q.seq == b.seq && q.lease == "" })
+	})
+	s.mu.Unlock()
+	if len(batch) == 0 {
 		return
 	}
 
@@ -610,6 +664,7 @@ func (s *steerer) finishDelivery(ctx context.Context, id string, batch []queuedN
 		}
 		st.held = ""
 		st.lastError = markErr.Error()
+		s.syncFlagLocked(id, st)
 		s.mu.Unlock()
 		return
 	}
@@ -621,9 +676,10 @@ func (s *steerer) finishDelivery(ctx context.Context, id string, batch []queuedN
 	st.lastError = ""
 	queued := len(st.pending)
 	s.rememberDeliveredLocked(batch, at)
+	s.syncFlagLocked(id, st)
 	s.mu.Unlock()
 
-	s.publish(SessionEvent{Type: "steer", ID: id, Queued: &queued, DeliveredAt: at.Format(time.RFC3339Nano)})
+	s.publish(SessionEvent{Type: "steer", ID: id, Queued: &queued, DeliveredAt: at.Format(time.RFC3339Nano), Via: "pty"})
 	if queued > 0 {
 		// The next batch still passes the gate, which waits for a report
 		// newer than this delivery.

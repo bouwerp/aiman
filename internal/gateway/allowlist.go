@@ -21,6 +21,7 @@ var (
 		"agents.status", "agents.models",
 		"overview.get", "overview.list",
 		"repo.list", "host.stats", "host.version", "host.daemons", "resources.get",
+		"resources.settings", "session.limits",
 		"aws.status", "aws.login_status", "aws.log", "aws.setup_script", "aws.mint_spec",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
@@ -62,17 +63,22 @@ var (
 	// sign-in code and the other ends a profile's console session.
 	// aws.credentials_put is here because it replaces a profile's host
 	// credentials.
+	// session.revive is here because it relaunches an agent process on the
+	// host, as session.restart does.
 	// host.update, host.restart and gateway.restart_serve are here because they
-	// restart daemons. host.logs is here because pty.run could read the same
+	// restart daemons. resources.settings_set is here because it changes every
+	// running session's memory limits; session.limits is a read method whose
+	// writes (a size, clear or force) need allow_destructive (gate_limits.go). host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
 	deviceDestructiveMethods = []string{
 		"pty.input", "pty.create", "pty.run", "pty.kill", "pty.forget",
-		"session.create", "session.restart", "session.forget",
+		"session.create", "session.restart", "session.revive", "session.forget",
 		"review.post",
 		"agents.update", "agents.install", "agents.move_prefix",
 		"aws.login_start", "aws.login_code", "aws.logout", "aws.credentials_put",
 		"overview.run",
 		"host.update", "host.restart", "host.logs",
+		"resources.settings_set",
 		"gateway.restart_serve",
 		"secret.set", "secret.delete",
 		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",

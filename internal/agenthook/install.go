@@ -37,6 +37,9 @@ type Options struct {
 	// CIGate installs the local CI gate on Claude's pushes, PR creates and
 	// PR readies.
 	CIGate bool
+	// SteerHooks installs the PostToolUse hook (PreInvocation for agy) that
+	// hands a working agent its queued steering notes, sessions.steer_hooks.
+	SteerHooks bool
 	// UpdateMode is agents.update.mode: off, notify or auto (empty is auto).
 	UpdateMode string
 	// QwenModels and QwenLedger are P6's local models for Qwen's settings.
@@ -73,6 +76,7 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureHookScript(todoReporterPath(home), hookScript("todo report --from-stdin")))
 	record(ensureOptionalScript(gatePath(home), verifyGateScript, opts.BeforePR))
 	record(ensureOptionalScript(ciGatePath(home), ciGateScript, opts.CIGate))
+	record(ensureOptionalScript(steerHookPath(home), steerHookScript, opts.SteerHooks))
 	record(ensureHookScript(slackGuardPath(home), slackGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
 	record(ensureHookScript(secretGuardPath(home), secretGuardScript))
@@ -80,11 +84,11 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureOpenCodeLauncher(home))
 	record(ensureOpenCodePlugin(home))
 	record(ensureClaude(home, script, opts))
-	record(ensureGrok(home, script, todoReporterPath(home)))
+	record(ensureGrok(home, script, todoReporterPath(home), opts))
 	record(ensureCursor(home, script))
-	record(ensureCodex(home, script))
-	record(ensureCopilot(home, script))
-	record(ensureGemini(home, script))
+	record(ensureCodex(home, script, opts))
+	record(ensureCopilot(home, script, opts))
+	record(ensureGemini(home, script, opts))
 	record(ensureKilo(home))
 	record(ensurePi(home))
 	record(ensureMuse(home))
@@ -151,11 +155,12 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		slack := upsertMatchedPreToolUseHook(root, slackGuardMatcher, slackGuardPath(home), SlackGuardMarker)
 		artifacts := upsertMatchedPreToolUseHook(root, artifactGuardMatcher, artifactGuardPath(home), ArtifactGuardMarker)
 		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
+		steer := toggleSteerHook(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
 		status := false
 		if editStatusLine != nil {
 			status, statusErr = editStatusLine(home, root)
 		}
-		return identity || compact || turns || todos || gate || ciGate || slack || artifacts || secrets || status
+		return identity || compact || turns || todos || gate || ciGate || slack || artifacts || secrets || steer || status
 	})
 	// On any error settings may still point at the script, so it stays.
 	if !wrapStatusLine && err == nil && statusErr == nil {
@@ -166,12 +171,13 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 	return res, errors.Join(err, statusErr)
 }
 
-func ensureGrok(home, command, todoReporter string) (InstallResult, error) {
+func ensureGrok(home, command, todoReporter string, opts Options) (InstallResult, error) {
 	if !isDir(filepath.Join(home, ".grok")) {
 		return InstallResult{}, nil
 	}
 	root := claudeOwnedDoc(command)
 	upsertTodoHook(root, todoReporter, grokTodoMatcher)
+	toggleSteerHook(root, "PostToolUse", SteerVendorGrok, steerHookCommand(home, SteerVendorGrok), opts.SteerHooks)
 	return writeJSONFile(filepath.Join(home, ".grok", "hooks", "aiman.json"), root)
 }
 
@@ -185,7 +191,7 @@ func ensureCursor(home, command string) (InstallResult, error) {
 	})
 }
 
-func ensureCodex(home, command string) (InstallResult, error) {
+func ensureCodex(home, command string, opts Options) (InstallResult, error) {
 	dir := filepath.Join(home, ".codex")
 	if !isDir(dir) {
 		return InstallResult{}, nil
@@ -194,25 +200,30 @@ func ensureCodex(home, command string) (InstallResult, error) {
 		identity := upsertIdentityHooks(root, command)
 		compact := upsertCompactHook(root, command)
 		turns := upsertTurnHooks(root, command)
-		return identity || compact || turns
+		steer := toggleSteerHook(root, "PostToolUse", SteerVendorCodex, steerHookCommand(home, SteerVendorCodex), opts.SteerHooks)
+		return identity || compact || turns || steer
 	})
 }
 
-func ensureCopilot(home, command string) (InstallResult, error) {
+func ensureCopilot(home, command string, opts Options) (InstallResult, error) {
 	dir := filepath.Join(home, ".copilot")
 	if !isDir(dir) {
 		return InstallResult{}, nil
 	}
 	return upsertJSONFile(filepath.Join(dir, "settings.json"), func(root map[string]any) bool {
-		return upsertIdentityHooks(root, command)
+		identity := upsertIdentityHooks(root, command)
+		steer := toggleSteerHook(root, "postToolUse", SteerVendorCopilot, steerHookCommand(home, SteerVendorCopilot), opts.SteerHooks)
+		return identity || steer
 	})
 }
 
-func ensureGemini(home, command string) (InstallResult, error) {
+func ensureGemini(home, command string, opts Options) (InstallResult, error) {
 	if !isDir(filepath.Join(home, ".gemini")) {
 		return InstallResult{}, nil
 	}
-	return writeJSONFile(filepath.Join(home, ".gemini", "config", "hooks", "aiman.json"), claudeOwnedDoc(command))
+	root := claudeOwnedDoc(command)
+	toggleSteerHook(root, "PreInvocation", SteerVendorAgy, steerHookCommand(home, SteerVendorAgy), opts.SteerHooks)
+	return writeJSONFile(filepath.Join(home, ".gemini", "config", "hooks", "aiman.json"), root)
 }
 
 func ensureKilo(home string) (InstallResult, error) {

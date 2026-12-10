@@ -93,6 +93,11 @@ type Server struct {
 	sessionOfPID func(pid int) (string, bool)
 	// peerNotesOff is sessions.peer_notes: false.
 	peerNotesOff atomic.Bool
+	// steerHooksOff is sessions.steer_hooks: false.
+	steerHooksOff atomic.Bool
+	// steerDir is the root of the steering flag files (~/.aiman/steer), set
+	// before EnableTodos; empty writes no flags.
+	steerDir string
 	// agentNice is host.load.agent_nice, the nice increment pty.create
 	// gives every agent pty.
 	agentNice atomic.Int32
@@ -101,6 +106,15 @@ type Server struct {
 	resources atomic.Pointer[ResourceOptions]
 	// sampler holds the resource sampler once RunResources started it.
 	sampler atomic.Pointer[cgroup.Sampler]
+	// resourcesMu serialises every change of session limits that reaches
+	// systemd: resources.settings_set, session.limits, a holder's scope
+	// step and an adoption, so none applies limits another has replaced.
+	resourcesMu sync.Mutex
+	// resourcesHost is the host's resources store and the pushed block;
+	// see SetResourcesStore and SetResourcesPushed.
+	resourcesHost atomic.Pointer[resourcesHost]
+	// onResources run under resourcesMu after the session defaults change.
+	onResources []func(cgroup.Limits)
 	// scratch is the last scratch janitor pass.
 	scratch atomic.Pointer[scratchPass]
 	// press is the host pressure gate, made on first use (pressure()).
@@ -238,6 +252,11 @@ type Server struct {
 	// restart is what session.restart needs beyond the session; empty until
 	// SetRestartDeps, and a restart then launches the bare agent command.
 	restart RestartDeps
+	// revive is what serve's own revive needs; nil until SetReviveDeps, and
+	// nothing is revived then.
+	revive *ReviveDeps
+	// pointers records when serve last queued a handover pointer per session.
+	pointers pointerLog
 	// hostStats samples /proc for host.stats, on its first call.
 	hostStats *hoststats.Sampler
 	// limits caches each provider's remaining allowance; nil until SetLimits.
@@ -502,7 +521,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handlePin(ctx, req)
 	case "session.forget":
 		return s.handleForget(ctx, req)
-	case "session.restart", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get":
+	case "session.restart", "session.revive", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get", "resources.settings", "resources.settings_set":
 		return s.dispatchLifecycle(ctx, req)
 	case "host.daemons", "host.logs", "host.restart":
 		return s.dispatchHostDaemons(ctx, req)
@@ -560,26 +579,10 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":
 		return s.handleTodo(ctx, req)
-	case "pty.create":
-		return s.handlePTYCreate(ctx, req)
-	case "pty.list":
-		return s.handlePTYList(ctx, req)
-	case "pty.get":
-		return s.handlePTYGet(ctx, req)
-	case "pty.input":
-		return s.handlePTYInput(ctx, req)
-	case "pty.run":
-		return s.handlePTYRun(ctx, req)
-	case "pty.wait-output":
-		return s.handlePTYWaitOutput(ctx, req)
-	case "pty.capture":
-		return s.handlePTYCapture(ctx, req)
-	case "pty.resize":
-		return s.handlePTYResize(ctx, req)
-	case "pty.kill":
-		return s.handlePTYKill(ctx, req)
-	case "pty.forget":
-		return s.handlePTYForget(ctx, req)
+	case "steer.claim", "steer.ack":
+		return s.handleSteerClaim(ctx, req)
+	case "pty.create", "pty.list", "pty.get", "pty.input", "pty.run", "pty.wait-output", "pty.capture", "pty.resize", "pty.kill", "pty.forget":
+		return s.dispatchPTY(ctx, req)
 	default:
 		return Response{ID: req.ID, Error: &Error{Code: CodeInvalidParams, Message: "unknown method " + req.Method}}
 	}

@@ -2,9 +2,11 @@ package usecase
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	infraAgent "github.com/bouwerp/aiman/internal/infra/agent"
+	"github.com/bouwerp/aiman/internal/pane"
 	"github.com/bouwerp/aiman/internal/shellx"
 )
 
@@ -36,4 +38,45 @@ func bootUpdateDialogBranch(sessionID string) string {
 			"fi; ", shellx.Quote(d.Re), shellx.Quote(sessionID), d.Key)
 	}
 	return b.String()
+}
+
+// BootStep is what a boot wait does next for one capture of a booting agent.
+type BootStep int
+
+const (
+	// BootWaiting: nothing recognised yet; poll again.
+	BootWaiting BootStep = iota
+	// BootUpdateDialog: an update dialog is up; press its skip key.
+	BootUpdateDialog
+	// BootTrustDialog: a workspace-trust dialog is up; press enter once.
+	BootTrustDialog
+	// BootReady: the composer is up.
+	BootReady
+)
+
+var (
+	bootTrustRe       = regexp.MustCompile(workspaceTrustRe)
+	bootComposerRe    = regexp.MustCompile(composerReadyRe)
+	bootCodexSplashRe = regexp.MustCompile(codexSplashRe)
+	bootCodexFooterRe = regexp.MustCompile(codexFooterRe)
+)
+
+// ReadBootScreen classifies one capture the way acceptWorkspaceTrustPTY does:
+// an update dialog first (Codex's menu rows start with "›"), then trust, then
+// Codex's splash (not ready), then a ready composer. key is the update
+// dialog's skip key ("esc").
+func ReadBootScreen(screen string) (step BootStep, key string) {
+	if d, ok := infraAgent.MatchUpdateDialog(screen); ok {
+		return BootUpdateDialog, d.Key
+	}
+	plain := pane.StripANSI(screen)
+	switch {
+	case bootTrustRe.MatchString(plain):
+		return BootTrustDialog, ""
+	case bootCodexSplashRe.MatchString(plain) && !bootCodexFooterRe.MatchString(plain):
+		return BootWaiting, ""
+	case bootComposerRe.MatchString(plain):
+		return BootReady, ""
+	}
+	return BootWaiting, ""
 }

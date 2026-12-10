@@ -435,6 +435,14 @@ components:
           description: Agent-set terminal title; the one-line "what is it doing".
         status:
           type: string
+        terminal:
+          type: string
+          enum: [running, exited]
+          description: >
+            Whether the session's terminal holder is running. exited means the
+            agent process is gone (it exited, or the host rebooted);
+            session.revive relaunches it. Set on session.list and session.get;
+            absent from an older serve.
         state:
           $ref: "#/components/schemas/AgentState"
         state_confidence:
@@ -459,7 +467,10 @@ components:
             from serve it means repo.list failed with nothing cached.
             worktree_dirty refuses session.terminate while removing the
             worktree would lose work, and data says what. needs_operator
-            refuses a session's call to session.restart or session.terminate.
+            refuses a session's call to session.restart, session.revive or
+            session.terminate. revive_needs_restart refuses session.revive for a
+            session with no native agent id to resume; the message names aiman
+            session restart.
             land_parent_diverged, land_conflict (data lists files) and
             land_busy refuse session.land, which is not a device method.
             session_scope refuses a session's pty.create, pty.input, pty.run,
@@ -470,7 +481,8 @@ components:
             sessions.peer_notes is on; the ledger records session.peer_note on
             both sessions. peer_queue_full refuses a peer note while the target
             holds 8 undelivered peer notes from the sender or 16 from anyone.
-            legacy_terminal refuses both on a legacy tmux row. A serve older
+            legacy_terminal refuses both, and session.revive, on a legacy tmux
+            row. A serve older
             than this spec answers a method it does not have with
             invalid_params and the message "unknown method <name>"; an older
             gateway answers a method missing from its allowlist with
@@ -607,6 +619,7 @@ components:
             - inbox_full
             - upload_limit
             - needs_operator
+            - revive_needs_restart
             - session_scope
             - aws_no_sso
             - aws_rate_limited
@@ -835,6 +848,7 @@ components:
             - session.pin
             - session.forget
             - session.restart
+            - session.revive
             - session.terminate
             - session.land
             - repo.list
@@ -845,6 +859,8 @@ components:
             - host.logs
             - host.restart
             - resources.get
+            - resources.settings
+            - resources.settings_set
             - session.limits
             - session.adopt_scope
             - session.register
@@ -967,6 +983,8 @@ components:
             - todo.approve_design
             - todo.approve_review
             - steer.send
+            - steer.claim
+            - steer.ack
             - pty.create
             - pty.list
             - pty.get
@@ -1029,7 +1047,8 @@ components:
         session:
           type: string
           description: >
-            Target of session.restart and session.terminate (id or name). Every
+            Target of session.restart, session.revive and session.terminate
+            (id or name). Every
             method that takes id also takes session; id wins when both are sent,
             except on session.transcript_item and session.process_output, where
             session names the session and id the item or process. The
@@ -1353,6 +1372,7 @@ components:
             - $ref: "#/components/schemas/PushUnregisterResult"
             - $ref: "#/components/schemas/RepoListResult"
             - $ref: "#/components/schemas/SessionTerminatedResult"
+            - $ref: "#/components/schemas/SessionReviveResult"
             - $ref: "#/components/schemas/HostStatsResult"
             - $ref: "#/components/schemas/HostVersionResult"
             - $ref: "#/components/schemas/HostUpdateResult"
@@ -1362,6 +1382,7 @@ components:
             - $ref: "#/components/schemas/GatewayRestartServeResult"
             - $ref: "#/components/schemas/ResourcesResult"
             - $ref: "#/components/schemas/SessionLimitsResult"
+            - $ref: "#/components/schemas/ResourcesSettingsResult"
             - $ref: "#/components/schemas/SessionScopeResult"
             - $ref: "#/components/schemas/LimitsResult"
             - $ref: "#/components/schemas/AWSStatusResult"
@@ -1968,6 +1989,27 @@ components:
             True only when the decision is APPROVED. False is not an error:
             the approval was posted but does not count, and the operator must
             be told.
+    SessionReviveResult:
+      type: object
+      description: >
+        session.revive {session}: relaunch the agent of a session whose
+        terminal has exited, resuming its native conversation with the stored
+        launch model and effort. Operator only (needs_operator for a session
+        caller). Refusals: revive_needs_restart (no native id to resume; use
+        session.restart), legacy_terminal (a legacy tmux row) and
+        invalid_params (a hidden helper or an unknown session).
+      required: [type, session, revived]
+      properties:
+        type:
+          type: string
+          const: session
+        session:
+          $ref: "#/components/schemas/Session"
+        revived:
+          type: boolean
+          description: >
+            True when serve relaunched the agent; false when the terminal was
+            already running and nothing changed.
     SessionTerminatedResult:
       type: object
       required: [type, session, worktree_removed, branch]
@@ -4393,11 +4435,16 @@ components:
     SessionLimitsResult:
       type: object
       description: >
-        session.limits with memory_high or memory_max ("12G", "infinity")
-        stores the session's override and applies it to a running scope;
-        with neither it reports. Setting is the operator's (needs_operator
-        for a session) and is not a device method.
-      required: [type, session, limits, applied, scoped]
+        session.limits {session, memory_high?, memory_max?, clear?, force?}
+        with memory_high or memory_max ("12G", "infinity") stores the
+        session's override and applies it to a running scope; clear removes
+        the override and applies the defaults; with none of them it reports.
+        A memory_max at or below what a running session holds is
+        invalid_params with data.over_max unless force. Setting and clearing
+        are the operator's (needs_operator for a session). On the gateway a
+        read is a device read method; a size, clear or force needs
+        allow_destructive.
+      required: [type, session, limits, applied, scoped, override, defaults]
       properties:
         type:
           type: string
@@ -4412,6 +4459,119 @@ components:
           type: boolean
         scoped:
           type: boolean
+        override:
+          type: boolean
+          description: The session has limits of its own.
+        defaults:
+          $ref: "#/components/schemas/ResourceLimits"
+    ResourcesSettingsResult:
+      type: object
+      description: >
+        resources.settings {} (any caller; a device read method) reports the
+        host's session defaults. resources.settings_set {session?:
+        {memory_high?, memory_max?, memory_swap_max?}, sessions_slice?:
+        {memory_high?}, force?} changes them ("" resets a field; the slice
+        then is derived), applies them to the sessions slice and every
+        running scope at once and saves ~/.aiman/resources.yaml. It is the
+        operator's (needs_operator for a session) and needs
+        allow_destructive on the gateway. A bad size, memory_max below
+        memory_high or a slice above the user slice is invalid_params, as is
+        a memory_max at or below a running session's held memory unless
+        force (data.over_max). The apply fields are present only on a
+        settings_set answer.
+      required: [type, session, configured, sessions_slice, user_slice, supported, source, warnings]
+      properties:
+        type:
+          type: string
+          const: resources_settings
+        session:
+          $ref: "#/components/schemas/ResourceLimits"
+        configured:
+          type: object
+          description: The values the host stores, as written ("12G").
+          properties:
+            session:
+              type: object
+              properties:
+                memory_high:
+                  type: string
+                memory_max:
+                  type: string
+                memory_swap_max:
+                  type: string
+                cpu_weight:
+                  type: integer
+                io_weight:
+                  type: integer
+                tasks_max:
+                  type: integer
+            sessions_slice:
+              type: object
+              properties:
+                memory_high:
+                  type: string
+        sessions_slice:
+          type: object
+          required: [memory_high, derived]
+          properties:
+            memory_high:
+              type: integer
+              format: int64
+            derived:
+              type: boolean
+        user_slice:
+          type: object
+          properties:
+            memory_high:
+              type: integer
+              format: int64
+            memory_max:
+              type: integer
+              format: int64
+        supported:
+          type: boolean
+        source:
+          type: string
+          enum: [pushed, operator, default]
+        warnings:
+          type: array
+          items:
+            type: string
+        applied:
+          type: array
+          items:
+            type: string
+        overridden:
+          type: array
+          items:
+            type: string
+        over_high:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeldSession"
+        failed:
+          type: array
+          items:
+            type: object
+            required: [id, error]
+            properties:
+              id:
+                type: string
+              error:
+                type: string
+        slice_error:
+          type: string
+    HeldSession:
+      type: object
+      required: [id, held]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        held:
+          type: integer
+          format: int64
     SessionScopeResult:
       type: object
       description: >
@@ -5037,6 +5197,10 @@ components:
           type: string
           format: date-time
           description: Set on steer once a note reached the agent.
+        via:
+          type: string
+          enum: [pty, hook, plugin]
+          description: On steer with delivered_at, how the notes reached the agent; pty is typed, hook and plugin were claimed by the agent with steer.claim and steer.ack.
         kind:
           type: string
           description: Notification kind on notify.
@@ -5087,7 +5251,7 @@ components:
           type: boolean
           description: >
             Lets the device call pty.input, pty.create, pty.run, pty.kill,
-            pty.forget, session.create, session.restart, session.forget,
+            pty.forget, session.create, session.restart, session.revive, session.forget,
             review.post, agents.update, agents.install, agents.move_prefix and
             aws.login_start, open the terminal WebSocket, and close, drop,
             rename or remove a to-do whose

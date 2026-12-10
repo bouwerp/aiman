@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
@@ -152,7 +153,13 @@ type Manager struct {
 	netStart int
 	closed   bool
 	wg       sync.WaitGroup
+	// runMemory is Options.RunMemory, changed live by SetRunMemory.
+	runMemory atomic.Int64
 }
+
+// SetRunMemory replaces harness.run_memory (already clamped to the session
+// memory_high) for runs started from now on.
+func (m *Manager) SetRunMemory(v int64) { m.runMemory.Store(v) }
 
 // liveRun is a run that holds, or is starting, containers.
 type liveRun struct {
@@ -231,7 +238,9 @@ func NewManager(opts Options) (*Manager, error) {
 		return nil, err
 	}
 	start := ((opts.NetStart() % netSlots) + netSlots) % netSlots
-	return &Manager{opts: opts, live: map[string]*liveRun{}, nets: map[int]bool{}, netStart: start}, nil
+	m := &Manager{opts: opts, live: map[string]*liveRun{}, nets: map[int]bool{}, netStart: start}
+	m.runMemory.Store(opts.RunMemory)
+	return m, nil
 }
 
 // Close stops every start in flight and waits for it. Running containers stay;
@@ -305,7 +314,7 @@ func (m *Manager) Up(ctx context.Context, req UpRequest) (Run, error) {
 		return Run{}, err
 	}
 	var adapter DebugAdapter
-	limits := LimitOptions{ServiceMemory: m.opts.ServiceMemory, RunMemory: m.opts.RunMemory}
+	limits := LimitOptions{ServiceMemory: m.opts.ServiceMemory, RunMemory: m.runMemory.Load()}
 	// A debug run with no app.debug, or one asked for with DebugChecks,
 	// debugs only its checks: the app runs plainly.
 	debugChecks := req.DebugChecks || (req.Debug && f.App.Debug == nil && hasDebugChecks(sc))

@@ -154,10 +154,16 @@ type SessionsConfig struct {
 	// PeerNotes lets a session message a visible session outside its tree as
 	// a labelled steering note. Nil is on.
 	PeerNotes *bool `yaml:"peer_notes,omitempty"`
+	// SteerHooks lets an agent's hook claim its queued steering notes while it
+	// works, instead of waiting for them to be typed at idle. Nil is on.
+	SteerHooks *bool `yaml:"steer_hooks,omitempty"`
 }
 
 // PeerNotesOn reports whether peer notes are allowed; unset is on.
 func (c SessionsConfig) PeerNotesOn() bool { return c.PeerNotes == nil || *c.PeerNotes }
+
+// SteerHooksOn reports whether steer.claim is served; unset is on.
+func (c SessionsConfig) SteerHooksOn() bool { return c.SteerHooks == nil || *c.SteerHooks }
 
 // ServeAWSConfig is the AWS section of the serve config.
 type ServeAWSConfig struct {

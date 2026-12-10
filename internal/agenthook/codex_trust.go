@@ -78,7 +78,8 @@ func trustCodexHooks(ctx context.Context, rpc codexRPC, home string) ([]string, 
 	if err := rpc.Call(ctx, codexMethodHooksList, map[string]any{"cwds": []string{home}}, &list); err != nil {
 		return nil, fmt.Errorf("codex hooks/list: %w", err)
 	}
-	own := map[string]bool{reporterPath(home): true, todoReporterPath(home): true, gatePath(home): true}
+	own := map[string]bool{reporterPath(home): true, todoReporterPath(home): true, gatePath(home): true,
+		steerHookCommand(home, SteerVendorCodex): true}
 	state := map[string]any{}
 	var keys []string
 	for _, d := range list.Data {

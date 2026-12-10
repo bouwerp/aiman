@@ -69,6 +69,8 @@ func (s *Server) dispatchLifecycle(ctx context.Context, req Request) Response {
 	switch req.Method {
 	case "session.restart":
 		return s.handleSessionRestart(ctx, req)
+	case "session.revive":
+		return s.handleSessionRevive(ctx, req)
 	case "session.terminate":
 		return s.handleSessionTerminate(ctx, req)
 	case "session.land":
@@ -81,6 +83,10 @@ func (s *Server) dispatchLifecycle(ctx context.Context, req Request) Response {
 		return s.handleHostUpdate(ctx, req)
 	case "resources.get":
 		return s.handleResourcesGet(ctx, req)
+	case "resources.settings":
+		return s.handleResourcesSettings(ctx, req)
+	case "resources.settings_set":
+		return s.handleResourcesSettingsSet(ctx, req)
 	case "session.limits":
 		return s.handleSessionLimits(ctx, req)
 	case "session.adopt_scope":
