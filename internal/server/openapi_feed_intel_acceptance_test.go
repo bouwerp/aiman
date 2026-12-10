@@ -1,5 +1,3 @@
-//go:build acceptance_p9
-
 // Acceptance tests for intel-feed P9 (docs/specs/intel-feed.md §11.1, §13). Do not edit: the piece's child must make them pass.
 
 package server

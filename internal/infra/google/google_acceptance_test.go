@@ -1,5 +1,3 @@
-//go:build acceptance_p4a
-
 // Acceptance tests for intel-feed P4a (docs/specs/intel-feed.md §7.1-7.2). Do not edit: the piece's child must make them pass.
 
 package google_test

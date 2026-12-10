@@ -1,5 +1,3 @@
-//go:build acceptance_p6
-
 // Acceptance tests for intel-feed P6 (docs/specs/intel-feed.md §9). Do not edit: the piece's child must make them pass.
 
 package feed_test
@@ -134,12 +132,11 @@ func (s *cdStore) DailyFeedBatches(_ context.Context, since time.Time) (int, err
 
 // cdInsights is the insight store: versions per topic, as feeddb's writer.
 type cdInsights struct {
-	mu      sync.Mutex
-	rows    []domain.FeedInsight
-	puts    []domain.FeedInsight // what the manager passed, before numbering
-	asked   [][]string
-	nextID  int64
-	putTime time.Time
+	mu     sync.Mutex
+	rows   []domain.FeedInsight
+	puts   []domain.FeedInsight // what the manager passed, before numbering
+	asked  [][]string
+	nextID int64
 }
 
 func (s *cdInsights) Put(_ context.Context, in domain.FeedInsight) (domain.FeedInsight, error) {

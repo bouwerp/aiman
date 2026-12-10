@@ -1,5 +1,3 @@
-//go:build acceptance_p7
-
 // Acceptance tests for intel-feed P7 (docs/specs/intel-feed.md §10.1, §10.2, §14). Do not edit: the piece's child must make them pass.
 
 package server

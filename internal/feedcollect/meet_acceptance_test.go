@@ -1,5 +1,3 @@
-//go:build acceptance_p4b
-
 // Acceptance tests for intel-feed P4b (docs/specs/intel-feed.md §6.5). Do not edit: the piece's child must make them pass.
 
 package feedcollect_test

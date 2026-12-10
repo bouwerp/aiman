@@ -1,5 +1,3 @@
-//go:build acceptance_p0
-
 // Acceptance tests for intel-feed P0 (docs/specs/intel-feed.md §12). Do not edit: the piece's child must make them pass.
 
 package config

@@ -1,5 +1,3 @@
-//go:build acceptance_p5
-
 // Acceptance tests for intel-feed P5 (docs/specs/intel-feed.md §5). Do not edit: the piece's child must make them pass.
 
 package feedcollect_test

@@ -1,5 +1,3 @@
-//go:build acceptance_p3b
-
 // Acceptance tests for intel-feed P3b (docs/specs/intel-feed.md §6.4, rows aws_logs and aws_trail). Do not edit: the piece's child must make them pass.
 
 package feedcollect_test

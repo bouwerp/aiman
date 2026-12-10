@@ -1,5 +1,3 @@
-//go:build acceptance_p3 || acceptance_p3b
-
 // Acceptance tests for intel-feed P3 (docs/specs/intel-feed.md §6.4, rows aws_stacks and aws_alarms). Do not edit: the piece's child must make them pass.
 
 package feedcollect_test

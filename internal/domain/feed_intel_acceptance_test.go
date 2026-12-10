@@ -1,5 +1,3 @@
-//go:build acceptance_p1
-
 // Acceptance tests for intel-feed P1 (docs/specs/intel-feed.md §1). Do not edit: the piece's child must make them pass.
 
 package domain_test

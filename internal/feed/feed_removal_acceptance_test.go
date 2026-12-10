@@ -1,5 +1,3 @@
-//go:build acceptance_p8
-
 // Acceptance tests for intel-feed P8 (docs/specs/intel-feed.md §8). Do not edit: the piece's child must make them pass.
 
 package feed_test

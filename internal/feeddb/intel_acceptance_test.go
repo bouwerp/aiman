@@ -1,5 +1,3 @@
-//go:build acceptance_p1
-
 // Acceptance tests for intel-feed P1 (docs/specs/intel-feed.md §4). Do not edit: the piece's child must make them pass.
 
 package feeddb_test
@@ -301,7 +299,7 @@ func TestDocumentsSearchAndPages(t *testing.T) {
 		if p.EOF {
 			break
 		}
-		if len(p.Text) == 0 {
+		if p.Text == "" {
 			t.Fatalf("empty page before EOF at %d", off)
 		}
 	}

@@ -11,6 +11,8 @@ import (
 
 func TestEnsureOnHostWritesReporterOnlyWhenNoAgents(t *testing.T) {
 	home := t.TempDir()
+	// An agent on this machine's PATH (freehand, say) would add its own hook.
+	t.Setenv("PATH", t.TempDir())
 	results, err := EnsureOnHost(home)
 	if err != nil {
 		t.Fatal(err)

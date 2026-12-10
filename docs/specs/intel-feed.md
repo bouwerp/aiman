@@ -1056,24 +1056,24 @@ P0 owns the file and adds every new key with its accessor (`RetentionOrDefault`,
 
 ## 16. Additions settled while writing the acceptance tests
 
-Every acceptance test file carries the build tag `acceptance_<piece>` (P3's file also builds for `acceptance_p3b`), so the branch builds and `make ci` passes while other pieces are open. Run a piece's tests with its tag. The coordinator removes the tags in one commit after every piece has landed and runs all of them together.
+The acceptance tests were built behind per-piece tags while pieces were open; the tags were removed once every piece landed, so they run in `make ci`.
 
 ### Acceptance commands
 
 | Piece | Command |
 |---|---|
-| P0 | `go test -tags acceptance_p0 ./internal/feedsources ./internal/feedcollect -run 'TestStore|TestReload|TestFactory|TestPollNoMutes|TestPurge|TestBackfill' && go test -tags acceptance_p0 ./internal/infra/config -run TestFeedConfig` |
-| P1 | `go test -tags acceptance_p1 ./internal/feeddb -run 'TestSearch|TestEntities|TestDocuments|TestInsights|TestPruneCascade|TestRequests' && go test -tags acceptance_p1 ./internal/domain -run 'TestEntities|TestInsights'` |
-| P2 | `go test -tags acceptance_p2 ./internal/feedcollect -run TestJira` |
-| P3 | `go test -tags acceptance_p3 ./internal/feedcollect -run 'TestAWSStacks|TestAWSAlarms|TestAWSPollCap'` |
-| P3b | `go test -tags acceptance_p3b ./internal/feedcollect -run 'TestAWSLogs|TestAWSTrail'` |
-| P4a | `TMPDIR=/tmp go test -tags acceptance_p4a ./internal/infra/google ./internal/server ./internal/agenthook ./cmd/aiman ./internal/aimanskill ./internal/infra/skills -run TestGoogle` |
-| P4b | `go test -tags acceptance_p4b ./internal/feedcollect -run TestMeet` |
-| P5 | `go test -tags acceptance_p5 ./internal/feedcollect -run 'TestGitHubEnrich|TestExtract'` |
-| P6 | `go test -tags acceptance_p6 ./internal/feed -run 'TestCondense|TestInsightVersions|TestDailySummary'` |
-| P7 | `go test -tags acceptance_p7 ./internal/feedpush ./internal/usecase ./internal/server -run 'TestPush|TestIntelFile'` |
-| P8 | `go test -tags acceptance_p8 ./internal/feed ./internal/gateway ./internal/infra/sqlite ./internal/feeddb ./internal/server -run Feed` |
-| P9 | `go test -tags acceptance_p9 ./internal/server -run 'TestFeedSearch|TestFeedEvent|TestFeedInsights|TestFeedSources|TestOpenAPI' && TMPDIR=/tmp go test -tags acceptance_p9 ./internal/gateway ./cmd/aiman ./internal/ui -run Feed` |
+| P0 | `go test ./internal/feedsources ./internal/feedcollect -run 'TestStore|TestReload|TestFactory|TestPollNoMutes|TestPurge|TestBackfill' && go test ./internal/infra/config -run TestFeedConfig` |
+| P1 | `go test ./internal/feeddb -run 'TestSearch|TestEntities|TestDocuments|TestInsights|TestPruneCascade|TestRequests' && go test ./internal/domain -run 'TestEntities|TestInsights'` |
+| P2 | `go test ./internal/feedcollect -run TestJira` |
+| P3 | `go test ./internal/feedcollect -run 'TestAWSStacks|TestAWSAlarms|TestAWSPollCap'` |
+| P3b | `go test ./internal/feedcollect -run 'TestAWSLogs|TestAWSTrail'` |
+| P4a | `TMPDIR=/tmp go test ./internal/infra/google ./internal/server ./internal/agenthook ./cmd/aiman ./internal/aimanskill ./internal/infra/skills -run TestGoogle` |
+| P4b | `go test ./internal/feedcollect -run TestMeet` |
+| P5 | `go test ./internal/feedcollect -run 'TestGitHubEnrich|TestExtract'` |
+| P6 | `go test ./internal/feed -run 'TestCondense|TestInsightVersions|TestDailySummary'` |
+| P7 | `go test ./internal/feedpush ./internal/usecase ./internal/server -run 'TestPush|TestIntelFile'` |
+| P8 | `go test ./internal/feed ./internal/gateway ./internal/infra/sqlite ./internal/feeddb ./internal/server -run Feed` |
+| P9 | `go test ./internal/server -run 'TestFeedSearch|TestFeedEvent|TestFeedInsights|TestFeedSources|TestOpenAPI' && TMPDIR=/tmp go test ./internal/gateway ./cmd/aiman ./internal/ui -run Feed` |
 
 ### Older tests a piece must update
 
