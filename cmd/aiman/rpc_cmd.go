@@ -70,6 +70,7 @@ var rpcMethods = map[string]bool{
 	"resources.get":          true,
 	"resources.settings":     true,
 	"resources.settings_set": true,
+	"session.limits":         true,
 	"agents.status":          true,
 	"agents.update":          true,
 	"agents.install":         true,
