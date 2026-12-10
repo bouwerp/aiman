@@ -103,6 +103,7 @@ func Run(root, id string) (err error) {
 
 		Role:     spec.Role,
 		ParentID: spec.ParentID,
+		BootID:   CurrentBootID(),
 	}
 	if err := writeMeta(dir, meta); err != nil {
 		return fmt.Errorf("holder: write meta: %w", err)
