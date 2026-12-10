@@ -295,7 +295,6 @@ func TestSteerHookInstallsPostToolUseGroups(t *testing.T) {
 		{"claude", ".claude/settings.json", "PostToolUse"},
 		{"codex", ".codex/hooks.json", "PostToolUse"},
 		{"grok", ".grok/hooks/aiman.json", "PostToolUse"},
-		{"copilot", ".copilot/settings.json", "postToolUse"},
 	} {
 		t.Run(c.vendor, func(t *testing.T) {
 			groups := steerGroups(t, filepath.Join(home, c.path), c.event)
@@ -358,16 +357,17 @@ func agyPreInvocationFiles(t *testing.T, home string) []string {
 	return found
 }
 
-func TestSteerHookInstallsAgyPreInvocation(t *testing.T) {
+// Copilot (unverified: the account is refused by policy) and agy (its hook
+// never fired in the live check) stay off until a live check passes
+// (Decision 7).
+func TestSteerHookNotInstalledForUncheckedVendors(t *testing.T) {
 	home := t.TempDir()
-	steerHookInstall(t, home, true, ".gemini")
-	files := agyPreInvocationFiles(t, home)
-	if len(files) != 1 {
-		t.Fatalf("PreInvocation steer entries in %v, want one file", files)
+	steerHookInstall(t, home, true, ".copilot", ".gemini")
+	if groups := steerGroups(t, filepath.Join(home, ".copilot/settings.json"), "postToolUse"); len(groups) != 0 {
+		t.Errorf("copilot has %d steer groups, want 0", len(groups))
 	}
-	body, _ := os.ReadFile(files[0]) //nolint:gosec // G304: test temp dir
-	if !strings.Contains(string(body), SteerHookMarker+" agy") {
-		t.Errorf("agy entry does not run the script with vendor agy: %s", body)
+	if files := agyPreInvocationFiles(t, home); len(files) != 0 {
+		t.Errorf("agy PreInvocation steer entries in %v, want none", files)
 	}
 }
 
