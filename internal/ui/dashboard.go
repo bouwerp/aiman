@@ -187,6 +187,7 @@ const (
 	viewStateFeedSettings       // Admin Menu → Feed
 	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
 	viewStateShare              // `>` on a session: send a secret or file, list the inbox
+	viewStateResources          // "Resources on <host>": session memory limits through serve
 )
 
 type mainTab int
@@ -377,6 +378,7 @@ type Model struct {
 	localModels      *localModelsView               // "Local models on <host>" page state
 	share            *shareView                     // share menu of the selected session
 	artifactDefaults *artifactDefaultsView          // "Artifact sharing on <host>" page state
+	resPage          *resourcesPageView             // "Resources on <host>" page state
 	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
 	overview         *overviewView                  // Overview page state
 	overviewStatus   map[string]*overviewHostStatus // host → newest overview run, for the header banner
@@ -3286,6 +3288,10 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
+	case viewStateResources:
+		model, cmd := m.handleResourcesUpdate(msg)
+		return model, cmd, true
+
 	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
@@ -3728,6 +3734,9 @@ func (m *Model) renderView() string {
 
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
+
+	case viewStateResources:
+		return m.renderResourcesView()
 
 	case viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		return m.renderHostPage()
