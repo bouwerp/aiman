@@ -193,12 +193,8 @@ func runSession(args []string) error {
 			return errUsage
 		}
 		return callAndPrint(sock, "session.pin", map[string]any{"id": args[1], "pinned": args[0] == "pin"})
-	case "forget":
-		if len(args) < 2 {
-			writeCLIError(server.CodeInvalidParams, "session forget requires a target")
-			return errUsage
-		}
-		return callAndPrint(sock, "session.forget", map[string]any{"id": args[1]})
+	case "forget", "revive":
+		return runSessionTarget(sock, args)
 	case "restart":
 		flags, rest := takeFlags(args[1:])
 		if len(rest) < 1 || flags["agent"] == "" {
@@ -213,12 +209,6 @@ func runSession(args []string) error {
 			params["effort"] = flags["effort"]
 		}
 		return callAndPrint(sock, "session.restart", params)
-	case "revive":
-		if len(args) < 2 {
-			writeCLIError(server.CodeInvalidParams, "session revive <target>")
-			return errUsage
-		}
-		return callAndPrint(sock, "session.revive", map[string]any{"session": args[1]})
 	case "terminate":
 		flags, rest := takeFlags(args[1:])
 		if len(rest) < 1 {
@@ -245,6 +235,18 @@ func runSession(args []string) error {
 		writeCLIError(server.CodeInvalidParams, "unknown session command "+args[0])
 		return errUsage
 	}
+}
+
+// runSessionTarget runs a session command that takes only a target.
+func runSessionTarget(sock string, args []string) error {
+	if len(args) < 2 {
+		writeCLIError(server.CodeInvalidParams, "session "+args[0]+" <target>")
+		return errUsage
+	}
+	if args[0] == "forget" {
+		return callAndPrint(sock, "session.forget", map[string]any{"id": args[1]})
+	}
+	return callAndPrint(sock, "session.revive", map[string]any{"session": args[1]})
 }
 
 // sessionCreateParams maps `session create` flags to session.create params.

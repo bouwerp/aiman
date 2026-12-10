@@ -250,7 +250,7 @@ func checkSteerPluginRun(t *testing.T, run steerPluginRun, sendOK func(string) b
 	if claim < 0 || send < 0 || ack < 0 {
 		t.Fatalf("modifying the flag: claim %d send %d ack %d; log %v", claim, send, ack, run.after)
 	}
-	if !(claim < send && send < ack) {
+	if claim >= send || send >= ack {
 		t.Fatalf("order claim %d, send %d, ack %d; the ack must follow the steer call: %v", claim, send, ack, run.after)
 	}
 	sends := linesWith(run.after, "send ")
