@@ -69,6 +69,8 @@ func (s *Server) dispatchLifecycle(ctx context.Context, req Request) Response {
 	switch req.Method {
 	case "session.restart":
 		return s.handleSessionRestart(ctx, req)
+	case "session.revive":
+		return s.handleSessionRevive(ctx, req)
 	case "session.terminate":
 		return s.handleSessionTerminate(ctx, req)
 	case "session.land":

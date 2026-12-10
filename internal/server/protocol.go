@@ -24,6 +24,9 @@ const (
 	// CodeLegacyTerminal refuses a session that still runs in tmux. The
 	// message carries the command that stops it on the host.
 	CodeLegacyTerminal = "legacy_terminal"
+	// CodeReviveNeedsRestart is a revive of a session with no agent session id
+	// to resume; aiman session restart relaunches it with a fresh conversation.
+	CodeReviveNeedsRestart = "revive_needs_restart"
 	// CodeGateNeedsOperator refuses a session's attempt to close, drop, remove
 	// or edit the open design gate, or to approve a design for another session.
 	CodeGateNeedsOperator = "gate_needs_operator"

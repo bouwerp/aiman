@@ -206,6 +206,7 @@ func (s *Server) queueHandoverPointer(ctx context.Context, sess domain.Session, 
 	default:
 		return false
 	}
+	s.pointers.record(s.pointerDir(), sess.ID, time.Now())
 	if s.handovers != nil && s.handovers.HoldPointer(sess.ID, text) {
 		return true
 	}

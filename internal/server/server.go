@@ -243,6 +243,11 @@ type Server struct {
 	// restart is what session.restart needs beyond the session; empty until
 	// SetRestartDeps, and a restart then launches the bare agent command.
 	restart RestartDeps
+	// revive is what serve's own revive needs; nil until SetReviveDeps, and
+	// nothing is revived then.
+	revive *ReviveDeps
+	// pointers records when serve last queued a handover pointer per session.
+	pointers pointerLog
 	// hostStats samples /proc for host.stats, on its first call.
 	hostStats *hoststats.Sampler
 	// limits caches each provider's remaining allowance; nil until SetLimits.
@@ -507,7 +512,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handlePin(ctx, req)
 	case "session.forget":
 		return s.handleForget(ctx, req)
-	case "session.restart", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get":
+	case "session.restart", "session.revive", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get":
 		return s.dispatchLifecycle(ctx, req)
 	case "host.daemons", "host.logs", "host.restart":
 		return s.dispatchHostDaemons(ctx, req)
@@ -567,26 +572,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handleTodo(ctx, req)
 	case "steer.claim", "steer.ack":
 		return s.handleSteerClaim(ctx, req)
-	case "pty.create":
-		return s.handlePTYCreate(ctx, req)
-	case "pty.list":
-		return s.handlePTYList(ctx, req)
-	case "pty.get":
-		return s.handlePTYGet(ctx, req)
-	case "pty.input":
-		return s.handlePTYInput(ctx, req)
-	case "pty.run":
-		return s.handlePTYRun(ctx, req)
-	case "pty.wait-output":
-		return s.handlePTYWaitOutput(ctx, req)
-	case "pty.capture":
-		return s.handlePTYCapture(ctx, req)
-	case "pty.resize":
-		return s.handlePTYResize(ctx, req)
-	case "pty.kill":
-		return s.handlePTYKill(ctx, req)
-	case "pty.forget":
-		return s.handlePTYForget(ctx, req)
+	case "pty.create", "pty.list", "pty.get", "pty.input", "pty.run", "pty.wait-output", "pty.capture", "pty.resize", "pty.kill", "pty.forget":
+		return s.dispatchPTY(ctx, req)
 	default:
 		return Response{ID: req.ID, Error: &Error{Code: CodeInvalidParams, Message: "unknown method " + req.Method}}
 	}

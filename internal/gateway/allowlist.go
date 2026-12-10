@@ -62,12 +62,14 @@ var (
 	// sign-in code and the other ends a profile's console session.
 	// aws.credentials_put is here because it replaces a profile's host
 	// credentials.
+	// session.revive is here because it relaunches an agent process on the
+	// host, as session.restart does.
 	// host.update, host.restart and gateway.restart_serve are here because they
 	// restart daemons. host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
 	deviceDestructiveMethods = []string{
 		"pty.input", "pty.create", "pty.run", "pty.kill", "pty.forget",
-		"session.create", "session.restart", "session.forget",
+		"session.create", "session.restart", "session.revive", "session.forget",
 		"review.post",
 		"agents.update", "agents.install", "agents.move_prefix",
 		"aws.login_start", "aws.login_code", "aws.logout", "aws.credentials_put",
