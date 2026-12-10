@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	harnessscanner "github.com/bouwerp/aiman/build/harness-scanner"
 	"github.com/bouwerp/aiman/internal/agentjob"
@@ -175,6 +176,10 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 		return nil
 	}
 	srv.SetFeed(server.FeedDeps{Enabled: true, Store: db, Events: events, Dir: fdir, Settings: f})
+	if f.PushOn() {
+		pusher := srv.FeedPusher(filepath.Join(fdir, "push.json"), f.PushMinGapOrDefault())
+		go srv.RunFeedPush(ctx, pusher, events, feedPushOn(dir))
+	}
 	if agent == "" {
 		log.Printf("feed: no agent the job container can run in feed.agent or the %s tier; batches wait", f.TierOrDefault())
 	} else {
@@ -213,4 +218,35 @@ func feedOffSources(f config.FeedConfig) []domain.FeedSource {
 		out = append(out, domain.FeedSource(s))
 	}
 	return out
+}
+
+// feedPushOn reads each subscription's push switch from the subscription
+// file on every call, so a change applies without a restart. An unknown
+// subscription pushes nothing.
+func feedPushOn(dir string) func(sub string) bool {
+	store := feedsources.Store{Path: feedsources.Path(filepath.Dir(dir))}
+	var (
+		mu     sync.Mutex
+		loaded time.Time
+		file   feedsources.File
+		loadOK bool
+	)
+	return func(sub string) bool {
+		mu.Lock()
+		if time.Since(loaded) > 5*time.Second {
+			f, err := store.Load()
+			file, loadOK, loaded = f, err == nil, time.Now()
+		}
+		f, ok := file, loadOK
+		mu.Unlock()
+		if !ok {
+			return false
+		}
+		for _, s := range f.Subscriptions {
+			if s.ID == sub {
+				return s.Enabled && s.PushOn()
+			}
+		}
+		return false
+	}
 }

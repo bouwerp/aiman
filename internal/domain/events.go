@@ -168,6 +168,9 @@ const (
 	// EventHarnessAWSApplied records an applied aws plan: run, service,
 	// resources, calls and warnings (counts).
 	EventHarnessAWSApplied EventKind = "harness.aws_applied"
+	// EventFeedPushed records a feed note sent to a session: the event ids it
+	// shows and their count, never a title.
+	EventFeedPushed EventKind = "feed.pushed"
 	// EventHarnessAWSWrite records the operator's write to a run's aws
 	// service: run, service, op, the bucket, table or queue, key_sha256 and
 	// payload_sha256, never a key or value; a reset adds resources and calls.
