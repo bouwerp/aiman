@@ -867,3 +867,274 @@ memory:
 ## 12. Open items
 
 - Resolved by M2's tests: the Hindsight paths and field names are confirmed against the 1.3.2 OpenAPI document and pinned in 4.8.
+
+## 13. Engine interface, FTS5 adapter and eval (B1 to B3)
+
+Design: `.aiman_design_memory_auto.md`, section "Engine interface and FTS5 comparison" and Breakdown rows B1, B2, B3. B1 makes the engine replaceable. B2 adds a second engine. B3 measures both on this host's transcripts. None of the three changes serve's wiring or config: serve still builds the broker with the Hindsight `*Client`.
+
+### 13.1 B1: `memory.Engine` (`internal/memory/engine_iface.go`)
+
+The broker calls only this interface. The method list is every call the broker, `read.go`, `drain.go` and `retain.go` make on `*Client` today, exported:
+
+```go
+type Engine interface {
+    Capabilities() Caps
+    Health(ctx context.Context) error                         // GET /health
+    Version(ctx context.Context) (string, error)              // api_version
+    Banks(ctx context.Context) ([]string, error)              // every bank id
+    CreateBank(ctx context.Context, bank string) error        // was createBank (mission, config, overview page)
+    Retain(ctx context.Context, bank, op string, item RetainItem) error // was retain; op is the broker's id
+    Operation(ctx context.Context, bank, op string) (string, error)     // was operation
+    Recall(ctx context.Context, bank string, q RecallQuery) ([]Hit, error) // was recall
+    Reflect(ctx context.Context, bank, query string, tags []string) (ReflectResult, error) // was reflect
+    PageTree(ctx context.Context, bank string) ([]Page, error)          // was pageTree
+    ReadPage(ctx context.Context, bank, id string) (Page, error)        // was page
+    Forget(ctx context.Context, bank, id string) error                  // was invalidate
+    BankStats(ctx context.Context, bank string) (BankStatus, error)     // was bankStats
+    LLMTokensSince(ctx context.Context, bank string, since time.Time) (int, error) // was llmTokensSince
+}
+
+// Caps says which optional parts an engine has.
+type Caps struct {
+    Reflect  bool // Reflect answers
+    Overview bool // CreateBank makes a repo bank's overview page; recall type "page" reads it
+    Pages    bool // PageTree and ReadPage answer (memory.pages)
+    Spend    bool // LLMTokensSince counts real LLM tokens
+}
+
+// RetainItem is one retain item. It keeps the JSON tags of today's retainItem:
+// queue rows store it as JSON, and rows queued before B1 must still decode.
+type RetainItem struct {
+    Content           string            `json:"content"`
+    DocumentID        string            `json:"document_id,omitempty"`
+    UpdateMode        string            `json:"update_mode,omitempty"` // "", "replace" or "append"
+    Strategy          string            `json:"strategy,omitempty"`
+    Tags              []string          `json:"tags,omitempty"`
+    Entities          []Entity          `json:"entities,omitempty"`
+    ObservationScopes [][]string        `json:"observation_scopes,omitempty"`
+    Metadata          map[string]string `json:"metadata,omitempty"`
+}
+type Entity struct { Text string `json:"text"` }
+
+// RecallQuery is one bank's recall (4.7, 4.8).
+type RecallQuery struct {
+    Query     string
+    Types     []string // world, experience, observation; empty is all
+    MaxTokens int      // 0 is no cut
+    Tags      []string
+    TagsMatch string   // any, all, any_strict, all_strict, exact; "" is any
+}
+
+// Hit is one recalled memory. Score is the engine's final score.
+type Hit struct {
+    ID, Text, Type string
+    Tags           []string
+    MentionedAt    time.Time
+    Score          float64
+}
+
+var ErrUnsupported = errors.New("the memory engine does not support this") // unavailable, data.reason "unsupported"
+```
+
+Rules:
+
+- `*Client` implements `Engine` with the requests of 4.8, unchanged. `var _ Engine = (*Client)(nil)` is in `engine_iface.go`. `(*Client).Capabilities()` is all true. The unexported methods are renamed to the exported ones; no wrapper stays.
+- Not found: every engine answers an unknown bank, memory or page with an error that satisfies `errors.Is(err, ErrNotFound)`. `*Client` does this through `httpError.Is`: a 404 matches `ErrNotFound`. The broker's `isNotFound` becomes `errors.Is(err, ErrNotFound)`. `Operation` keeps its rule: an unknown op answers `"not_found", nil`.
+- `Options` gains `Engine Engine`. `Client *Client` stays, so callers and tests that set it do not change. `NewBroker` uses `Engine` when it is set, else `Client`. With neither it fails. This is the least disruptive choice: serve and every M2 test keep `Client`.
+- The broker reads `Capabilities()` at each call. When a capability is false:
+  - `Reflect` false: `Broker.Reflect` answers `ErrUnsupported` after the scope and parameter checks and before the health and budget checks. It never calls `Engine.Reflect`.
+  - `Pages` false: `Broker.Pages` answers `ErrUnsupported` after the scope checks. It never calls `PageTree` or `ReadPage`.
+  - `Overview` false: `Broker.Recall` with type `page` adds no page item and calls neither `PageTree` nor `ReadPage`. It is not an error, because the hook path always asks for `page`.
+  - `Spend` false: the broker never calls `LLMTokensSince`. Today's spend is 0, `overBudget` is false, and `Status.Today.Tokens` is 0.
+- serve's `memErr` (`internal/server/handlers_memory_v2.go`, owned by B1 for this one case) maps `ErrUnsupported` to `unavailable` with `data.reason: "unsupported"`.
+- No behaviour change for Hindsight: every M2 to M5 test passes unchanged.
+
+Files: `internal/memory/engine_iface.go` (new), `client.go`, `broker.go`, `read.go`, `drain.go`, `retain.go`, `scope.go` (`rank` takes a `Hit`), `types.go` (`Options.Engine`, `ErrUnsupported`), `internal/server/handlers_memory_v2.go` (`memErr`).
+
+Tests: `go test ./internal/memory -run TestEngineInterface` (`internal/memory/engine_iface_acceptance_test.go`), and the existing `go test ./internal/memory/... ./internal/server -run Memory`.
+
+### 13.2 B2: FTS5 adapter (`internal/memory/fts`)
+
+A memory engine in one SQLite file, with no LLM and no network. Not wired into serve or config yet.
+
+```go
+package fts
+
+const ChunkTokens = 256        // most tokens in one chunk
+const Version = "fts5-1"       // Version() answer
+const MaxHits = 100            // most hits of one Recall
+
+type Options struct {
+    Now func() time.Time // nil is time.Now; the retain time and the recency age
+}
+func Open(path string) (*Store, error)                // OpenWith(path, Options{})
+func OpenWith(path string, o Options) (*Store, error) // makes the file and its tables
+func (s *Store) Close() error
+// *Store implements memory.Engine; var _ memory.Engine = (*Store)(nil).
+
+func Tokens(s string) int                 // token estimate: ceil(runes / 4)
+func Chunk(text string, maxTokens int) []string
+func Query(q string) string               // the sanitised FTS5 MATCH expression
+```
+
+Storage:
+
+- Driver: `modernc.org/sqlite` (pure Go, driver name `sqlite`), as serve uses. WAL, `busy_timeout(5000)`. `*Store` is safe for concurrent use.
+- Tables: `fts_banks(bank TEXT PRIMARY KEY, created_at INTEGER)`, `fts_ops(op TEXT PRIMARY KEY, bank TEXT, status TEXT, created_at INTEGER)`, and one FTS5 table `fts_chunks(text, bank UNINDEXED, document UNINDEXED, tags UNINDEXED, id UNINDEXED, created_at UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2')`. `tags` is `|t1|t2|` (each tag between `|`, sorted, distinct); a tag that holds `|` is `memory.ErrInvalid`. `created_at` is Unix milliseconds. All banks share the table; every query filters on `bank`.
+
+Methods:
+
+- `Capabilities()`: all false.
+- `Health`: a `SELECT 1`. `Version`: `fts.Version`.
+- `CreateBank`: insert into `fts_banks`; a second call is no error. `Banks`: every bank, sorted.
+- `Retain(bank, op, item)`: unknown bank is `ErrNotFound`. A known `op` is a no-op (nil). Else, in one transaction: with `UpdateMode` other than `append` and a `DocumentID`, delete that document's chunks in the bank first; then store `Chunk(item.Content, ChunkTokens)`, chunk `n` (from 0) with id `<op>-<n>`, the item's tags and `created_at` now; then the op row with status `completed`. Retain is synchronous: `Operation` answers `completed` at once.
+- `Operation(bank, op)`: the op's status, else `"not_found", nil`.
+- `Chunk(text, max)`: split `text` into lines. Join lines greedily with `\n` while `Tokens` of the chunk stays at most `max`. A line over `max` splits at whitespace into word groups. A word over `max` splits into pieces of `max*4` runes. Chunks are trimmed; empty chunks are dropped. `Tokens` of every chunk is at most `max`. Without words over `max`, the words of all chunks in order are the words of `text`.
+- `Query(q)`: lower case; split on every rune that is not a letter or a digit (`unicode.IsLetter`, `unicode.IsDigit`); drop empty tokens; keep the first 32 distinct tokens in order; wrap each in `"` (a `"` inside doubles, for safety); join with ` OR `. No token gives `""`. So FTS5 operators, columns, `*`, `^`, `NEAR` and unbalanced quotes in the query never reach the parser.
+- `Recall(bank, q)`: unknown bank is `ErrNotFound`. `Query(q.Query)` empty gives no hits and no error. `TagsMatch` outside the five values is `memory.ErrInvalid`. Every chunk has type `world`: when `q.Types` is not empty and holds neither `world` nor `experience`, there are no hits. Rows: `fts_chunks MATCH ? AND bank = ?`, ordered by `bm25(fts_chunks)`, at most 1000 candidates, then the tag filter in Go:
+  - no tags: every row.
+  - `any`: a row with at least one of the tags, or with no tags.
+  - `any_strict`: a row with at least one of the tags.
+  - `all`: a row with every tag, or with no tags.
+  - `all_strict`: a row with every tag.
+  - `exact`: a row whose tag set equals the tags.
+  These are Hindsight's documented `tags_match` meanings (4.8): the non-strict modes keep untagged memories.
+- Score: `rel = -bm25` (bm25 is lower for a better match) times the recency boost `1 + 0.5 * 2^(-age_days / 30)`, where `age_days` is (now - `created_at`) in days, 0 when negative. Hits sort by score, highest first; ties by id. At most `MaxHits`.
+- Budget: with `MaxTokens > 0`, hits are kept in order while the sum of `Tokens(text)` stays at most `MaxTokens`; the first hit that does not fit ends the list. `MaxTokens` 0 is no cut. This is the broker's estimate: its text budget is `budget_tokens * 4` runes (4.7).
+- `Hit`: `ID` the chunk id, `Text` the chunk, `Type` `world`, `Tags` as stored (sorted), `MentionedAt` `created_at`, `Score` as above.
+- `Forget(bank, id)`: delete that chunk. No such chunk in that bank is `ErrNotFound`.
+- `BankStats(bank)`: `Documents` is the distinct documents with at least one chunk, `Facts` the chunks. Unknown bank is `ErrNotFound`.
+- `LLMTokensSince`: `0, nil`. `Reflect`, `PageTree`, `ReadPage`: `memory.ErrUnsupported`.
+
+Tests: `go test ./internal/memory/fts` (`internal/memory/fts/fts_acceptance_test.go`).
+
+### 13.3 B3: eval (`internal/memory/eval`, `cmd/aiman/memory_eval.go`)
+
+`aiman memory eval` replays this host's transcripts through one or more engines and asks a judge which recalled items would have helped. It measures recall usefulness, not task outcome.
+
+```go
+package eval
+
+type Turn = transcript.Item
+
+type Session struct {
+    ID, Repo, Agent string    // Repo is owner/name
+    Start           time.Time
+    Task            string    // "" when the source has none
+    Turns           []Turn
+}
+
+// Source lists sessions that started at or after since, in repos (empty: all).
+type Source interface {
+    Sessions(ctx context.Context, since time.Time, repos []string) ([]Session, error)
+}
+
+type Recalled struct {
+    ID, Text string
+    Score    float64
+}
+
+// Judge scores each item 0 to 3 for how much it would have helped later.
+type Judge interface {
+    Score(ctx context.Context, later Session, items []Recalled) ([]int, error)
+}
+
+type Config struct {
+    Since, Split  time.Time
+    Repos         []string      // owner/name, case ignored; empty is all
+    K             int           // items per recall given to the judge; 0 is 8
+    JudgeBudget   int           // most Judge.Score calls; 0 is no limit
+    RecallBudget  int           // RecallQuery.MaxTokens; 0 is memory.DefaultRecallBudget
+    RetainItems   int           // transcript items per retain; 0 is 40
+    Redactions    []string      // exact values to mask (memory.NormaliseTurns)
+    Now           func() time.Time // nil is time.Now; latency clock
+    Poll          time.Duration // operation poll; 0 is 2s
+    RetainTimeout time.Duration // per operation; 0 is 10m
+}
+
+type Report struct {
+    Since, Split time.Time
+    Train        int    // sessions retained (Start before Split)
+    Queries      int    // sessions evaluated
+    Skipped      int    // query sessions with no query text or no train session in their repo
+    JudgeCalls   int
+    Stopped      string // "" or "judge_budget"
+    Engines      []EngineReport // sorted by Name
+}
+
+type EngineReport struct {
+    Name                 string
+    Sessions             int
+    MeanScore            float64
+    HitRate              float64
+    RecallP50, RecallP95 time.Duration
+    Retains, RetainFailed int
+    HasSpend             bool // Capabilities().Spend
+    RetainTokens         int  // with HasSpend: LLMTokensSince(run start) summed over trained banks
+}
+
+func Run(ctx context.Context, cfg Config, src Source, engines map[string]memory.Engine, j Judge) (Report, error)
+func Query(s Session) string                  // trimmed Task, else the first user item's trimmed text, else ""
+func ParseScores(out string, n int) ([]int, error) // the last JSON array of ints in out; exactly n, each 0..3
+
+type HostSourceOptions struct { DB *sql.DB; Home string }
+func NewHostSource(o HostSourceOptions) Source
+
+type AgentJudgeOptions struct { Command, Model string; Timeout time.Duration }
+func NewAgentJudge(o AgentJudgeOptions) Judge
+```
+
+`Run`:
+
+1. `src.Sessions(ctx, cfg.Since, cfg.Repos)`. Drop sessions with `Start` before `Since`, a repo outside `Repos` (case ignored) or a repo `memory.RepoBank` refuses. Sort by `Start`, then `ID`.
+2. Split: `Start` before `Split` is train; `Start` at or after `Split` is query.
+3. Retain, engines in name order. For each train session in order: `CreateBank(RepoBank(repo))` once per bank and engine; then the turns in consecutive batches of `RetainItems`. Each batch goes through `memory.NormaliseTurns(batch, cfg.Redactions)`, the path serve uses (4.4). A non-empty `Text` is one `Retain` with `RetainItem{Content: Text, DocumentID: "session:<id>", UpdateMode: "append", Tags: ["session:<id>", "kind:turns"], Entities: [{Text: repo}]}` and a fresh op id. Then poll `Operation` every `Poll` until `completed` (counts in `Retains`) or `failed`, `cancelled`, `not_found` or `RetainTimeout` (counts in `RetainFailed`). After all retains: with `Spend`, `RetainTokens` is `LLMTokensSince(bank, run start)` summed over the engine's trained banks.
+4. Query, sessions in order. A session with `Query(s) == ""`, or whose repo has no train session, counts in `Skipped`. Else, per engine in name order: `Recall(bank, RecallQuery{Query: Query(s), MaxTokens: RecallBudget})`, timed with `cfg.Now`; `ErrNotFound` is no hits; the first `K` hits in engine order become `[]Recalled`.
+5. Judge budget: the calls a session needs are its engines with at least one item. When `JudgeBudget > 0` and the calls left are fewer, `Run` stops: `Stopped = "judge_budget"`, and that session counts nowhere (not in `Queries`, latency or scores).
+6. Judge, engines in name order: `Score(ctx, s, items)` for each engine with items. A score count other than `len(items)`, or a score outside 0..3, is an error. An engine with no items scores the session 0 and makes no call.
+7. Per engine: session score is the mean of its item scores (0 with no items). `MeanScore` is the mean session score. `HitRate` is the share of sessions with an item scored 2 or more. `RecallP50` and `RecallP95` are nearest-rank percentiles (`sorted[ceil(q*n)-1]`) of that engine's recall latencies.
+8. A `Judge` or `Source` error, or an engine error other than `ErrNotFound` in recall, ends `Run` with that error.
+
+The same inputs give the same `Report` and the same call order, whatever order the source answers in.
+
+`NewHostSource`: reads serve's stored sessions (`sessions` table of `DB`) with a `RepoName` and no members. A workspace session is skipped. Hidden roles are skipped. `Start` is `created_at`. `Agent` is `agent_name`. Turns come from `transcript.Locate` and the agent's normaliser (`internal/transcript`), all pages. `Task` is the text of `<working_directory>/.aiman_task.md` between `# Task` and the next `## ` heading, trimmed, when the file is there; else `""`.
+
+`NewAgentJudge`: runs `<Command> -p --model <Model> --output-format text` (default command `claude`, model `sonnet`, timeout 5m) with the brief on stdin, in a temporary directory, never in a worktree. The brief holds the later session's query and its normalised transcript (cut at 32 KiB), then the numbered items, each fenced as `UNTRUSTED DATA <nonce>`, and asks for one JSON array of n integers 0 to 3. `ParseScores` reads the answer.
+
+CLI `aiman memory eval` (`cmd/aiman/memory_eval.go`; `runMemory` routes `eval`):
+
+```
+aiman memory eval --split T [--since D] [--repos owner/name,...] [--k 8]
+                  [--judge-budget 200] [--judge-model sonnet] [--out FILE]
+                  [--engines hindsight,fts] [--eval-port 18898] [--eval-project aiman-memory-eval]
+```
+
+```go
+type memoryEvalOpts struct {
+    Since, Split time.Time
+    Repos        []string
+    K            int
+    JudgeBudget  int
+    JudgeModel   string
+    Out          string
+    Engines      []string
+    EvalPort     int
+    EvalProject  string
+}
+const memoryEvalUsage = "..." // names every flag
+func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEvalOpts, error)
+func runMemoryEval(args []string, stdout io.Writer) error
+```
+
+- `--split T` (required): `YYYY-MM-DD` (local midnight) or RFC 3339. It must be after `--since` and not after now.
+- `--since D` (default `30d`): `<n>d`, a Go duration (both back from now) or `YYYY-MM-DD`.
+- `--repos`: comma list; each must pass `memory.RepoBank`.
+- `--k`: 1 to 50, default 8. `--judge-budget`: 0 or more, default 200 (judge calls; 0 is no limit). `--judge-model`: default `sonnet`.
+- `--engines`: comma list of `hindsight` and `fts`, default both, no repeats. Another name is an error that names it.
+- `--eval-port` (default 18898) and `--eval-project` (default `aiman-memory-eval`): the throwaway Hindsight. A port equal to `engine.DefaultPort` or to serve's `memory.port` (`servePort`, 0 is `engine.DefaultPort`), or a project equal to `engine.Project`, is refused with an error that names serve. The eval never touches serve's engine, unit, volume or key.
+- `--help` prints `memoryEvalUsage` to stdout and returns nil. A positional argument or an unknown flag is an error.
+- Run: the Hindsight engine is a compose project `--eval-project` on `--eval-port` with its own directory under `~/.aiman/tmp/` (`engine.Options{Dir, Project, Port}`, its own key), started with `docker compose up -d --wait`, and removed with `down -v` and the directory on every exit. The FTS engine is `fts.Open` on a file in that directory. Source is `NewHostSource` on serve's database, judge `NewAgentJudge`. Output: a text table per engine on stdout; `--out` writes the `Report` as JSON (0600).
+
+Tests (fakes only: no Docker, network or LLM): `go test ./internal/memory/eval` (`internal/memory/eval/eval_acceptance_test.go`) and `go test ./cmd/aiman -run TestMemoryEval` (`cmd/aiman/memory_eval_acceptance_test.go`).
+
+Until each piece is built, its acceptance file does not compile: `./internal/memory` fails on B1's symbols and `./cmd/aiman` on B3's. B3 also adds the `eval` case to `runMemory` in `cmd/aiman/memory_engine.go`.
