@@ -28,12 +28,11 @@ type ledgerCreated struct {
 }
 
 type ledgerEntry struct {
-	id      string
-	at      time.Time
-	repo    string
-	branch  string
-	agent   string
-	hasRole bool
+	id     string
+	at     time.Time
+	repo   string
+	branch string
+	agent  string
 }
 
 // ledgerSessions lists sessions the ledger saw created at or after since and
