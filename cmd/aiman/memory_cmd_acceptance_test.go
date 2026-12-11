@@ -148,14 +148,14 @@ func memCLIFakeServe(t *testing.T, refusal string) *memCLIServe {
 	return rec
 }
 
-// runMemoryCLI runs `aiman memory <args>` and returns its error and the
-// output from both the writer and os.Stdout, and stderr.
-func runMemoryCLI(t *testing.T, args ...string) (error, string, string) {
+// runMemoryCLI runs `aiman memory <args>` and returns the
+// output from both the writer and os.Stdout, stderr, and its error.
+func runMemoryCLI(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	var buf bytes.Buffer
 	var runErr error
 	stdout, stderr := captureStdIO(t, func() { runErr = runMemory(args, &buf) })
-	return runErr, buf.String() + stdout, stderr
+	return buf.String() + stdout, stderr, runErr
 }
 
 // onlyCall asserts serve got exactly one call, to method, and returns its params.
@@ -208,7 +208,7 @@ func TestMemoryCLICallsTheRightRPC(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			rec := memCLIFakeServe(t, "")
-			err, _, stderr := runMemoryCLI(t, tc.args...)
+			_, stderr, err := runMemoryCLI(t, tc.args...)
 			if err != nil {
 				t.Fatalf("aiman memory %v: %v (stderr %q)", tc.args, err, stderr)
 			}
@@ -232,7 +232,7 @@ func TestMemoryCLIUsageErrorsCallNothing(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			rec := memCLIFakeServe(t, "")
-			err, _, _ := runMemoryCLI(t, args...)
+			_, _, err := runMemoryCLI(t, args...)
 			if !errors.Is(err, errUsage) {
 				t.Fatalf("aiman memory %v: err %v, want errUsage", args, err)
 			}
@@ -245,7 +245,7 @@ func TestMemoryCLIUsageErrorsCallNothing(t *testing.T) {
 
 func TestMemoryCLIHelpListsSubcommands(t *testing.T) {
 	memCLIFakeServe(t, "")
-	err, out, stderr := runMemoryCLI(t, "--help")
+	out, stderr, err := runMemoryCLI(t, "--help")
 	if err != nil {
 		t.Fatalf("aiman memory --help: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestMemoryCLIJSONPrintsServeResult(t *testing.T) {
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			memCLIFakeServe(t, "")
-			err, out, stderr := runMemoryCLI(t, tc.args...)
+			out, stderr, err := runMemoryCLI(t, tc.args...)
 			if err != nil {
 				t.Fatalf("%v: %v (stderr %q)", tc.args, err, stderr)
 			}
@@ -299,7 +299,7 @@ func TestMemoryCLITextForms(t *testing.T) {
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			memCLIFakeServe(t, "")
-			err, out, stderr := runMemoryCLI(t, tc.args...)
+			out, stderr, err := runMemoryCLI(t, tc.args...)
 			if err != nil {
 				t.Fatalf("%v: %v (stderr %q)", tc.args, err, stderr)
 			}
@@ -329,7 +329,7 @@ func TestMemoryCLITextNeverPrintsKey(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			memCLIFakeServe(t, "")
-			err, out, stderr := runMemoryCLI(t, args...)
+			out, stderr, err := runMemoryCLI(t, args...)
 			if err != nil {
 				t.Fatalf("%v: %v (stderr %q)", args, err, stderr)
 			}
@@ -342,7 +342,7 @@ func TestMemoryCLITextNeverPrintsKey(t *testing.T) {
 
 func TestMemoryCLIRefusalIsAnError(t *testing.T) {
 	rec := memCLIFakeServe(t, `"error":{"code":"unavailable","message":"memory is off","data":{"reason":"off"}}`)
-	err, out, stderr := runMemoryCLI(t, "reflect", "why?")
+	out, stderr, err := runMemoryCLI(t, "reflect", "why?")
 	if err == nil {
 		t.Fatalf("a refusal returned no error (stdout %q)", out)
 	}
@@ -359,7 +359,7 @@ func TestMemoryCLIRefusalIsAnError(t *testing.T) {
 
 func TestMemoryCLIEngineStaysLocal(t *testing.T) {
 	rec := memCLIFakeServe(t, "")
-	err, _, _ := runMemoryCLI(t, "engine", "--help")
+	_, _, err := runMemoryCLI(t, "engine", "--help")
 	if err != nil {
 		t.Fatalf("aiman memory engine --help: %v", err)
 	}
