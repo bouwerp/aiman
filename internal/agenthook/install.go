@@ -86,6 +86,7 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureHookScript(googleGuardPath(home), googleGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
 	record(ensureHookScript(secretGuardPath(home), secretGuardScript))
+	record(ensureHookScript(memoryGuardPath(home), memoryGuardScript))
 	record(ensureDeepcodeLauncher(home))
 	record(ensureOpenCodeLauncher(home))
 	record(ensureOpenCodePlugin(home))
@@ -162,13 +163,14 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		google := upsertMatchedPreToolUseHook(root, googleGuardMatcher, googleGuardPath(home), GoogleGuardMarker)
 		artifacts := upsertMatchedPreToolUseHook(root, artifactGuardMatcher, artifactGuardPath(home), ArtifactGuardMarker)
 		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
+		memory := upsertMemoryGuardHooks(root, memoryGuardPath(home))
 		steer := toggleSteerHook(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
-		memory := toggleMemoryHooks(root, home, MemoryVendorClaude, opts.MemoryHooks)
+		memoryHooks := toggleMemoryHooks(root, home, MemoryVendorClaude, opts.MemoryHooks)
 		status := false
 		if editStatusLine != nil {
 			status, statusErr = editStatusLine(home, root)
 		}
-		return identity || compact || turns || todos || gate || ciGate || slack || google || artifacts || secrets || steer || memory || status
+		return identity || compact || turns || todos || gate || ciGate || slack || google || artifacts || secrets || memory || steer || memoryHooks || status
 	})
 	// On any error settings may still point at the script, so it stays.
 	if !wrapStatusLine && err == nil && statusErr == nil {

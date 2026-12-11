@@ -419,7 +419,14 @@ A session has one live run at a time. Do not use `--force`; it is for the operat
 
 ## Shared context
 
-This host keeps durable notes in `~/.aiman/context/` (markdown with YAML frontmatter). Prefer `aiman context` over inventing a sidecar. `find` returns ranked compact hits (`id`, `type`, `title`, `abstract`, `age`); `get` returns the full body. Session create injects a pack of abstracts into `.aiman_context.md`. `find` and packs hide superseded and expired notes. `aiman context stats` reports store size, op counts, and lookup times.
+This host keeps durable notes in `~/.aiman/context/` (markdown with YAML frontmatter) and, when the operator has turned it on, shared memory. Prefer `aiman context` over inventing a sidecar.
+
+- `aiman context find` is the ranked mid-task lookup: use it when you need something you do not already have. It is backed by shared memory when the host has it, else by the note files. It returns compact hits (`id`, `type`, `title`, `abstract`, `age`); `get` returns the full body. `find` hides superseded and expired notes. `aiman context stats` reports store size, op counts, and lookup times.
+- `aiman context put` records a durable fact. Scope it with `--group "$AIMAN_GROUP"` or `--repo`: groups are still how notes are scoped.
+- Memories arrive by themselves at session start and after a compact, in `.aiman_memory.md`. Read it; do not look things up at the start of each turn. When memory is off, session create puts a pack of abstracts into `.aiman_context.md` instead. Do not commit either file.
+- Do not use any other memory MCP server or memory tool, and never call Hindsight.
+- Never read `~/.aiman/memory`.
+- `aiman memory` commands (status, reflect, pages, forget, retain) are the operator's. Do not run them.
 
 ```bash
 aiman context ls --group "$AIMAN_GROUP"

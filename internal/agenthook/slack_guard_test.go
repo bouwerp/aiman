@@ -15,7 +15,7 @@ func gateGroups(hooks map[string]any) []any {
 	groups, _ := hooks["PreToolUse"].([]any)
 	var out []any
 	for _, g := range groups {
-		if !commandHasMarker(g, SlackGuardMarker) && !commandHasMarker(g, GoogleGuardMarker) && !commandHasMarker(g, ArtifactGuardMarker) && !commandHasMarker(g, SecretGuardMarker) {
+		if !commandHasMarker(g, SlackGuardMarker) && !commandHasMarker(g, GoogleGuardMarker) && !commandHasMarker(g, ArtifactGuardMarker) && !commandHasMarker(g, SecretGuardMarker) && !commandHasMarker(g, MemoryGuardMarker) {
 			out = append(out, g)
 		}
 	}
