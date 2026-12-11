@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 	"github.com/bouwerp/aiman/internal/usecase"
 )
 
-// memoryRPCTimeout covers the SSH round trip and a recall through the engine.
+// memoryRPCTimeout covers the SSH round trip and one notes call.
 const memoryRPCTimeout = 60 * time.Second
 
 // memoryRPC calls one method on a remote's agent API. Tests replace it.
@@ -22,41 +23,37 @@ var memoryRPC = func(ctx context.Context, r config.Remote, method string, params
 	return usecase.ServeRPC(ctx, dialRemoteSSH(r), method, params)
 }
 
-// memHostPick is the picker's last entry: a recall with no repo.
-const memHostPick = "host"
+// memHostPick is the picker's last entry: a search with no repo.
+const memHostPick = "all"
 
-type memStatus struct {
-	Enabled bool `json:"enabled"`
-	Engine  struct {
-		Healthy bool   `json:"healthy"`
-		Version string `json:"version"`
-		State   string `json:"state"`
-		Error   string `json:"error"`
-	} `json:"engine"`
-	LLM   string `json:"llm"`
-	Queue struct {
-		Queued int `json:"queued"`
-		Held   int `json:"held"`
-		Sent   int `json:"sent"`
-		Failed int `json:"failed"`
-	} `json:"queue"`
-	Today struct {
-		Tokens int64 `json:"tokens"`
-		Cap    int64 `json:"cap"`
-	} `json:"today"`
-	Banks []struct {
-		ID        string `json:"id"`
-		Documents int    `json:"documents"`
-		Facts     int    `json:"facts"`
-	} `json:"banks"`
-	RecallFailed24h int `json:"recall_failed_24h"`
+// noteTiers counts one bank's notes by tier.
+type noteTiers struct {
+	Hot     int `json:"hot"`
+	Warm    int `json:"warm"`
+	Cold    int `json:"cold"`
+	Archive int `json:"archive"`
 }
 
+// memStatus is the context.stats answer the page shows.
+type memStatus struct {
+	Enabled bool `json:"enabled"`
+	Stats   struct {
+		Notes int   `json:"notes"`
+		Bytes int64 `json:"bytes"`
+	} `json:"stats"`
+	Banks   map[string]noteTiers `json:"banks"`
+	Stale   int                  `json:"stale"`
+	Tainted int                  `json:"tainted"`
+}
+
+// memItem is one context.find hit.
 type memItem struct {
-	ID   string `json:"id"`
-	Bank string `json:"bank"`
-	Type string `json:"type"`
-	Text string `json:"text"`
+	ID    string `json:"id"`
+	Type  string `json:"type"`
+	Title string `json:"title"`
+	Tier  string `json:"tier"`
+	Taint string `json:"taint"`
+	Age   string `json:"age"`
 }
 
 type memoryPageView struct {
@@ -133,7 +130,7 @@ func memoryStatusCmd(r config.Remote) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), memoryRPCTimeout)
 		defer cancel()
 		out := memPageStatusMsg{host: r.Host}
-		raw, err := memoryRPC(ctx, r, "memory.status", map[string]any{})
+		raw, err := memoryRPC(ctx, r, "context.stats", map[string]any{})
 		if err == nil {
 			err = json.Unmarshal(raw, &out.status)
 		}
@@ -146,18 +143,18 @@ func memoryRecallCmd(r config.Remote, query, repo string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), memoryRPCTimeout)
 		defer cancel()
-		params := map[string]any{"query": query}
+		params := map[string]any{"text": query}
 		if repo != "" {
 			params["repo"] = repo
 		}
 		out := memPageRecallMsg{host: r.Host}
-		raw, err := memoryRPC(ctx, r, "memory.recall", params)
+		raw, err := memoryRPC(ctx, r, "context.find", params)
 		if err == nil {
 			var a struct {
-				Items []memItem `json:"items"`
+				Hits []memItem `json:"hits"`
 			}
 			if err = json.Unmarshal(raw, &a); err == nil {
-				out.items = a.Items
+				out.items = a.Hits
 			}
 		}
 		out.err = err
@@ -169,7 +166,7 @@ func memoryForgetCmd(r config.Remote, it memItem) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), memoryRPCTimeout)
 		defer cancel()
-		_, err := memoryRPC(ctx, r, "memory.forget", map[string]any{"bank": it.Bank, "id": it.ID})
+		_, err := memoryRPC(ctx, r, "context.forget", map[string]any{"id": it.ID})
 		return memPageForgetMsg{host: r.Host, id: it.ID, err: err}
 	}
 }
@@ -222,22 +219,36 @@ func (m *Model) routeMemoryPageMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.cursor >= len(v.results) && v.cursor > 0 {
 			v.cursor--
 		}
-		v.notice = "forgot " + msg.id
+		v.notice = "forgot " + shortNoteID(msg.id)
 	}
 	return m, nil
 }
 
-// repoPicks lists the repo banks as owner/name, then the host entry.
+// repoPicks lists the repo banks as owner/name, sorted, then the entry for
+// every bank.
 func (v *memoryPageView) repoPicks() []string {
 	var out []string
 	if v.status != nil {
-		for _, b := range v.status.Banks {
-			if s, ok := strings.CutPrefix(b.ID, "repo:"); ok {
+		for _, id := range v.bankIDs() {
+			if s, ok := strings.CutPrefix(id, "repo:"); ok {
 				out = append(out, strings.Replace(s, "__", "/", 1))
 			}
 		}
 	}
 	return append(out, memHostPick)
+}
+
+// bankIDs lists the status's banks in name order.
+func (v *memoryPageView) bankIDs() []string {
+	if v.status == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(v.status.Banks))
+	for id := range v.status.Banks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func (m *Model) handleMemoryPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -350,7 +361,7 @@ func (m *Model) renderMemoryPageView() string {
 	}
 	var b strings.Builder
 	if v.picking {
-		b.WriteString(titleStyle.Render("Memory: pick a remote") + "\n\n")
+		b.WriteString(titleStyle.Render("Notes: pick a remote") + "\n\n")
 		for i, r := range v.remotes {
 			cur := "  "
 			if i == v.pick {
@@ -361,7 +372,7 @@ func (m *Model) renderMemoryPageView() string {
 		b.WriteString("\n" + dim.Render("j/k move · enter open · esc back"))
 		return docStyle.Render(b.String())
 	}
-	b.WriteString(titleStyle.Render("Memory on "+v.remote.Name) + "\n\n")
+	b.WriteString(titleStyle.Render("Notes on "+v.remote.Name) + "\n\n")
 	if v.loading {
 		b.WriteString(dim.Render("loading...") + "\n")
 	}
@@ -369,24 +380,16 @@ func (m *Model) renderMemoryPageView() string {
 		b.WriteString(errStyle.Render(v.err) + "\n")
 	}
 	if s := v.status; s != nil {
-		health := "healthy"
-		if !s.Engine.Healthy {
-			health = "unhealthy"
+		inject := "on"
+		if !s.Enabled {
+			inject = "off"
 		}
-		fmt.Fprintf(&b, "engine %s (%s)  llm %s\n", s.Engine.Version, health, s.LLM)
-		if s.Engine.State != "" {
-			fmt.Fprintf(&b, "engine state %s\n", s.Engine.State)
-			if s.Engine.Error != "" {
-				b.WriteString(errStyle.Render(s.Engine.Error) + "\n")
-			}
+		fmt.Fprintf(&b, "notes %d  (%d bytes)  injection %s  stale %d  tainted %d\n",
+			s.Stats.Notes, s.Stats.Bytes, inject, s.Stale, s.Tainted)
+		for _, id := range v.bankIDs() {
+			c := s.Banks[id]
+			fmt.Fprintf(&b, "  %s  hot %d  warm %d  cold %d  archive %d\n", id, c.Hot, c.Warm, c.Cold, c.Archive)
 		}
-		fmt.Fprintf(&b, "queue: queued %d  held %d  sent %d  failed %d\n",
-			s.Queue.Queued, s.Queue.Held, s.Queue.Sent, s.Queue.Failed)
-		fmt.Fprintf(&b, "today: %d/%d tokens\n", s.Today.Tokens, s.Today.Cap)
-		for _, bk := range s.Banks {
-			fmt.Fprintf(&b, "  %s  documents %d  facts %d\n", bk.ID, bk.Documents, bk.Facts)
-		}
-		fmt.Fprintf(&b, "recall failures 24h %d\n", s.RecallFailed24h)
 	}
 	picks := v.repoPicks()
 	cursor := ""
@@ -402,15 +405,23 @@ func (m *Model) renderMemoryPageView() string {
 		if i == v.cursor {
 			cur = "> "
 		}
-		fmt.Fprintf(&b, "%s%s  %s\n", cur, it.Text, dim.Render(it.Bank))
+		fmt.Fprintf(&b, "%s[%s] %s · %s  %s\n", cur, shortNoteID(it.ID), it.Type, it.Title, dim.Render(strings.TrimSpace(it.Tier+" "+it.Age)))
 	}
 	if v.confirm && v.cursor < len(v.results) {
 		it := v.results[v.cursor]
-		b.WriteString("\n" + errStyle.Render(fmt.Sprintf("Forget %s from %s? y/n", it.ID, it.Bank)) + "\n")
+		b.WriteString("\n" + errStyle.Render(fmt.Sprintf("Forget note %s (%s)? y/n", shortNoteID(it.ID), it.Title)) + "\n")
 	}
 	if v.notice != "" {
 		b.WriteString("\n" + v.notice + "\n")
 	}
 	b.WriteString("\n" + dim.Render("/ search · tab repo · j/k move · d forget · r reread · esc back"))
 	return docStyle.Render(b.String())
+}
+
+// shortNoteID is a note id's first 8 characters, as the pack prints it.
+func shortNoteID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }

@@ -65,7 +65,7 @@ type Config struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
-	// Memory configures the shared memory engine and its broker.
+	// Memory configures shared notes (docs/specs/memory-notes.md).
 	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// Slack configures the aiman slack CLI on this machine.
 	Slack SlackConfig `yaml:"slack,omitempty"`
@@ -133,7 +133,7 @@ type ServeConfig struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
-	// Memory configures the shared memory engine and its broker.
+	// Memory configures shared notes (docs/specs/memory-notes.md).
 	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// LocalModels lists this host's local OpenAI-compatible endpoints.
 	LocalModels []LocalModel `yaml:"local_models,omitempty"`

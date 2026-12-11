@@ -1,5 +1,7 @@
 # shared-memory: spec
 
+> **Retired.** memory-notes P5 removed the Hindsight engine, the broker, the `memory.*` RPCs (except the `aiman memory hook` and `aiman memory eval` commands) and the memory-candidate jobs. Shared memory is now notes: see `docs/specs/memory-notes.md`. Serve retires an old engine once at start (`remotesvc.RetireMemoryEngine`, memory-notes section 19). This file is kept as history and no longer describes the code.
+
 The approved design is "shared-memory: One memory for every agent, built on Hindsight" (rev 3, a copy is `.aiman_design_memory.md` in the coordinator's worktree). This file is the contract for the six pieces M1 to M6. Each piece builds exactly what its section says. When a piece needs a change here, it escalates to the coordinator. It does not change this file.
 
 Operator answers (design decision 14):

@@ -264,7 +264,7 @@ func (s *Server) noteForgetHandover(ctx context.Context, sess domain.Session) {
 // handover.
 //
 // With a handover child manager, every write also starts a child (or joins
-// the active one), and the run enqueues the memory job and stores the final
+// the active one), and the run puts its candidate notes and stores the final
 // note when it ends. A render whose sha256 matches the run that last rewrote
 // the file leaves that rewrite in place and starts nothing.
 func (s *Server) writeHandover(ctx context.Context, sess domain.Session, reason string, preferred ...string) (handoverResult, error) {
@@ -322,8 +322,8 @@ func (s *Server) childRewroteSameState(sessionID, sha, path string) bool {
 }
 
 // startHandoverChild starts a handover child, or joins the active one, and
-// returns its run id. A refused start returns "" so the caller enqueues the
-// memory job itself.
+// returns its run id. A refused start returns "", and the mechanical note
+// stands alone.
 func (s *Server) startHandoverChild(ctx context.Context, sess domain.Session, reason string, in handover.Input, rendered []byte, sha, preferred string) string {
 	// A terminal with no agent (a shell an agent opened with pty create) has
 	// no conversation to read; a child would spend an agent run on nothing.

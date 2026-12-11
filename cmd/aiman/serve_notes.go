@@ -9,6 +9,7 @@ import (
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/infra/config"
 	"github.com/bouwerp/aiman/internal/infra/git"
+	"github.com/bouwerp/aiman/internal/infra/remotesvc"
 	"github.com/bouwerp/aiman/internal/infra/sqlite"
 	"github.com/bouwerp/aiman/internal/server"
 )
@@ -50,4 +51,14 @@ func wireServeNotes(ctx context.Context, srv *server.Server, notes *contextstore
 	srv.SetNoteTaintScanner(server.NewTranscriptTaintScanner(home))
 	srv.SetAnchorGit(server.ExecAnchorGit{}, func(repo string) string { return git.ComputeMainRepoPath(root, repo) })
 	go srv.RunNoteJanitor(ctx)
+}
+
+// retireMemoryEngine removes the old shared-memory engine's unit and compose
+// project once, keeping its volumes and images (remotesvc.RetireMemoryEngine).
+func retireMemoryEngine(ctx context.Context, home string) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if _, err := remotesvc.RetireMemoryEngine(ctx, remotesvc.RetireOptions{Home: home, Log: log.Printf}); err != nil {
+		log.Printf("memory: retire: %v", err)
+	}
 }

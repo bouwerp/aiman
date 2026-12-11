@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,12 +76,34 @@ func withHandoverChild(t *testing.T, srv *Server, worker domain.Session) (*hando
 	return store, release
 }
 
-func TestWriteHandoverChildOwnsMemoryJob(t *testing.T) {
-	q := testMemoryQueue(t)
+// recordNotes collects the handover candidates a run puts as notes.
+type recordNotes struct {
+	mu   sync.Mutex
+	puts []handoverchild.NoteRequest
+}
+
+func (r *recordNotes) put(_ context.Context, n handoverchild.NoteRequest) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.puts = append(r.puts, n)
+	return nil
+}
+
+func (r *recordNotes) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.puts)
+}
+
+// The child owns the candidate notes: none go out while it starts, a second
+// trigger joins the run, and a run that never ran (the launch fails here)
+// puts none.
+func TestWriteHandoverChildOwnsNotes(t *testing.T) {
+	notes := &recordNotes{}
 	srv := newHandoverTestServer(t, paneText("$ go test"), todosWith("t1", "Ship it", "pending"), "")
-	srv.SetMemoryJobs(q)
+	srv.SetHandoverNotePutter(notes.put)
 	sess := domain.Session{ID: "s1", Name: "WTB-12", WorkingDirectory: t.TempDir(), AgentName: "claude"}
-	_, release := withHandoverChild(t, srv, sess)
+	store, release := withHandoverChild(t, srv, sess)
 
 	res, err := srv.writeHandover(context.Background(), sess, "archive")
 	if err != nil {
@@ -92,12 +115,8 @@ func TestWriteHandoverChildOwnsMemoryJob(t *testing.T) {
 	if _, err := srv.ctxStore.Get(context.Background(), "handover-s1"); err != nil {
 		t.Fatalf("mechanical note not stored at once: %v", err)
 	}
-	jobs, err := q.Pending(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(jobs) != 0 {
-		t.Fatalf("%d memory jobs enqueued while the child starts, want 0", len(jobs))
+	if n := notes.count(); n != 0 {
+		t.Fatalf("%d notes put while the child starts, want 0", n)
 	}
 
 	// A second trigger while the run is active joins it.
@@ -111,9 +130,12 @@ func TestWriteHandoverChildOwnsMemoryJob(t *testing.T) {
 
 	release()
 	eventually(t, 3*time.Second, func() bool {
-		jobs, err := q.Pending(context.Background())
-		return err == nil && len(jobs) == 1
+		r, err := store.Get(res.Child)
+		return err == nil && r.Status == handoverchild.StatusFailed
 	})
+	if n := notes.count(); n != 0 {
+		t.Fatalf("%d notes put by a run that never ran, want 0", n)
+	}
 }
 
 // A shell an agent opened with pty create has no agent. Its handover file is
@@ -163,9 +185,9 @@ func TestPreCompactPointerHeldUntilRunEnds(t *testing.T) {
 }
 
 func TestWriteHandoverHiddenSessionWritesNothing(t *testing.T) {
-	q := testMemoryQueue(t)
+	notes := &recordNotes{}
 	srv := newHandoverTestServer(t, paneText("$ go test"), nil, "")
-	srv.SetMemoryJobs(q)
+	srv.SetHandoverNotePutter(notes.put)
 	dir := t.TempDir()
 	for _, role := range []domain.SessionRole{domain.SessionRoleReviewer, domain.SessionRoleHandover} {
 		sess := domain.Session{ID: "s1", WorkingDirectory: dir, Role: role}
@@ -183,8 +205,8 @@ func TestWriteHandoverHiddenSessionWritesNothing(t *testing.T) {
 	if _, err := srv.ctxStore.Get(context.Background(), "handover-s1"); err == nil {
 		t.Fatal("context note stored for a hidden session")
 	}
-	if jobs, _ := q.Pending(context.Background()); len(jobs) != 0 {
-		t.Fatalf("%d memory jobs for a hidden session", len(jobs))
+	if n := notes.count(); n != 0 {
+		t.Fatalf("%d notes put for a hidden session", n)
 	}
 }
 

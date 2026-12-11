@@ -265,6 +265,9 @@ func migrate(db *sql.DB) (*Repository, error) {
 	if err := ensureFeedTables(db); err != nil {
 		return nil, fmt.Errorf("failed to create feed tables: %w", err)
 	}
+	if err := dropMemoryEngineTables(db); err != nil {
+		return nil, fmt.Errorf("failed to drop memory engine tables: %w", err)
+	}
 
 	return &Repository{
 		db:            db,

@@ -31,7 +31,6 @@ var (
 		"local_models.list",
 		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 		"secret.list", "file.list", "file.get",
-		"memory.recall", "memory.pages", "memory.status",
 		"context.stats",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
@@ -80,9 +79,6 @@ var (
 	// running session's memory limits; session.limits is a read method whose
 	// writes (a size, clear or force) need allow_destructive (gate_limits.go). host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
-	// memory.forget is here because it deletes a shared memory for every
-	// session. memory.retain, memory.retain_turns and memory.reflect are on no
-	// device list: a phone does not write memories, and reflect spends tokens.
 	// context.forget, context.promote and context.pin change which notes every
 	// session gets. The other context reads stay off the device list.
 	deviceDestructiveMethods = []string{
@@ -100,7 +96,6 @@ var (
 		"google.auth_start", "google.logout",
 		"feed.source_add", "feed.source_remove", "feed.source_test", "feed.source_backfill",
 		"feed.source_purge", "feed.source_dryrun",
-		"memory.forget",
 		"context.forget", "context.promote", "context.pin",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.
