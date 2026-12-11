@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/bouwerp/aiman/internal/server"
@@ -18,6 +19,7 @@ const memoryOperatorUsage = `usage: aiman memory <subcommand>
   forget <bank> <id> [--json]
   retain <text> (--repo R | --host) [--type T] [--json]
   import [--dry-run] [--json]
+  auth claude|codex|grok [--remove]
   engine run|up|down [--volumes]|health|install`
 
 // memoryOperatorCmd is `aiman memory status|reflect|pages|forget|retain`:
@@ -226,7 +228,7 @@ func printMemoryStatus(w io.Writer, r map[string]any) error {
 		health = "healthy"
 	}
 	_, _ = fmt.Fprintf(w, "engine: %s, version %s, digest check %s\n", health, mstr(eng, "version"), okWord(eng["digest_ok"]))
-	_, _ = fmt.Fprintf(w, "llm: %s\n", mstr(r, "llm"))
+	printMemoryLLM(w, r)
 	q := sub(r, "queue")
 	_, _ = fmt.Fprintf(w, "queue: %s queued, %s held, %s sent, %s failed\n", mstr(q, "queued"), mstr(q, "held"), mstr(q, "sent"), mstr(q, "failed"))
 	t := sub(r, "today")
@@ -237,6 +239,45 @@ func printMemoryStatus(w io.Writer, r map[string]any) error {
 	}
 	_, _ = fmt.Fprintf(w, "recall failures (24h): %s\n", mstr(r, "recall_failed_24h"))
 	return nil
+}
+
+// printMemoryLLM prints the LLM state, then provider and source and one
+// line per login when serve reports them (an older serve does not).
+func printMemoryLLM(w io.Writer, r map[string]any) {
+	p, ok := r["llm_provider"].(string)
+	if !ok {
+		_, _ = fmt.Fprintf(w, "llm: %s\n", mstr(r, "llm"))
+		return
+	}
+	src := mstr(r, "llm_source")
+	if src == "" {
+		src = "no login"
+	}
+	_, _ = fmt.Fprintf(w, "llm: %s (%s), %s\n", p, src, mstr(r, "llm"))
+	logins := sub(r, "llm_logins")
+	names := make([]string, 0, len(logins))
+	for n := range logins {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		l, _ := logins[n].(map[string]any)
+		line := "absent"
+		if present, _ := l["present"].(bool); present {
+			line = "present (" + mstr(l, "source") + ")"
+		}
+		if exp := mstr(l, "expires_at"); exp != "" {
+			if e, _ := l["expired"].(bool); e {
+				line += ", expired " + exp
+			} else {
+				line += ", expires " + exp
+			}
+		}
+		if e := mstr(l, "error"); e != "" {
+			line += ", " + e
+		}
+		_, _ = fmt.Fprintf(w, "  login %s: %s\n", n, line)
+	}
 }
 
 func okWord(v any) string {

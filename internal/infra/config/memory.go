@@ -1,6 +1,9 @@
 package config
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Memory defaults (docs/specs/shared-memory.md section 3.8).
 const (
@@ -35,7 +38,8 @@ type MemoryLLMConfig struct {
 // EnabledOrDefault is true unless enabled is explicitly false.
 func (m MemoryConfig) EnabledOrDefault() bool { return m.Enabled == nil || *m.Enabled }
 
-// LLMProviderOrDefault is anthropic when unset.
+// LLMProviderOrDefault is anthropic when unset. Serve resolves the
+// provider from LLMProviderSetting; this stays for the auto pick's first choice.
 func (m MemoryConfig) LLMProviderOrDefault() string {
 	if m.LLM.Provider == "" {
 		return DefaultMemoryLLMProvider
@@ -85,27 +89,25 @@ func (m MemoryConfig) PortOrDefault() int {
 	return *m.Port
 }
 
-// Memory LLM providers the engine runs with.
-const (
-	MemoryLLMAnthropic = "anthropic"
-	MemoryLLMNone      = "none"
-)
+// MemoryLLMAuto picks the provider from the logins on the host.
+const MemoryLLMAuto = "auto"
 
-// LLMProviderEffective is the provider the engine runs with: anthropic or
-// none. Any other configured value runs as none (MemoryWarnings names it).
-func (m MemoryConfig) LLMProviderEffective() string {
-	if p := m.LLMProviderOrDefault(); p == MemoryLLMAnthropic {
-		return p
+// memoryLLMProviders are the memory.llm.provider values serve honours.
+var memoryLLMProviders = []string{"anthropic", "claude-code", "openai-codex", "xai-oauth", "none", MemoryLLMAuto}
+
+// LLMProviderSetting is memory.llm.provider as written, auto when unset.
+func (m MemoryConfig) LLMProviderSetting() string {
+	if m.LLM.Provider == "" {
+		return MemoryLLMAuto
 	}
-	return MemoryLLMNone
+	return m.LLM.Provider
 }
 
 // MemoryWarnings lists memory settings Load accepts but does not honour.
 func (m MemoryConfig) MemoryWarnings() []string {
-	switch p := m.LLMProviderOrDefault(); p {
-	case MemoryLLMAnthropic, MemoryLLMNone:
+	p := m.LLMProviderSetting()
+	if slices.Contains(memoryLLMProviders, p) {
 		return nil
-	default:
-		return []string{"memory.llm.provider " + p + " is not supported; the engine runs with provider none (use anthropic or none)"}
 	}
+	return []string{"memory.llm.provider " + p + " is not supported; the engine runs with provider none (use auto, anthropic, claude-code, openai-codex, xai-oauth or none)"}
 }

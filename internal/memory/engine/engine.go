@@ -60,7 +60,9 @@ type Options struct {
 	Project     string // "" is Project
 	Port        int    // 0 is DefaultPort
 	LLMProvider string // "" is DefaultLLMProvider; "none" runs with no LLM
-	LLMModel    string // "" is DefaultLLMModel
+	LLMModel    string // "" is DefaultModel(provider)
+	LLMSource   string // SourceMirror (also "") or SourceOwn; read for the login providers only
+	UID, GID    int    // the api and worker user for a login provider; 0 means os.Getuid()/os.Getgid()
 }
 
 func (o Options) project() string {
@@ -86,9 +88,20 @@ func (o Options) llmProvider() string {
 
 func (o Options) llmModel() string {
 	if o.LLMModel == "" {
-		return DefaultLLMModel
+		return DefaultModel(o.llmProvider())
 	}
 	return o.LLMModel
+}
+
+func (o Options) user() string {
+	uid, gid := o.UID, o.GID
+	if uid == 0 {
+		uid = os.Getuid()
+	}
+	if gid == 0 {
+		gid = os.Getgid()
+	}
+	return strconv.Itoa(uid) + ":" + strconv.Itoa(gid)
 }
 
 func checkDir(dir string) error {

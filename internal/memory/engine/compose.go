@@ -34,6 +34,7 @@ type svc struct {
 	Command         []string              `yaml:"command,omitempty"`
 	Ports           []string              `yaml:"ports,omitempty"`
 	EnvFile         []string              `yaml:"env_file"`
+	User            string                `yaml:"user,omitempty"`
 	Environment     map[string]string     `yaml:"environment"`
 	Volumes         []string              `yaml:"volumes,omitempty"`
 	DependsOn       map[string]dependency `yaml:"depends_on,omitempty"`
@@ -75,6 +76,9 @@ func Compose(o Options) ([]byte, error) {
 	maps.Copy(apiEnv, recallEnv) // recall latency block, below
 	workerEnv := maps.Clone(hsEnv)
 	workerEnv["HINDSIGHT_API_WORKER_ID"] = WorkerID
+	login := loginSettings(o)
+	maps.Copy(apiEnv, login.env)
+	maps.Copy(workerEnv, login.env)
 	onDB := map[string]dependency{"db": {Condition: "service_healthy"}}
 
 	doc := projectFile{
@@ -93,7 +97,9 @@ func Compose(o Options) ([]byte, error) {
 					Retries:     30,
 					StartPeriod: "60s",
 				},
-				MemLimit: "1200m",
+				User:     login.user,
+				Volumes:  login.volumes,
+				MemLimit: login.apiMem,
 				Cpus:     apiCPUs,
 			},
 			"worker": {
@@ -102,7 +108,9 @@ func Compose(o Options) ([]byte, error) {
 				EnvFile:         []string{apiEnvFile},
 				Environment:     workerEnv,
 				DependsOn:       onDB,
-				MemLimit:        "1300m",
+				User:            login.user,
+				Volumes:         login.volumes,
+				MemLimit:        login.workerMem,
 				Cpus:            "1.0",
 				StopGracePeriod: "75s",
 			},
@@ -134,6 +142,58 @@ func Compose(o Options) ([]byte, error) {
 		return nil, fmt.Errorf("memory engine: compose: %w", err)
 	}
 	return out, nil
+}
+
+// containerHome is HOME in the api and worker for a login provider: the
+// image's home, whose model cache is world-readable.
+const containerHome = "/home/hindsight"
+
+// login is what a login provider adds to the api and the worker (15.3).
+type login struct {
+	env               map[string]string
+	volumes           []string
+	user              string
+	apiMem, workerMem string
+}
+
+// loginSettings is the provider's env, mounts, user and limits. The
+// copies are 0600 and owned by serve's user, so a login provider runs as
+// that uid. Mounts are directories: a copy is replaced by rename, which a
+// single-file bind mount would not see.
+func loginSettings(o Options) login {
+	l := login{apiMem: "1200m", workerMem: "1300m"}
+	p := o.llmProvider()
+	if !isLoginProvider(p) {
+		return l
+	}
+	own := o.LLMSource == SourceOwn
+	l.user = o.user()
+	l.env = map[string]string{"HOME": containerHome}
+	switch p {
+	case ProviderClaudeCode:
+		// Every call starts a claude CLI child; retain runs in the worker.
+		l.apiMem, l.workerMem = "1600m", "1700m"
+		if !own { // an own token reaches the engine through api.env
+			l.volumes = []string{filepath.Join(o.Dir, MirrorClaudeDir) + ":" + containerHome + "/.claude:ro"}
+		}
+	case ProviderCodex:
+		l.env["HINDSIGHT_API_LLM_CODEX_HOME"] = "/creds/codex"
+		if own { // Hindsight persists the rotated grant
+			l.volumes = []string{filepath.Join(o.Dir, OwnCodexDir) + ":/creds/codex"}
+		} else {
+			l.volumes = []string{filepath.Join(o.Dir, MirrorCodexDir) + ":/creds/codex:ro"}
+		}
+	case ProviderXAI:
+		// Read-write in both cases: Hindsight writes its lock and a
+		// quarantined store beside the store.
+		l.env["HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH"] = "/creds/xai/" + XAIStoreFile
+		src := MirrorXAIDir
+		if own {
+			src = OwnXAIDir
+		}
+		l.volumes = []string{filepath.Join(o.Dir, src) + ":/creds/xai"}
+	}
+	return l
 }
 
 // escape writes every literal $ as $$, so compose passes it to the
