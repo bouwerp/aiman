@@ -192,6 +192,9 @@ type Server struct {
 	// memEngineState reads the engine reconciler's state and error for
 	// memory.status; nil answers "" for both.
 	memEngineState atomic.Pointer[func() (string, string)]
+	// memLLMInfo reads the engine's resolved LLM provider and host logins
+	// for memory.status (SetMemoryLLMInfo).
+	memLLMInfo atomic.Pointer[func() MemoryLLMInfo]
 	// memHome is the home memory.import reads agent memories under; empty
 	// is the user's home (SetMemoryHome).
 	memHome atomic.Pointer[string]

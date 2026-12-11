@@ -17,6 +17,7 @@ import (
 	"github.com/bouwerp/aiman/internal/infra/config"
 	"github.com/bouwerp/aiman/internal/infra/remotesvc"
 	"github.com/bouwerp/aiman/internal/memory/engine"
+	"github.com/bouwerp/aiman/internal/server"
 	"github.com/bouwerp/aiman/internal/sharedkeys"
 )
 
@@ -37,6 +38,8 @@ func runMemory(args []string, stdout io.Writer) error {
 		return runMemoryEngine(args[1:], stdout)
 	case "import":
 		return runMemoryImport(args[1:])
+	case "auth":
+		return runMemoryAuth(args[1:], os.Stdin, stdout, os.Stderr)
 	case "eval":
 		return runMemoryEval(args[1:], stdout)
 	case "-h", "--help", "help":
@@ -97,48 +100,142 @@ func loadMemoryEngineSetup() (memoryEngineSetup, error) {
 		home: home,
 		cfg:  cfg,
 		opts: engine.Options{
-			Dir:         engine.DefaultDir(home),
-			Port:        m.PortOrDefault(),
-			LLMProvider: m.LLMProviderEffective(),
-			LLMModel:    m.LLMModelOrDefault(),
+			Dir:      engine.DefaultDir(home),
+			Port:     m.PortOrDefault(),
+			LLMModel: m.LLM.Model,
 		},
 	}, nil
 }
 
-// memoryLLMKey reads Pi's Anthropic key when the engine runs with
-// anthropic. With no key it switches opts to provider none and says so once.
+// memoryLLMKey resolves the engine's LLM provider, refreshes the login
+// copies, and logs any warning. It switches opts to the resolved provider.
 func memoryLLMKey(s *memoryEngineSetup) string {
 	for _, w := range s.cfg.Memory.MemoryWarnings() {
 		log.Printf("memory: %s", w)
 	}
-	key, opts, why := memoryEngineKey(s.home, s.opts)
-	if why != "" {
-		log.Printf("memory: %s", why)
+	key, opts, res := memoryEngineKey(s.home, s.cfg.Memory.LLMProviderSetting(), s.opts, time.Now())
+	if res.why != "" {
+		log.Printf("memory: %s", res.why)
 	}
 	s.opts = opts
 	return key
 }
 
-// memoryEngineKey is memoryLLMKey without the logging: the key and options
-// the engine runs with, and why the provider fell back to none ("" when it
-// did not). serve's reconciler calls it on every step.
-func memoryEngineKey(home string, opts engine.Options) (string, engine.Options, string) {
-	if opts.LLMProvider != config.MemoryLLMAnthropic {
-		return "", opts, ""
-	}
-	key, ok, err := sharedkeys.PiAnthropicKey(home)
-	if err != nil {
-		return "", withNoLLM(opts), "reading Pi's auth: " + err.Error()
-	}
-	if !ok {
-		return "", withNoLLM(opts), "no Anthropic API key in Pi's auth; retain is held until one exists"
-	}
-	return key, opts, ""
+// memoryResolution is one provider resolution with the logins it read.
+type memoryResolution struct {
+	setting  string
+	resolved engine.Resolved
+	logins   engine.Logins
+	why      string // a warning or why retain is held; never a token
 }
 
-func withNoLLM(o engine.Options) engine.Options {
-	o.LLMProvider = config.MemoryLLMNone
-	return o
+// memoryEngineKey resolves the provider for setting (docs/specs/
+// shared-memory.md 15.1 and 15.4): it reads Pi's key, the own logins and the
+// host logins, runs one Mirror pass that keeps only the resolved provider's
+// copy, stores an auto pick, and returns the LLM key and the options the
+// engine runs with. serve's reconciler calls it on every step. The key is
+// Pi's for anthropic, the own setup token for claude-code own, else "".
+func memoryEngineKey(home, setting string, base engine.Options, now time.Time) (string, engine.Options, memoryResolution) {
+	dir := base.Dir
+	res := memoryResolution{setting: setting}
+	piKey, ok, err := sharedkeys.PiAnthropicKey(home)
+	if err != nil {
+		res.why = "reading Pi's auth: " + err.Error()
+	}
+	res.logins = engine.Logins{
+		PiKey:    ok,
+		Own:      engine.ReadOwnLogins(dir),
+		Mirror:   engine.ReadHostLogins(home, now),
+		Previous: engine.ReadPick(dir),
+	}
+	res.resolved = engine.ResolveProvider(setting, res.logins)
+	r := res.resolved
+	var write []string
+	if r.Source == engine.SourceMirror {
+		write = []string{r.Provider}
+	}
+	if m, err := engine.Mirror(home, dir, now, write...); err != nil {
+		res.why = joinWhy(res.why, "login mirror: "+err.Error())
+	} else {
+		res.logins.Mirror = m
+	}
+	if r.Auto {
+		if err := engine.WritePick(dir, r.Provider); err != nil {
+			res.why = joinWhy(res.why, err.Error())
+		}
+	}
+	switch {
+	case r.Warning != "":
+		res.why = joinWhy(res.why, r.Warning)
+	case r.Provider == engine.ProviderNone && r.Auto:
+		res.why = joinWhy(res.why, "no LLM login on this host (Pi's Anthropic key, or a claude, codex or grok login); retain is held until one exists")
+	}
+	opts := base
+	opts.LLMProvider = r.Provider
+	opts.LLMSource = r.Source
+	var key string
+	switch {
+	case r.Provider == engine.ProviderAnthropic:
+		key = piKey
+	case r.Provider == engine.ProviderClaudeCode && r.Source == engine.SourceOwn:
+		key = engine.ReadClaudeToken(dir)
+	}
+	return key, opts, res
+}
+
+func joinWhy(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
+}
+
+// llmState is the broker's and memory.status's LLM state for res: "ok"
+// when the provider can run, "expired" when its only login is a lapsed
+// host login, "missing_key" for anthropic without a key, "none" for none.
+func (res memoryResolution) llmState() string {
+	r := res.resolved
+	switch r.Provider {
+	case engine.ProviderNone:
+		// An explicit login provider whose host login lapsed runs as none.
+		if st := res.logins.Mirror.For(res.setting); st.Present && st.Expired && !res.logins.Own.Has(res.setting) {
+			return "expired"
+		}
+		return "none"
+	case engine.ProviderAnthropic:
+		if !res.logins.PiKey {
+			return "missing_key"
+		}
+		return "ok"
+	}
+	if r.Source == engine.SourceMirror {
+		if st := res.logins.Mirror.For(r.Provider); st.Present && st.Expired {
+			return "expired"
+		}
+	}
+	return "ok"
+}
+
+// llmInfo is res as memory.status shows it: sources and expiry, no token.
+func (res memoryResolution) llmInfo() server.MemoryLLMInfo {
+	info := server.MemoryLLMInfo{
+		Provider: res.resolved.Provider,
+		Source:   res.resolved.Source,
+		Logins:   map[string]server.MemoryLLMLogin{},
+	}
+	for _, p := range []string{engine.ProviderClaudeCode, engine.ProviderCodex, engine.ProviderXAI} {
+		st := res.logins.Mirror.For(p)
+		l := server.MemoryLLMLogin{Error: st.Error}
+		switch {
+		case res.logins.Own.Has(p):
+			l.Source, l.Present = engine.SourceOwn, true
+		case st.Present:
+			l.Source, l.Present = engine.SourceMirror, true
+			l.ExpiresAt, l.Expired = st.ExpiresAt, st.Expired
+		}
+		info.Logins[p] = l
+	}
+	return info
 }
 
 func noMemoryArgs(cmd string, args []string) error {
