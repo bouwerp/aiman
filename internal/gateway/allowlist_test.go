@@ -65,6 +65,7 @@ func TestAllowlistDestructiveSet(t *testing.T) {
 	want := []string{
 		"agents.install", "agents.move_prefix", "agents.update",
 		"aws.credentials_put", "aws.login_code", "aws.login_start", "aws.logout",
+		"context.forget", "context.pin", "context.promote",
 		"feed.source_add", "feed.source_backfill", "feed.source_dryrun", "feed.source_purge",
 		"feed.source_remove", "feed.source_test",
 		"gateway.restart_serve",
@@ -151,7 +152,7 @@ func TestDeviceMayCall(t *testing.T) {
 		{"aws.login_start", true, true},
 		{"todo.mirror", false, false},
 		{"todo.mirror", true, false},
-		{"context.put", true, false},
+		{"context.find", true, false},
 		{"session.register", true, false},
 		{"pty.create", false, false},
 		{"pty.create", true, true},

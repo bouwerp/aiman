@@ -882,6 +882,11 @@ components:
             - context.pack
             - context.stats
             - context.verify
+            - context.vote
+            - context.promote
+            - context.pin
+            - context.forget
+            - context.import
             - usage.get
             - limits.get
             - aws.status
