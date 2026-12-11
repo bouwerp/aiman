@@ -1,4 +1,4 @@
-package eval
+package noteeval
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func TestHostSourceReadsStoredSessions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wd, TaskFileName), []byte(task), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture, err := os.ReadFile("../../transcript/testdata/claude/session.jsonl")
+	fixture, err := os.ReadFile("../transcript/testdata/claude/session.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

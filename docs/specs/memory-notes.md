@@ -800,6 +800,14 @@ func ImportNotes(ctx context.Context, n *Notes, files []MemoryFile, dryRun bool)
 
 ## Deviations from the approved design
 
+P0 (eval on notes):
+
+- The spec fixes the decision rule's inputs by name only. `mean` is the mean judge score of the injected notes on the judge's 0 to 3 scale; `harm` is the share of the harm sample (at most 20 distinct injected notes, seed the split's Unix time) a second judge call scores 2 or more on its own 0 to 3 harm scale; `notes` is the number of distinct notes the helpfulness judge scored. One judge call covers one session's first `--k` injected notes (hot, then matches); a call is counted against `--judge-budget`, and the harm calls come after the helpfulness calls.
+- `Session.Gets` is read from the transcript: each `aiman context get <id>` in a tool call's input, in order. Ids are mapped to the scratch store's ids.
+- The corpus is loaded into a scratch store under `~/.aiman/tmp/memory-eval-*` (clean taint, source from `context_provenance`, else the note's own source) with the clock set to each note's creation time. The host's notes, database and files are opened read-only and never written.
+- `aiman memory eval` passes no handover candidates yet: run records hold only a candidate count, so `Dropped` is 0 on the CLI until P4 keeps candidate text. `BuildCorpus` takes them as the spec says.
+- `--since` also takes RFC 3339 (the flag test passes one).
+
 P1 (note store and tiers):
 
 - `context_uses` has an extra column `seq INTEGER PRIMARY KEY AUTOINCREMENT`, and `context_tiers` an extra `moved_seq`. The promotion window (5.4) starts after the use that caused the last move, by `seq`, not by `moved_at`: two uses can share a second, and the window must not count the uses that made the move.

@@ -1,4 +1,4 @@
-package eval
+package noteeval
 
 import (
 	"bufio"
@@ -217,35 +217,4 @@ func (h hostSource) endedSessions(ctx context.Context, since time.Time, want map
 		}
 	}
 	return out, nil
-}
-
-// RepoCount is one repo's session counts either side of the split.
-type RepoCount struct {
-	Repo          string
-	Before, After int
-}
-
-// CountByRepo counts the sessions Run would use, by repo (lower case, sorted),
-// before and at-or-after cfg.Split.
-func CountByRepo(all []Session, cfg Config) []RepoCount {
-	m := map[string]*RepoCount{}
-	for _, b := range selectSessions(all, cfg) {
-		k := strings.ToLower(b.Repo)
-		c := m[k]
-		if c == nil {
-			c = &RepoCount{Repo: k}
-			m[k] = c
-		}
-		if b.Start.Before(cfg.Split) {
-			c.Before++
-		} else {
-			c.After++
-		}
-	}
-	out := make([]RepoCount, 0, len(m))
-	for _, c := range m {
-		out = append(out, *c)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Repo < out[j].Repo })
-	return out
 }
