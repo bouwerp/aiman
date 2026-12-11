@@ -37,6 +37,8 @@ func runMemory(args []string, stdout io.Writer) error {
 		return runMemoryEngine(args[1:], stdout)
 	case "import":
 		return runMemoryImport(args[1:])
+	case "eval":
+		return runMemoryEval(args[1:], stdout)
 	case "-h", "--help", "help":
 		_, _ = fmt.Fprintln(stdout, memoryOperatorUsage)
 		return nil
