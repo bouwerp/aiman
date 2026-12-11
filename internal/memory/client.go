@@ -1,0 +1,377 @@
+package memory
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// bankPrefix is the tenant prefix of every bank path.
+const bankPrefix = "/v1/default/banks"
+
+// maxReply bounds a Hindsight answer the client reads.
+const maxReply = 16 << 20
+
+// Client speaks the Hindsight 1.3.2 HTTP API (spec 4.8). Every request carries
+// the key as a bearer token; no error or log quotes it.
+type Client struct {
+	base string
+	key  string
+	hc   *http.Client
+}
+
+// NewClient returns a client of the engine at baseURL. A nil hc is a client
+// with a 30s timeout.
+func NewClient(baseURL, key string, hc *http.Client) *Client {
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	return &Client{base: strings.TrimRight(baseURL, "/"), key: key, hc: hc}
+}
+
+// httpError is a non-2xx answer. Body is cut and never holds the key.
+type httpError struct {
+	Status int
+	Path   string
+}
+
+func (e *httpError) Error() string { return fmt.Sprintf("hindsight %s: HTTP %d", e.Path, e.Status) }
+
+// isNotFound reports whether err is a 404 answer.
+func isNotFound(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && he.Status == http.StatusNotFound
+}
+
+// bankPath is the escaped path of a bank, plus escaped segments.
+func bankPath(bank string, segs ...string) string {
+	p := bankPrefix + "/" + url.PathEscape(bank)
+	for _, s := range segs {
+		p += "/" + url.PathEscape(s)
+	}
+	return p
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.key)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("hindsight %s %s: %w", method, logPath(path), unwrapURL(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return &httpError{Status: resp.StatusCode, Path: method + " " + logPath(path)}
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxReply))
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReply)).Decode(out); err != nil {
+		return fmt.Errorf("hindsight %s %s: decoding answer: %w", method, logPath(path), err)
+	}
+	return nil
+}
+
+// logPath is path without a memory id or page id, which are not secret but
+// are noise in a log line.
+func logPath(path string) string {
+	if i := strings.Index(path, "?"); i >= 0 {
+		path = path[:i]
+	}
+	return path
+}
+
+// unwrapURL drops the *url.Error wrapper, whose text repeats the URL.
+func unwrapURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// Health reports whether GET /health answers 200.
+func (c *Client) Health(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/health", nil, nil)
+}
+
+// Version is the engine's api_version.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	var out struct {
+		APIVersion string `json:"api_version"`
+	}
+	err := c.do(ctx, http.MethodGet, "/version", nil, &out)
+	return out.APIVersion, err
+}
+
+// Banks lists every bank id.
+func (c *Client) Banks(ctx context.Context) ([]string, error) {
+	var out struct {
+		Banks []struct {
+			BankID string `json:"bank_id"`
+		} `json:"banks"`
+	}
+	if err := c.do(ctx, http.MethodGet, bankPrefix, nil, &out); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Banks))
+	for _, b := range out.Banks {
+		ids = append(ids, b.BankID)
+	}
+	return ids, nil
+}
+
+// createBank makes bank with the mission, its config and, for a repo bank,
+// the overview page (spec 4.1).
+func (c *Client) createBank(ctx context.Context, bank string) error {
+	if err := c.do(ctx, http.MethodPut, bankPath(bank), map[string]any{
+		"retain_mission":         Mission,
+		"reflect_mission":        Mission,
+		"retain_extraction_mode": "concise",
+	}, nil); err != nil {
+		return err
+	}
+	if err := c.do(ctx, http.MethodPatch, bankPath(bank, "config"), map[string]any{"updates": map[string]any{
+		"memory_defense": map[string]any{
+			"enabled": true,
+			"rules":   []map[string]string{{"on": "sensitive_data", "action": "redact"}},
+		},
+		"retain_strategies": map[string]any{"notes": map[string]any{"retain_extraction_mode": "chunks"}},
+	}}, nil); err != nil {
+		return err
+	}
+	if bank == HostBank {
+		return nil
+	}
+	c.ensureOverview(ctx, bank)
+	return nil
+}
+
+// ensureOverview makes a repo bank's overview page unless the tree has one.
+// It is best effort: Hindsight 1.3.2 stores the page and then answers 500
+// when its first refresh cannot reach an LLM (provider none), and a bank
+// without the page still takes retains.
+func (c *Client) ensureOverview(ctx context.Context, bank string) {
+	if tree, err := c.pageTree(ctx, bank); err == nil {
+		for _, p := range tree {
+			if p.Name == overviewName {
+				return
+			}
+		}
+	}
+	if err := c.do(ctx, http.MethodPost, bankPath(bank, "pages"), map[string]any{
+		"name":         overviewName,
+		"source_query": overviewQuery,
+	}, nil); err != nil {
+		log.Printf("memory: overview page of %s: %v", bank, err)
+	}
+}
+
+// retainItem is one item of POST .../memories.
+type retainItem struct {
+	Content           string            `json:"content"`
+	DocumentID        string            `json:"document_id,omitempty"`
+	UpdateMode        string            `json:"update_mode,omitempty"`
+	Strategy          string            `json:"strategy,omitempty"`
+	Tags              []string          `json:"tags,omitempty"`
+	Entities          []entity          `json:"entities,omitempty"`
+	ObservationScopes [][]string        `json:"observation_scopes,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
+}
+
+type entity struct {
+	Text string `json:"text"`
+}
+
+func (c *Client) retain(ctx context.Context, bank, op string, item retainItem) error {
+	return c.do(ctx, http.MethodPost, bankPath(bank, "memories"), map[string]any{
+		"items":        []retainItem{item},
+		"async":        true,
+		"operation_id": op,
+	}, nil)
+}
+
+// operation is an async operation's status: pending, processing, completed,
+// failed, cancelled or not_found.
+func (c *Client) operation(ctx context.Context, bank, op string) (string, error) {
+	var out struct {
+		Status string `json:"status"`
+	}
+	err := c.do(ctx, http.MethodGet, bankPath(bank, "operations", op), nil, &out)
+	if isNotFound(err) {
+		return "not_found", nil
+	}
+	return out.Status, err
+}
+
+type recallBody struct {
+	Query     string   `json:"query"`
+	Types     []string `json:"types,omitempty"`
+	MaxTokens int      `json:"max_tokens,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	TagsMatch string   `json:"tags_match,omitempty"`
+}
+
+type recallHit struct {
+	ID          string   `json:"id"`
+	Text        string   `json:"text"`
+	Type        string   `json:"type"`
+	Tags        []string `json:"tags"`
+	MentionedAt string   `json:"mentioned_at"`
+	Scores      struct {
+		Final float64 `json:"final"`
+	} `json:"scores"`
+}
+
+func (c *Client) recall(ctx context.Context, bank string, body recallBody) ([]recallHit, error) {
+	var out struct {
+		Results []recallHit `json:"results"`
+	}
+	err := c.do(ctx, http.MethodPost, bankPath(bank, "memories", "recall"), body, &out)
+	return out.Results, err
+}
+
+func (c *Client) reflect(ctx context.Context, bank, query string, tags []string) (ReflectResult, error) {
+	body := map[string]any{"query": query, "budget": "low", "include": map[string]any{"facts": map[string]any{}}}
+	if len(tags) > 0 {
+		body["tags"] = tags
+		body["tags_match"] = "all"
+	}
+	var out struct {
+		Text    string `json:"text"`
+		BasedOn struct {
+			Memories []struct {
+				ID string `json:"id"`
+			} `json:"memories"`
+		} `json:"based_on"`
+	}
+	if err := c.do(ctx, http.MethodPost, bankPath(bank, "reflect"), body, &out); err != nil {
+		return ReflectResult{}, err
+	}
+	res := ReflectResult{Answer: out.Text, Cited: []string{}}
+	for _, m := range out.BasedOn.Memories {
+		res.Cited = append(res.Cited, m.ID)
+	}
+	return res, nil
+}
+
+type pageNode struct {
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	Name      string     `json:"name"`
+	Timestamp string     `json:"timestamp"`
+	Children  []pageNode `json:"children"`
+}
+
+// pageTree is every node of kind page in bank's tree, flattened in order.
+func (c *Client) pageTree(ctx context.Context, bank string) ([]Page, error) {
+	var out struct {
+		Roots []pageNode `json:"roots"`
+	}
+	if err := c.do(ctx, http.MethodGet, bankPath(bank, "pages", "tree"), nil, &out); err != nil {
+		return nil, err
+	}
+	var pages []Page
+	var walk func([]pageNode, int)
+	walk = func(nodes []pageNode, depth int) {
+		if depth > 32 {
+			return
+		}
+		for _, n := range nodes {
+			if n.Kind == "page" {
+				pages = append(pages, Page{ID: n.ID, Bank: bank, Name: n.Name, UpdatedAt: parseTime(n.Timestamp)})
+			}
+			walk(n.Children, depth+1)
+		}
+	}
+	walk(out.Roots, 0)
+	return pages, nil
+}
+
+func (c *Client) page(ctx context.Context, bank, id string) (Page, error) {
+	var out struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Body      string `json:"body"`
+		Timestamp string `json:"timestamp"`
+	}
+	if err := c.do(ctx, http.MethodGet, bankPath(bank, "pages", id), nil, &out); err != nil {
+		return Page{}, err
+	}
+	return Page{ID: out.ID, Bank: bank, Name: out.Name, Text: out.Body, UpdatedAt: parseTime(out.Timestamp)}, nil
+}
+
+func (c *Client) invalidate(ctx context.Context, bank, id string) error {
+	return c.do(ctx, http.MethodPatch, bankPath(bank, "memories", id), map[string]any{
+		"state":  "invalidated",
+		"reason": "aiman memory forget",
+	}, nil)
+}
+
+func (c *Client) bankStats(ctx context.Context, bank string) (BankStatus, error) {
+	var out struct {
+		TotalDocuments int `json:"total_documents"`
+		TotalNodes     int `json:"total_nodes"`
+	}
+	err := c.do(ctx, http.MethodGet, bankPath(bank, "stats"), nil, &out)
+	return BankStatus{ID: bank, Documents: out.TotalDocuments, Facts: out.TotalNodes}, err
+}
+
+// llmTokensSince sums tokens.total of bank's last-day buckets at or after since.
+func (c *Client) llmTokensSince(ctx context.Context, bank string, since time.Time) (int, error) {
+	var out struct {
+		Buckets []struct {
+			Time   string `json:"time"`
+			Tokens struct {
+				Total int `json:"total"`
+			} `json:"tokens"`
+		} `json:"buckets"`
+	}
+	if err := c.do(ctx, http.MethodGet, bankPath(bank, "llm-requests", "stats")+"?call_type=llm&period=1d", nil, &out); err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, b := range out.Buckets {
+		if t := parseTime(b.Time); !t.IsZero() && !t.Before(since) {
+			total += b.Tokens.Total
+		}
+	}
+	return total, nil
+}
+
+func parseTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999", "2006-01-02 15:04:05.999999-07:00"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
