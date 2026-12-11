@@ -189,6 +189,9 @@ type Server struct {
 	// memBroker answers memory.recall and the other shared-memory methods;
 	// nil while memory is off (SetMemory).
 	memBroker atomic.Pointer[memory.Broker]
+	// memEngineState reads the engine reconciler's state and error for
+	// memory.status; nil answers "" for both.
+	memEngineState atomic.Pointer[func() (string, string)]
 	// memHome is the home memory.import reads agent memories under; empty
 	// is the user's home (SetMemoryHome).
 	memHome atomic.Pointer[string]

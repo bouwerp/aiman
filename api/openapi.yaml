@@ -4066,7 +4066,7 @@ components:
         answers {type: memory_forgotten, bank, id}; a bank other than host
         or repo:... is invalid_params, an unknown id not_found.
         memory.status {} answers {type: memory_status, enabled, engine:
-        {healthy, version, image_digest, digest_ok}, llm: ok|missing_key|
+        {healthy, version, image_digest, digest_ok, state, error}, llm: ok|missing_key|
         none, queue: {queued, held, sent, failed}, today: {tokens, cap},
         banks: [{id, documents, facts}], recall_failed_24h}, enabled false
         with no broker; a device read method. recall, reflect, pages and
@@ -4162,6 +4162,17 @@ components:
               type: string
             digest_ok:
               type: boolean
+            state:
+              type: string
+              description: >-
+                The engine reconciler's state, present with or without a
+                broker; empty when serve runs no reconciler.
+              enum: ["", disabled, no_systemd, no_docker, waiting, pulling, starting, running, failing]
+            error:
+              type: string
+              description: >-
+                The reconciler's error or wait reason, one line, redacted;
+                empty when there is none.
         llm:
           type: string
           enum: [ok, missing_key, none]

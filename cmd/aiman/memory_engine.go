@@ -109,19 +109,34 @@ func memoryLLMKey(s *memoryEngineSetup) string {
 	for _, w := range s.cfg.Memory.MemoryWarnings() {
 		log.Printf("memory: %s", w)
 	}
-	if s.opts.LLMProvider != config.MemoryLLMAnthropic {
-		return ""
+	key, opts, why := memoryEngineKey(s.home, s.opts)
+	if why != "" {
+		log.Printf("memory: %s", why)
 	}
-	key, ok, err := sharedkeys.PiAnthropicKey(s.home)
+	s.opts = opts
+	return key
+}
+
+// memoryEngineKey is memoryLLMKey without the logging: the key and options
+// the engine runs with, and why the provider fell back to none ("" when it
+// did not). serve's reconciler calls it on every step.
+func memoryEngineKey(home string, opts engine.Options) (string, engine.Options, string) {
+	if opts.LLMProvider != config.MemoryLLMAnthropic {
+		return "", opts, ""
+	}
+	key, ok, err := sharedkeys.PiAnthropicKey(home)
 	if err != nil {
-		log.Printf("memory: reading Pi's auth: %v", err)
+		return "", withNoLLM(opts), "reading Pi's auth: " + err.Error()
 	}
 	if !ok {
-		log.Printf("memory: no Anthropic API key in Pi's auth; retain is held until one exists")
-		s.opts.LLMProvider = config.MemoryLLMNone
-		return ""
+		return "", withNoLLM(opts), "no Anthropic API key in Pi's auth; retain is held until one exists"
 	}
-	return key
+	return key, opts, ""
+}
+
+func withNoLLM(o engine.Options) engine.Options {
+	o.LLMProvider = config.MemoryLLMNone
+	return o
 }
 
 func noMemoryArgs(cmd string, args []string) error {
@@ -132,7 +147,7 @@ func noMemoryArgs(cmd string, args []string) error {
 }
 
 // memoryEngineRun is the unit's command: compose in the foreground until
-// SIGINT or SIGTERM. It exits 0 at once when memory.enabled is not true, and
+// SIGINT or SIGTERM. It exits 0 at once when memory.enabled is false, and
 // otherwise with compose's status.
 func memoryEngineRun(args []string) error {
 	if err := noMemoryArgs("run", args); err != nil {
@@ -143,7 +158,7 @@ func memoryEngineRun(args []string) error {
 		return err
 	}
 	if !s.cfg.Memory.EnabledOrDefault() {
-		log.Printf("memory: memory.enabled is not true; the engine does not run")
+		log.Printf("memory: memory.enabled is false; the engine does not run")
 		return nil
 	}
 	key := memoryLLMKey(&s)
@@ -220,7 +235,8 @@ func memoryEngineHealth(args []string, stdout io.Writer) error {
 }
 
 // memoryEngineInstall writes and starts the aiman-memory unit on this host
-// once `docker compose version` answers.
+// once `docker compose version` answers. serve's reconciler does this by
+// itself on a host with user systemd; this is the manual path for the rest.
 func memoryEngineInstall(args []string, stdout io.Writer) error {
 	if err := noMemoryArgs("install", args); err != nil {
 		return err
