@@ -27,6 +27,17 @@ type MemoryConfig struct {
 	DailyRetainTokens *int            `yaml:"daily_retain_tokens,omitempty"`
 	RecallBudget      *int            `yaml:"recall_budget,omitempty"`
 	Port              *int            `yaml:"port,omitempty"`
+
+	// Note tiers (docs/specs/memory-notes.md section 5.1). Durations are
+	// "<n>d" or a Go duration.
+	HotTTL        string `yaml:"hot_ttl,omitempty"`
+	WarmTTL       string `yaml:"warm_ttl,omitempty"`
+	ColdTTL       string `yaml:"cold_ttl,omitempty"`
+	PromoteWindow string `yaml:"promote_window,omitempty"`
+	HotTokens     *int   `yaml:"hot_tokens,omitempty"`
+	WarmTokens    *int   `yaml:"warm_tokens,omitempty"`
+	MatchNotes    *int   `yaml:"match_notes,omitempty"`
+	PromoteUses   *int   `yaml:"promote_uses,omitempty"`
 }
 
 // MemoryLLMConfig names the engine's LLM provider and model.
@@ -110,4 +121,52 @@ func (m MemoryConfig) MemoryWarnings() []string {
 		return nil
 	}
 	return []string{"memory.llm.provider " + p + " is not supported; the engine runs with provider none (use auto, anthropic, claude-code, openai-codex, xai-oauth or none)"}
+}
+
+// NoteTierSettings are the note tier limits with defaults applied.
+type NoteTierSettings struct {
+	HotTTL, WarmTTL, ColdTTL, PromoteWindow        time.Duration
+	HotTokens, WarmTokens, MatchNotes, PromoteUses int
+}
+
+// Note tier defaults (docs/specs/memory-notes.md section 5.1).
+const (
+	DefaultNoteHotTTL        = 14 * 24 * time.Hour
+	DefaultNoteWarmTTL       = 30 * 24 * time.Hour
+	DefaultNoteColdTTL       = 90 * 24 * time.Hour
+	DefaultNotePromoteWindow = 7 * 24 * time.Hour
+	DefaultNoteHotTokens     = 2000
+	DefaultNoteWarmTokens    = 3000
+	DefaultNoteMatchNotes    = 5
+	DefaultNotePromoteUses   = 3
+)
+
+// NoteTiers reads the note tier keys. A duration that does not parse or is
+// at or below 0, and an int at or below 0, keep their default.
+func (m MemoryConfig) NoteTiers() NoteTierSettings {
+	return NoteTierSettings{
+		HotTTL:        positiveDuration(m.HotTTL, DefaultNoteHotTTL),
+		WarmTTL:       positiveDuration(m.WarmTTL, DefaultNoteWarmTTL),
+		ColdTTL:       positiveDuration(m.ColdTTL, DefaultNoteColdTTL),
+		PromoteWindow: positiveDuration(m.PromoteWindow, DefaultNotePromoteWindow),
+		HotTokens:     positiveInt(m.HotTokens, DefaultNoteHotTokens),
+		WarmTokens:    positiveInt(m.WarmTokens, DefaultNoteWarmTokens),
+		MatchNotes:    positiveInt(m.MatchNotes, DefaultNoteMatchNotes),
+		PromoteUses:   positiveInt(m.PromoteUses, DefaultNotePromoteUses),
+	}
+}
+
+func positiveDuration(v string, def time.Duration) time.Duration {
+	d, ok := parseFeedDuration(v)
+	if !ok || d <= 0 {
+		return def
+	}
+	return d
+}
+
+func positiveInt(v *int, def int) int {
+	if v == nil || *v <= 0 {
+		return def
+	}
+	return *v
 }

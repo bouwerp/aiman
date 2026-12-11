@@ -86,7 +86,9 @@ type Server struct {
 	remote   domain.RemoteExecutor
 	create   sessionCreator
 	ctxStore domain.ContextStore
-	pty      PTYRuntime
+	// notesState is the note store's wiring (SetNotes and friends).
+	notesState
+	pty PTYRuntime
 	// procInSession overrides inHolderTree, so tests can fake the ancestry check.
 	procInSession func(pid int) bool
 	// sessionOfPID overrides holderSessionOf, so tests can fake which
@@ -562,7 +564,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchVerify(ctx, req)
 	case "ci.get", "ci.watch", "ci.local", "ci.status", "ci.gate", "ci.ready":
 		return s.dispatchCI(ctx, req)
-	case "context.put", "context.get", "context.list", "context.find", "context.pack", "context.stats", "context.verify":
+	case "context.put", "context.get", "context.list", "context.find", "context.pack", "context.stats", "context.verify",
+		"context.vote", "context.promote", "context.pin", "context.forget", "context.import":
 		return s.dispatchContext(ctx, req)
 	case "usage.get", "limits.get":
 		return s.dispatchUsage(ctx, req)
@@ -655,6 +658,16 @@ func (s *Server) dispatchContext(ctx context.Context, req Request) Response {
 		return s.handleContextPack(ctx, req)
 	case "context.stats":
 		return s.handleContextStats(ctx, req)
+	case "context.vote":
+		return s.handleContextVote(ctx, req)
+	case "context.promote":
+		return s.handleContextPromote(ctx, req)
+	case "context.pin":
+		return s.handleContextPin(ctx, req)
+	case "context.forget":
+		return s.handleContextForget(ctx, req)
+	case "context.import":
+		return s.handleContextImport(ctx, req)
 	default:
 		return s.handleContextVerify(ctx, req)
 	}

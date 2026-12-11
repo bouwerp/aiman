@@ -822,3 +822,16 @@ P1 (note store and tiers):
 - Until P2 lands, serve still uses `Files` with the old `Index`; that path now searches `context_fts2`, so episodes no longer show in the old `context.find`.
 - P4: serve's handover `NoteWriter` (`serverNotes`, `internal/server/handover.go`) calls `Server.SetHandoverNotePutter`'s func, which P2 must set to the section 9 put path (worker taint, redaction, repo bank). Until then it stores a plain context entry (id `hov-<hash of run id and title>`, repo bank, else group, else host) with no taint.
 - P4: with no child, a handover no longer stores candidates anywhere; only the mechanical `handover-<id>` note is kept. `memoryjob` and `memory.jobs` stay for P5 to delete.
+
+P2 (serve write and read):
+
+- `context.pack` matches use the `issue` param only, never the reader's `IssueKey`: with it, every note the reader's own session wrote (stamped with that issue) matched, and `TestContextPackFromPID` expects only the task's match.
+- The answer's `note.key` for a repo note is `owner/name`, not the stored `owner__name`.
+- A session's identity for every `context.*` call is `peerIdentity`: the holder owning the PID, else a named caller that is a known session.
+- `note_taint_cursor` lives in the session repository's database (`DB()`); a repository without one keeps cursors in memory.
+- A session's `taint_reasons` are every reason of a non-clean source, sorted and unique.
+- `CheckAnchor` with an empty `sha` skips the ancestor and change checks and still checks paths and symbols.
+- `context.verify` ignores `source`; `context.put` ignores `author`, `confidence`, `evidence` and `verified`.
+- The operator's `context.put` takes `ns`, else `host: true`, else `repo`, else `group` as the namespace. A device cannot pass `id`, `session`, `tier` or `abstract`.
+- Not named in the spec: `server.NewTranscriptTaintScanner(home)` (byte-offset transcript readers only; Grok answers `Supported: false`), `server.ExecAnchorGit` (git binary; `SymbolFound` greps the symbol's last element as a word at the ref), `Server.RunNoteJanitor` (hourly loop), and `cmd/aiman/serve_notes.go` (opens `Notes` with `memory.*` tier keys, reindexes, wires scanner, anchors at `git.ComputeMainRepoPath(root, repo)` and the janitor).
+- `SetNotes` also sets `SetHandoverNotePutter` to the section 9 path: worker bank and taint, redaction, start tier `cold`, stable id `hov-<hash of run id and title>`. A gone worker is put with the run's repo and group and the taint its ledger and cursor still show.

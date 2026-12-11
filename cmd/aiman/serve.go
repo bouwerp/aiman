@@ -21,7 +21,6 @@ import (
 	"github.com/bouwerp/aiman/internal/awsconsole"
 	"github.com/bouwerp/aiman/internal/awslogin"
 	"github.com/bouwerp/aiman/internal/ciwatch"
-	"github.com/bouwerp/aiman/internal/contextstore"
 	"github.com/bouwerp/aiman/internal/coordinator"
 	"github.com/bouwerp/aiman/internal/debuglog"
 	"github.com/bouwerp/aiman/internal/design"
@@ -241,22 +240,11 @@ func runServe() error {
 	extendServePath()
 	ensureAimanSkill(ctx, db)
 	ensureAgentHooks(agentHookOptions(cfg))
-	store := contextstore.NewFiles(contextstore.Root(dir))
-	if ix, err := contextstore.OpenIndex(db.DB(), db.Reader()); err != nil {
-		log.Printf("context index unavailable: %v", err)
-	} else {
-		reindexStart := time.Now()
-		updated, removed, err := store.Reindex(ctx)
-		if err != nil {
-			log.Printf("context index reindex: %v", err)
-		} else {
-			log.Printf("context index: reindexed %d, removed %d in %s", updated, removed, time.Since(reindexStart).Round(time.Millisecond))
-		}
-		store.AttachIndex(ix)
-	}
+	notes, store := openServeNotes(ctx, dir, db, cfg)
 	ptyMgr := ptyruntime.NewManager()
 	defer ptyMgr.CloseAll()
 	srv := server.New(ln, db, localExec, flow, store, ptyMgr, version)
+	wireServeNotes(ctx, srv, notes, cfg, home, root)
 	if err := srv.BackfillNames(ctx); err != nil {
 		log.Printf("session name backfill: %v", err)
 	}
