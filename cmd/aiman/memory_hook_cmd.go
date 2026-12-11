@@ -22,21 +22,14 @@ const memoryHookBudget = 3 * time.Second
 // memoryHookQueryRunes is the longest recall query, in runes.
 const memoryHookQueryRunes = 2000
 
-// memoryRecallPrefix is how serve's recall text starts; anything else is
-// never handed to the model.
-const memoryRecallPrefix = "[aiman] memory:"
-
-// memoryRetainEvents maps a hook event to memory.retain_turns' event.
-var memoryRetainEvents = map[string]string{
-	"Stop":       "stop",
-	"PreCompact": "pre_compact",
-	"SessionEnd": "session_end",
-}
+// memoryPackPrefix is how serve's pack text starts; anything else is never
+// handed to the model.
+const memoryPackPrefix = "[aiman] memory:"
 
 // runMemoryHook is aiman memory hook --vendor V --event E: the Go half of
-// memory-hook.sh and the plugins. It recalls at SessionStart and retains
-// turns at Stop, PreCompact and SessionEnd, with at most one serve call. Every
-// failure is silent and returns nil: a hook never fails the agent.
+// memory-hook.sh and the plugins. At SessionStart it asks serve for one notes
+// pack; any other event makes no call. Every failure is silent and returns
+// nil: a hook never fails the agent.
 func runMemoryHook(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("memory hook", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -53,29 +46,23 @@ func runMemoryHook(args []string, stdout io.Writer) error {
 	if id == "" || !memoryHookVendor(*vendor) {
 		return nil
 	}
-	if retain, ok := memoryRetainEvents[*event]; ok {
-		_, _ = memoryHookCall(deadline, "memory.retain_turns", map[string]any{"session": id, "event": retain})
-		return nil
-	}
 	if *event != "SessionStart" {
 		return nil
 	}
-	query := memoryHookQuery(payload)
-	if query == "" {
-		return nil
+	// The task is the prompt, else the head of the task file. Serve reads the
+	// session from the connection, so none is sent.
+	params := map[string]any{}
+	if task := memoryHookQuery(payload); task != "" {
+		params["task"] = task
 	}
-	raw, err := memoryHookCall(deadline, "memory.recall", map[string]any{
-		"query": query,
-		"types": []string{"page", "fact", "observation"},
-	})
+	raw, err := memoryHookCall(deadline, "context.pack", params)
 	if err != nil {
 		return nil
 	}
 	var res struct {
-		Items []json.RawMessage `json:"items"`
-		Text  string            `json:"text"`
+		Text string `json:"text"`
 	}
-	if json.Unmarshal(raw, &res) != nil || len(res.Items) == 0 || !strings.HasPrefix(res.Text, memoryRecallPrefix) {
+	if json.Unmarshal(raw, &res) != nil || !strings.HasPrefix(res.Text, memoryPackPrefix) {
 		return nil
 	}
 	out, err := agenthook.MemoryHookOutput(*vendor, "SessionStart", res.Text)
@@ -95,7 +82,7 @@ func memoryHookVendor(v string) bool {
 	return false
 }
 
-// memoryHookQuery is the payload's prompt when not blank, else the head of
+// memoryHookQuery is the task: the payload's prompt when not blank, else the head of
 // .aiman_task.md in the payload's cwd (else the working directory).
 func memoryHookQuery(payload []byte) string {
 	var p struct {

@@ -489,7 +489,7 @@ func writeTaskFile(ctx context.Context, remote domain.RemoteExecutor, worktreePa
 	sb.WriteString("## Guardrails\n\n")
 	sb.WriteString("- **Stay on scope.** Only make changes that directly serve the task. If you notice something unrelated that needs attention, note it but do not fix it in this session.\n")
 	sb.WriteString(fmt.Sprintf("- **Do not commit generated files.** This file (`%s`), `%s`, `%s`, `%s`, and any other files prefixed with `.aiman_` are session scaffolding. Never stage, commit, or include them in pull requests.\n", domain.AimanTaskFileName, domain.AimanPromptFileName, domain.AimanSessionSummaryFileName, domain.AimanContextFileName))
-	sb.WriteString(fmt.Sprintf("- **Shared context.** If `%s` is present, read it after this file. Record durable findings with `aiman context put`. Use `aiman context get ID` for a full note.\n", domain.AimanContextFileName))
+	sb.WriteString("- **Shared context.** If `.aiman_memory.md` is present, read it after this file: it holds notes that earlier sessions on this host wrote. Look more up with `aiman context find <words>`. Save a durable lesson with `aiman context put --type T --title X --path P`, and vote on a note with `aiman context vote up|down ID`. Never read or write `~/.aiman/context`.\n")
 	if graphify.Available(ctx, remote) {
 		sb.WriteString(graphify.TaskFileLine)
 	}
