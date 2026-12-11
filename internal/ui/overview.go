@@ -259,6 +259,8 @@ func (m *Model) handleHostPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m.state {
 	case viewStateResources:
 		return m.handleResourcesUpdate(msg)
+	case viewStateMemory:
+		return m.handleMemoryPageUpdate(msg)
 	case viewStateOverview:
 		return m.handleOverviewUpdate(msg)
 	case viewStateFeed:
@@ -282,6 +284,8 @@ func (m *Model) renderHostPage() string {
 	switch m.state {
 	case viewStateResources:
 		return m.renderResourcesView()
+	case viewStateMemory:
+		return m.renderMemoryPageView()
 	case viewStateOverview:
 		return m.renderOverviewView()
 	case viewStateFeed:

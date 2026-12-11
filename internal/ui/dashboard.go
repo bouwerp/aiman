@@ -187,6 +187,7 @@ const (
 	viewStateFeedSettings       // Admin Menu → Feed
 	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
 	viewStateShare              // `>` on a session: send a secret or file, list the inbox
+	viewStateMemory             // "Memory on <host>": status, search and forget through serve
 	viewStateResources          // "Resources on <host>": session memory limits through serve
 )
 
@@ -378,6 +379,7 @@ type Model struct {
 	localModels      *localModelsView               // "Local models on <host>" page state
 	share            *shareView                     // share menu of the selected session
 	artifactDefaults *artifactDefaultsView          // "Artifact sharing on <host>" page state
+	memPage          *memoryPageView                // "Memory on <host>" page state
 	resPage          *resourcesPageView             // "Resources on <host>" page state
 	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
 	overview         *overviewView                  // Overview page state
@@ -976,6 +978,7 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 		menuItem{title: "Agent defaults", desc: "Default model and thinking effort per agent", action: viewStateAgentDefaults},
 		menuItem{title: "Model tiers", desc: "Smart and worker agents and models, in order", action: viewStateAgentPreferred},
 		menuItem{title: "Shared context", desc: "Store size, lookups, and pack usage on remotes", action: viewStateContextStats},
+		menuItem{title: "Memory", desc: "Shared memory status, search and forget on a remote", action: viewStateMemory},
 		menuItem{title: "Memory candidates", desc: memoryMenuDesc(0), action: viewStateMemoryCandidates},
 		menuItem{title: "AI Settings", desc: "Enable local AI and configure Ollama model/host", action: viewStateAISettings},
 		menuItem{title: "Secrets", desc: "Manage env-var secrets for injection into sessions", action: viewStateSecretsSetup},
@@ -3285,7 +3288,7 @@ func (m *Model) updateByState(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		model, cmd := m.handleAgentAPIUpdate(msg)
 		return model, cmd, true
 
-	case viewStateResources, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
+	case viewStateResources, viewStateMemory, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		model, cmd := m.handleHostPageUpdate(msg)
 		return model, cmd, true
 
@@ -3728,7 +3731,7 @@ func (m *Model) renderView() string {
 	case viewStateAgentAPI:
 		return m.renderAgentAPIView()
 
-	case viewStateResources, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
+	case viewStateResources, viewStateMemory, viewStateAgentUpdates, viewStateOverview, viewStateSelfUpdate, viewStateFeed, viewStateFeedSettings, viewStateLocalModels, viewStateArtifactDefaults, viewStateShare:
 		return m.renderHostPage()
 
 	case viewStateSnapshotBrowser:
@@ -5680,6 +5683,9 @@ func (m *Model) handleMenuUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if msg, ok := msg.(tea.KeyPressMsg); ok {
 		if msg.String() == "enter" {
 			if i, ok := m.menu.SelectedItem().(menuItem); ok {
+				if i.action == viewStateMemory {
+					return m, m.enterMemoryPage()
+				}
 				if i.action == viewStateMemoryCandidates {
 					m.state = i.action
 					var cmds []tea.Cmd
