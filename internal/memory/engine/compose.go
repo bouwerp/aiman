@@ -30,6 +30,7 @@ type projectFile struct {
 
 type svc struct {
 	Image           string                `yaml:"image"`
+	PullPolicy      string                `yaml:"pull_policy"`
 	Command         []string              `yaml:"command,omitempty"`
 	Ports           []string              `yaml:"ports,omitempty"`
 	EnvFile         []string              `yaml:"env_file"`
@@ -122,6 +123,9 @@ func Compose(o Options) ([]byte, error) {
 		Volumes: map[string]struct{}{pgVolume: {}},
 	}
 	for name, s := range doc.Services {
+		// missing: a restart never pulls; the reconciler pulls before it
+		// restarts an upgraded engine (spec 14.3 rule 9).
+		s.PullPolicy = "missing"
 		doc.Services[name] = escape(s)
 	}
 	out, err := yaml.Marshal(doc)

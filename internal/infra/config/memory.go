@@ -16,7 +16,7 @@ const (
 )
 
 // MemoryConfig configures the shared memory engine (Hindsight) and serve's
-// broker. It is off unless enabled is true.
+// broker. It is on unless enabled is false.
 type MemoryConfig struct {
 	Enabled           *bool           `yaml:"enabled,omitempty"`
 	LLM               MemoryLLMConfig `yaml:"llm,omitempty"`
@@ -32,8 +32,8 @@ type MemoryLLMConfig struct {
 	Model    string `yaml:"model,omitempty"`
 }
 
-// EnabledOrDefault is false when unset.
-func (m MemoryConfig) EnabledOrDefault() bool { return m.Enabled != nil && *m.Enabled }
+// EnabledOrDefault is true unless enabled is explicitly false.
+func (m MemoryConfig) EnabledOrDefault() bool { return m.Enabled == nil || *m.Enabled }
 
 // LLMProviderOrDefault is anthropic when unset.
 func (m MemoryConfig) LLMProviderOrDefault() string {

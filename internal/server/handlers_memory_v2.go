@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/memory"
+	"github.com/bouwerp/aiman/internal/redact"
 )
 
 // SetMemory wires the shared-memory broker (docs/specs/shared-memory.md 5).
@@ -28,6 +30,33 @@ func (s *Server) SetMemory(b *memory.Broker) {
 	s.memBroker.Store(b)
 }
 
+// SetMemoryEngineState sets where memory.status reads engine.state and
+// engine.error. nil (the default) answers "" for both.
+func (s *Server) SetMemoryEngineState(fn func() (state, errText string)) {
+	if fn == nil {
+		s.memEngineState.Store(nil)
+		return
+	}
+	s.memEngineState.Store(&fn)
+}
+
+// memStatus answers memory.status with the reconciler's engine state and
+// error, with or without a broker.
+func (s *Server) memStatus(req Request, st memory.Status) Response {
+	out := memStatusResult(st)
+	state, errText := "", ""
+	if fn := s.memEngineState.Load(); fn != nil {
+		state, errText = (*fn)()
+	}
+	if errText != "" {
+		lines, _ := redact.Lines([]string{errText}, s.exactRedactions())
+		errText = strings.Join(lines, " ")
+	}
+	engine := out["engine"].(map[string]any)
+	engine["state"], engine["error"] = state, errText
+	return Response{ID: req.ID, Result: out}
+}
+
 // dispatchSharedMemory routes the broker's memory.* methods. Params are decoded
 // into the keys the spec lists only: banks, tags and filters always come from
 // the caller, never from the request.
@@ -35,7 +64,7 @@ func (s *Server) dispatchSharedMemory(ctx context.Context, req Request) Response
 	b := s.memBroker.Load()
 	if b == nil {
 		if req.Method == "memory.status" {
-			return Response{ID: req.ID, Result: memStatusResult(memory.Status{})}
+			return s.memStatus(req, memory.Status{})
 		}
 		return memUnavailable(req, "off", memory.ErrOff.Error())
 	}
@@ -45,7 +74,7 @@ func (s *Server) dispatchSharedMemory(ctx context.Context, req Request) Response
 		if err != nil {
 			return memErr(req, err)
 		}
-		return Response{ID: req.ID, Result: memStatusResult(st)}
+		return s.memStatus(req, st)
 	case "memory.retain_turns":
 		return s.handleMemoryRetainTurns(ctx, req, b)
 	}
