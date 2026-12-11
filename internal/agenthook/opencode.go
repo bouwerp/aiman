@@ -84,6 +84,11 @@ func OpenCodeLauncherPath(home string) string {
 	return filepath.Join(home, ".aiman", "hooks", "opencode-launch.sh")
 }
 
+// openCodeSteerEnabled lets the plugin deliver queued steering notes through
+// OpenCode's steer queue. Off: the live mid-turn check could not run (no
+// working model credentials on the check host), so serve keeps typing notes.
+const openCodeSteerEnabled = false
+
 // OpenCodePluginDir is the plugin package directory OpenCode loads from
 // OPENCODE_CONFIG_CONTENT. It is never under ~/.config/opencode/plugins, so an
 // OpenCode the operator runs by hand does not load it.
@@ -152,7 +157,7 @@ func OpenCodeConfig(home, model, inherited string, noUpdate bool) (string, error
 	}
 	plugins = append(plugins, map[string]any{
 		"package": pluginDir,
-		"options": map[string]any{"lean": lean},
+		"options": map[string]any{"lean": lean, "steer": openCodeSteerEnabled},
 	})
 	cfg["plugins"] = plugins
 	if len(file.Providers) > 0 {

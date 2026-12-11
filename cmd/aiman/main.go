@@ -383,6 +383,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 		return true, runReview(rest[1:], os.Getenv)
 	case "ci":
 		return true, runCI(rest[1:], os.Getenv)
+	case "steer":
+		return true, runSteer(rest[1:], os.Getenv)
 	case "pr":
 		return true, runPR(rest[1:], os.Getenv)
 	case "verify":

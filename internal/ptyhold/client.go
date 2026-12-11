@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -265,6 +264,13 @@ type Inspect struct {
 }
 
 func InspectSession(root, id string) Inspect {
+	return InspectSessionWith(root, id, DefaultProbe())
+}
+
+// InspectSessionWith is InspectSession with the host reads supplied. A session
+// runs only when it was started in this boot (or records no boot) and the
+// parent of its recorded PID is its own holder.
+func InspectSessionWith(root, id string, p Probe) Inspect {
 	dir := Dir(root, id)
 	out := Inspect{Status: StatusGone}
 	if line, err := readSmallFile(filepath.Join(dir, ExitFile)); err == nil {
@@ -280,25 +286,14 @@ func InspectSession(root, id string) Inspect {
 	if json.Unmarshal([]byte(metaRaw), &meta) == nil {
 		out.Meta = meta
 	}
-	if _, serr := os.Stat(filepath.Join(dir, SocketFile)); serr == nil && pidAlive(out.Meta.PID) {
+	out.Status = StatusExited
+	if out.Meta.BootID != "" && p.BootID != nil && out.Meta.BootID != p.BootID() {
+		return out
+	}
+	if pidHeld(p, out.Meta.PID, id) {
 		out.Status = StatusRunning
-	} else if pidAlive(out.Meta.PID) {
-		out.Status = StatusRunning
-	} else {
-		out.Status = StatusExited
 	}
 	return out
-}
-
-func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	return proc.Signal(syscall.Signal(0)) == nil
 }
 
 // ScanIDs lists every session id that has a directory under root/pty.

@@ -61,6 +61,9 @@ export const AimanNativeSession = async () => {
 // the default factory with ExtensionAPI, and passes (event, ctx) to handlers;
 // the session id and file come only from ctx.sessionManager.
 const piExtension = `import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 type Ctx = {
   sessionManager?: {
@@ -71,7 +74,10 @@ type Ctx = {
   isIdle?: () => boolean;
 };
 type Handler = (event: any, ctx: Ctx) => unknown;
-type PiAPI = { on: (event: string, handler: Handler) => unknown };
+type PiAPI = {
+  on: (event: string, handler: Handler) => unknown;
+  sendMessage?: (message: Record<string, unknown>, options?: Record<string, unknown>) => unknown;
+};
 
 // Serve ignores a report whose seq is below the last one it applied. A counter
 // would restart at 1 after a relaunch or /reload, so seq is time-based.
@@ -117,7 +123,14 @@ function report(ctx: Ctx | undefined, payload: Record<string, unknown>): void {
 }
 
 export default function (pi: PiAPI): void {
-  pi.on("session_start", (_e, ctx) => report(ctx, { state: "idle" }));
+  let stopSteer: (() => void) | null = null;
+  pi.on("session_start", (_e, ctx) => {
+    report(ctx, { state: "idle" });
+    // Notes go in through Pi's steer queue, which Pi drains between tool calls.
+    stopSteer ??= startSteer(async (text: string) => {
+      await pi.sendMessage?.({ customType: "aiman-steer", content: text, display: true }, { deliverAs: "steer" });
+    });
+  });
   pi.on("session_info_changed", (e, ctx) => report(ctx, e?.name ? { title: e.name } : {}));
   pi.on("agent_start", (_e, ctx) => report(ctx, { state: "working" }));
   // agent_end is not final: retries, compaction and queued messages can start
@@ -129,9 +142,11 @@ export default function (pi: PiAPI): void {
   // Other reasons (new, resume, fork, reload) replace the session, and the
   // replacement runtime reports its own session_start.
   pi.on("session_shutdown", (e, ctx) => {
+    stopSteer?.();
+    stopSteer = null;
     if (e?.reason === "quit") {
       report(ctx, { ended: true, state: "idle" });
     }
   });
 }
-`
+` + steerPluginCore

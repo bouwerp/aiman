@@ -396,6 +396,12 @@ func slowCall(method string) (time.Duration, bool) {
 		return SessionCreateWait, true
 	case "session.restart":
 		return SessionRestartTimeout + 15*time.Second, true
+	case "session.revive":
+		return SessionReviveTimeout + 15*time.Second, true
+	case "session.prompt":
+		// A prompt to a session whose holder is gone revives it and waits
+		// for its boot before it types, so the update gate waits for it.
+		return 30 * time.Second, true
 	case "session.terminate":
 		return SessionTerminateTimeout + 15*time.Second, true
 	case "session.land":
@@ -416,6 +422,8 @@ func slowCall(method string) (time.Duration, bool) {
 		return ReviewRunTimeout + 15*time.Second, true
 	case "handover.write":
 		return 30 * time.Second, true
+	case "resources.settings_set":
+		return ResourcesSettingsTimeout + 15*time.Second, true
 	case "harness.up":
 		return HarnessUpTimeout + 15*time.Second, true
 	case "harness.check":
