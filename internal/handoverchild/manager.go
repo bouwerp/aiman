@@ -664,13 +664,13 @@ func readOutputs(dir string) outputs {
 }
 
 // applyTimeout bounds one finish attempt. The attempt runs on its own context
-// so a Close mid-finish still writes the note and queues the memory job.
+// so a Close mid-finish still writes the note and puts the candidate notes.
 const applyTimeout = 30 * time.Second
 
 // finish applies the run's outcome, records it, and cleans up. Only a
 // complete run contributes outputs; every other status falls back to the
 // mechanical handover. A gone worker gets no file and no steer, but the note
-// and the memory job still go out. It reports false when the worker could not
+// and the candidate notes still go out. It reports false when the worker could not
 // be read or the outcome could not be saved, and the caller retries. Past the
 // lookup bound an unreadable worker fails the run instead of retrying. Every
 // step before the save is safe to repeat.

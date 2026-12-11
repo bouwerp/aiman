@@ -37,7 +37,6 @@ import (
 	"github.com/bouwerp/aiman/internal/infra/sqlite"
 	"github.com/bouwerp/aiman/internal/limits"
 	"github.com/bouwerp/aiman/internal/localmodels"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 	"github.com/bouwerp/aiman/internal/review"
@@ -249,11 +248,6 @@ func runServe() error {
 		log.Printf("session name backfill: %v", err)
 	}
 	flow.SetDoneItems(srv.DoneItems())
-	if jobs, err := memoryjob.Open(db.DB(), db.Reader()); err != nil {
-		log.Printf("memory jobs unavailable: %v", err)
-	} else {
-		srv.SetMemoryJobs(jobs)
-	}
 	todos := todo.NewFiles(filepath.Join(dir, "todos"))
 	srv.SetSteerDir(filepath.Join(dir, "steer"))
 	srv.SetSteerHooks(cfg.Sessions.SteerHooksOn())
@@ -486,7 +480,7 @@ func runServe() error {
 	srv.SetGoogle(server.GoogleOptions{Home: home})
 	transcripts := server.NewTranscriptSource(home)
 	srv.SetTranscripts(transcripts)
-	wireMemory(ctx, srv, cfg.Memory, home, db.DB(), server.NewMemoryTurns(transcripts))
+	go retireMemoryEngine(ctx, home)
 
 	childTracker := &coordinator.Tracker{
 		Todos:    srv.TodoAccess(),

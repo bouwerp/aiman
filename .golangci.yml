@@ -64,6 +64,11 @@ linters:
       - path: _acceptance_test\.go
         linters:
           - copyloopvar
+      # A pinned acceptance test may build a slice with separate appends.
+      - path: _acceptance_test\.go
+        linters:
+          - gocritic
+        text: "appendCombine:"
       # A pinned acceptance helper may return a value only some tests read.
       - path: _acceptance_test\.go
         linters:
@@ -74,13 +79,6 @@ linters:
         linters:
           - staticcheck
         text: "ST1018:"
-      # The fake Hindsight engine is part of the pinned shared-memory
-      # acceptance tests (children may not edit it): one routing switch over
-      # every path the spec names, with literal status codes.
-      - path: internal/memory/memorytest/hindsight\.go
-        linters:
-          - gocyclo
-          - staticcheck
       # The P3 acceptance test pins ptyruntime's plumbing from source with
       # go/parser.ParseDir and keeps a helper result it does not read.
       - path: internal/ptyhold/nice_acceptance_test\.go

@@ -13,7 +13,6 @@ import (
 
 	"github.com/bouwerp/aiman/internal/contextstore"
 	"github.com/bouwerp/aiman/internal/domain"
-	"github.com/bouwerp/aiman/internal/memory"
 	"github.com/bouwerp/aiman/internal/redact"
 )
 
@@ -885,57 +884,4 @@ func noteRepoSlug(key string) string {
 		return key
 	}
 	return strings.Replace(key, "__", "/", 1)
-}
-
-// The functions below serve memory.import until the Hindsight broker goes.
-
-// noteBanks is where an operator's note goes: repo and host notes to their
-// bank, a group note to the repo banks of the visible stored sessions in
-// that group. No bank answers false.
-func (s *Server) noteBanks(ctx context.Context, e domain.ContextEntry) (repos []string, host bool, group string, ok bool) {
-	switch e.Namespace {
-	case domain.ContextNSHost:
-		return nil, true, "", true
-	case domain.ContextNSRepo:
-		slug := noteRepoSlug(e.Key)
-		if _, err := memory.RepoBank(slug); err != nil {
-			return nil, false, "", false
-		}
-		return []string{slug}, false, "", true
-	case domain.ContextNSGroup:
-		repos := s.groupRepos(ctx, e.Key)
-		return repos, false, e.Key, len(repos) > 0
-	default:
-		return nil, false, "", false
-	}
-}
-
-// groupRepos is one slug per distinct repo bank of the stored sessions, any
-// status, visible roles only, whose group is group.
-func (s *Server) groupRepos(ctx context.Context, group string) []string {
-	if strings.TrimSpace(group) == "" {
-		return nil
-	}
-	list, err := s.loadSessions(ctx)
-	if err != nil {
-		log.Printf("context: reading sessions for group %q: %v", group, err)
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, sess := range list {
-		if sess.Group != group || sess.Role.Hidden() {
-			continue
-		}
-		for _, slug := range sessionRepos(sess) {
-			bank, err := memory.RepoBank(slug)
-			if err != nil || seen[bank] {
-				continue
-			}
-			seen[bank] = true
-			out = append(out, slug)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

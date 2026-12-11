@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,6 +26,31 @@ const memoryHookQueryRunes = 2000
 // memoryPackPrefix is how serve's pack text starts; anything else is never
 // handed to the model.
 const memoryPackPrefix = "[aiman] memory:"
+
+const memoryUsage = `usage: aiman memory <subcommand>
+  hook --vendor V --event E
+  eval --split T [flags]
+Notes are aiman context: put, find, get, pack, stats.`
+
+// runMemory routes aiman memory: only hook and eval remain; notes live
+// under aiman context.
+func runMemory(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, memoryUsage)
+		return errUsage
+	}
+	switch args[0] {
+	case "hook":
+		return runMemoryHook(args[1:], stdout)
+	case "eval":
+		return runMemoryEval(args[1:], stdout)
+	case "-h", "--help", "help":
+		_, _ = fmt.Fprintln(stdout, memoryUsage)
+		return nil
+	}
+	fmt.Fprintln(os.Stderr, memoryUsage)
+	return errUsage
+}
 
 // runMemoryHook is aiman memory hook --vendor V --event E: the Go half of
 // memory-hook.sh and the plugins. At SessionStart it asks serve for one notes

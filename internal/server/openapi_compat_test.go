@@ -35,6 +35,29 @@ var p8Removed = map[string]bool{
 	`allowlist: deviceWriteMethods no longer holds "feed.act"`:    true,
 }
 
+// mnP5Removed lists what memory-notes P5 removes on purpose
+// (docs/specs/memory-notes.md section 20): the memory.* methods of the
+// retired engine, their schema and their allowlist rows. aiman-phone never
+// called them (only its generated types name memory.jobs and memory.done).
+var mnP5Removed = map[string]bool{
+	"schema MemoryResult removed":                                         true,
+	"schema MemoryPage removed":                                           true,
+	`method "memory.jobs" removed (RpcRequest.method)`:                    true,
+	`method "memory.done" removed (RpcRequest.method)`:                    true,
+	`method "memory.recall" removed (RpcRequest.method)`:                  true,
+	`method "memory.retain" removed (RpcRequest.method)`:                  true,
+	`method "memory.retain_turns" removed (RpcRequest.method)`:            true,
+	`method "memory.reflect" removed (RpcRequest.method)`:                 true,
+	`method "memory.pages" removed (RpcRequest.method)`:                   true,
+	`method "memory.forget" removed (RpcRequest.method)`:                  true,
+	`method "memory.status" removed (RpcRequest.method)`:                  true,
+	`method "memory.import" removed (RpcRequest.method)`:                  true,
+	`allowlist: deviceReadMethods no longer holds "memory.recall"`:        true,
+	`allowlist: deviceReadMethods no longer holds "memory.pages"`:         true,
+	`allowlist: deviceReadMethods no longer holds "memory.status"`:        true,
+	`allowlist: deviceDestructiveMethods no longer holds "memory.forget"`: true,
+}
+
 // TestOpenAPICompatibleWithPreviousRelease holds serve to protocol 1's rule:
 // against the previous release tag, the OpenAPI contract, the gateway's
 // device allowlist and the holder file JSON names only gain.
@@ -70,7 +93,7 @@ func TestOpenAPICompatibleWithPreviousRelease(t *testing.T) {
 			}
 			var problems []string
 			for _, p := range c.compare(old, cur) {
-				if !p8Removed[p] {
+				if !p8Removed[p] && !mnP5Removed[p] {
 					problems = append(problems, p)
 				}
 			}

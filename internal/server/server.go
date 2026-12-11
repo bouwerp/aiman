@@ -24,8 +24,6 @@ import (
 	"github.com/bouwerp/aiman/internal/hoststats"
 	"github.com/bouwerp/aiman/internal/infra/config"
 	"github.com/bouwerp/aiman/internal/limits"
-	"github.com/bouwerp/aiman/internal/memory"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 	"github.com/bouwerp/aiman/internal/review"
@@ -186,22 +184,8 @@ type Server struct {
 	// notifySweepEvery.
 	sweepEvery atomic.Int64
 
-	// memoryJobs queues handover-derived memory candidates for the laptop.
-	memoryJobs *memoryjob.Queue
 	// handoverNotePut stores handover candidates as notes (SetHandoverNotePutter).
 	handoverNotePut HandoverNotePutter
-	// memBroker answers memory.recall and the other shared-memory methods;
-	// nil while memory is off (SetMemory).
-	memBroker atomic.Pointer[memory.Broker]
-	// memEngineState reads the engine reconciler's state and error for
-	// memory.status; nil answers "" for both.
-	memEngineState atomic.Pointer[func() (string, string)]
-	// memLLMInfo reads the engine's resolved LLM provider and host logins
-	// for memory.status (SetMemoryLLMInfo).
-	memLLMInfo atomic.Pointer[func() MemoryLLMInfo]
-	// memHome is the home memory.import reads agent memories under; empty
-	// is the user's home (SetMemoryHome).
-	memHome atomic.Pointer[string]
 
 	// ciWatch polls watched sessions' PRs; nil until SetCIWatcher.
 	ciWatch *ciwatch.Watcher
@@ -214,7 +198,7 @@ type Server struct {
 	// children holds the child-care pass's verdicts and the probe's memo.
 	children childCare
 	// handovers runs handover child agents; nil until SetHandovers, and then
-	// writeHandover keeps the mechanical write and enqueues the memory job.
+	// writeHandover keeps the mechanical write and the child stores its notes.
 	handovers *handoverchild.Manager
 	// designer publishes design pages; nil until SetDesignPublisher.
 	designer *design.Publisher
@@ -323,12 +307,6 @@ type Server struct {
 
 	// localModels is the host's local-models reconciler; nil until SetLocalModels.
 	localModels atomic.Pointer[LocalModels]
-}
-
-// SetMemoryJobs attaches the memory-candidate queue. It stays nil when serve
-// could not open the queue; memory.jobs then returns an empty list.
-func (s *Server) SetMemoryJobs(q *memoryjob.Queue) {
-	s.memoryJobs = q
 }
 
 // SetAgentChoice sets the model tiers and the probe that reports whether a
@@ -606,12 +584,6 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchReview(ctx, req)
 	case "handover.write", "handover.point":
 		return s.dispatchHandover(ctx, req)
-	case "memory.jobs", "memory.done":
-		return s.dispatchMemory(ctx, req)
-	case "memory.import":
-		return s.handleMemoryImport(ctx, req)
-	case "memory.recall", "memory.retain", "memory.retain_turns", "memory.reflect", "memory.pages", "memory.forget", "memory.status":
-		return s.dispatchSharedMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":
 		return s.handleTodo(ctx, req)
 	case "steer.claim", "steer.ack":
@@ -671,14 +643,6 @@ func (s *Server) dispatchContext(ctx context.Context, req Request) Response {
 	default:
 		return s.handleContextVerify(ctx, req)
 	}
-}
-
-// dispatchMemory routes the memory.* methods.
-func (s *Server) dispatchMemory(ctx context.Context, req Request) Response {
-	if req.Method == "memory.done" {
-		return s.handleMemoryDone(ctx, req)
-	}
-	return s.handleMemoryJobs(ctx, req)
 }
 
 // dispatchAgents routes the agents.* methods.

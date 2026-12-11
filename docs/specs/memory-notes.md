@@ -835,3 +835,11 @@ P2 (serve write and read):
 - The operator's `context.put` takes `ns`, else `host: true`, else `repo`, else `group` as the namespace. A device cannot pass `id`, `session`, `tier` or `abstract`.
 - Not named in the spec: `server.NewTranscriptTaintScanner(home)` (byte-offset transcript readers only; Grok answers `Supported: false`), `server.ExecAnchorGit` (git binary; `SymbolFound` greps the symbol's last element as a word at the ref), `Server.RunNoteJanitor` (hourly loop), and `cmd/aiman/serve_notes.go` (opens `Notes` with `memory.*` tier keys, reindexes, wires scanner, anchors at `git.ComputeMainRepoPath(root, repo)` and the janitor).
 - `SetNotes` also sets `SetHandoverNotePutter` to the section 9 path: worker bank and taint, redaction, start tier `cold`, stable id `hov-<hash of run id and title>`. A gone worker is put with the run's repo and group and the taint its ledger and cursor still show.
+
+P5 (remove Hindsight):
+
+- The Notes page keeps forget: `d` sends `context.forget {id}` after a confirm, beside `context.stats` and `context.find`. `context.find`, `context.stats` and `context.forget` join `aiman rpc`'s allowlist so the TUI can call them over the RPC stream.
+- `RetireMemoryEngine` runs at every serve start in its own goroutine under a 2-minute limit. After the first clean-up it finds nothing and runs only `docker compose ls`. A failed unit-file removal or `docker compose down` returns an error, which serve logs.
+- The previous-release compatibility check (`internal/server/openapi_compat_test.go`) lists the removed `memory.*` methods, the `MemoryResult` and `MemoryPage` schemas and their allowlist rows as intended removals (`mnP5Removed`). aiman-phone only names `memory.jobs` and `memory.done` in its generated types.
+- The acceptance tests of the retired shared-memory pieces (M1 to M6, A1, A3) whose surfaces P5 removes are deleted with them. `memory_default_acceptance_test.go` stays: `memory.enabled` still defaults on.
+- Left for a later change: `contextstore.NoteText` and `WriteThrough` (`writethrough.go`, P1's file) and `domain.Intelligence.ProposeMemories` have no caller outside tests now.

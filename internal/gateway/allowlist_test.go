@@ -72,7 +72,6 @@ func TestAllowlistDestructiveSet(t *testing.T) {
 		"google.auth_start", "google.logout",
 		"host.logs", "host.restart", "host.update",
 		"local_models.add", "local_models.detect", "local_models.remove", "local_models.set",
-		"memory.forget",
 		"overview.run",
 		"pty.create", "pty.forget", "pty.input", "pty.kill", "pty.run",
 		"resources.settings_set",
