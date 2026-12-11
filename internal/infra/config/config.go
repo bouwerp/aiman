@@ -69,6 +69,8 @@ type Config struct {
 	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// Slack configures the aiman slack CLI on this machine.
 	Slack SlackConfig `yaml:"slack,omitempty"`
+	// Jira configures the aiman jira CLI on this machine.
+	Jira JiraCLIConfig `yaml:"jira,omitempty"`
 	// LocalModels is the local_models block serve reads; on the laptop it
 	// lives on each remote.
 	LocalModels  []LocalModel `yaml:"local_models,omitempty"`
@@ -146,11 +148,30 @@ type SlackConfig struct {
 
 // WritesOn reports whether aiman slack may change Slack; unset is on.
 func (s SlackConfig) WritesOn() bool {
-	switch strings.ToLower(strings.TrimSpace(s.Writes)) {
+	return writesSwitchOn(s.Writes)
+}
+
+// writesSwitchOn reads a writes switch: "off" or "false" (any case) is off,
+// anything else, unset included, is on.
+func writesSwitchOn(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "off", "false":
 		return false
 	}
 	return true
+}
+
+// JiraCLIConfig configures the aiman jira CLI. It is not the
+// integrations.jira block the issue picker reads.
+type JiraCLIConfig struct {
+	// Writes set to "off" or "false" (any case) makes aiman jira refuse
+	// every command that changes Jira. Unset is on.
+	Writes string `yaml:"writes,omitempty"`
+}
+
+// WritesOn reports whether aiman jira may change Jira; unset is on.
+func (j JiraCLIConfig) WritesOn() bool {
+	return writesSwitchOn(j.Writes)
 }
 
 // SessionsConfig configures how sessions on a host may reach each other.
