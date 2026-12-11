@@ -45,7 +45,7 @@ func (b *Broker) pollSent(ctx context.Context) error {
 	}
 	for _, r := range rows {
 		pctx, cancel := context.WithTimeout(ctx, sendLimit)
-		st, err := b.c.operation(pctx, r.bank, r.op)
+		st, err := b.c.Operation(pctx, r.bank, r.op)
 		cancel()
 		if err != nil {
 			// Engine unreachable: the row stays sent and is polled again.
@@ -138,7 +138,7 @@ func (b *Broker) send(ctx context.Context, r row) error {
 		log.Printf("memory: queue row %d has no text: %v", r.id, err)
 		return b.drop(ctx, r, "queue text missing")
 	}
-	var item retainItem
+	var item RetainItem
 	if err := json.Unmarshal([]byte(r.item), &item); err != nil {
 		return b.drop(ctx, r, "queue item unreadable")
 	}
@@ -153,7 +153,7 @@ func (b *Broker) send(ctx context.Context, r row) error {
 		WHERE id = ?`, stateSent, op, ms(b.now()), r.id); err != nil {
 		return err
 	}
-	if err := b.c.retain(sctx, r.bank, op, item); err != nil {
+	if err := b.c.Retain(sctx, r.bank, op, item); err != nil {
 		return b.fail(ctx, r, err.Error())
 	}
 	return nil
@@ -164,7 +164,7 @@ func (b *Broker) ensureBank(ctx context.Context, bank string) error {
 	if err != nil || made {
 		return err
 	}
-	if err := b.c.createBank(ctx, bank); err != nil {
+	if err := b.c.CreateBank(ctx, bank); err != nil {
 		return err
 	}
 	return b.q.markBank(ctx, b.now(), bank)

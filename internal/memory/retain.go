@@ -110,13 +110,13 @@ func retainTargets(sc scope, r RetainRequest) ([]target, error) {
 }
 
 // item is the retain item of one bank, without its content (spec 4.2).
-func (sc scope) item(t target, doc, kind, strategy, mode string, cut bool) retainItem {
-	it := retainItem{DocumentID: doc, UpdateMode: mode, Strategy: strategy, Tags: sc.tags(kind)}
+func (sc scope) item(t target, doc, kind, strategy, mode string, cut bool) RetainItem {
+	it := RetainItem{DocumentID: doc, UpdateMode: mode, Strategy: strategy, Tags: sc.tags(kind)}
 	if t.slug != "" {
-		it.Entities = append(it.Entities, entity{Text: t.slug})
+		it.Entities = append(it.Entities, Entity{Text: t.slug})
 	}
 	if !sc.operator && sc.issue != "" {
-		it.Entities = append(it.Entities, entity{Text: sc.issue})
+		it.Entities = append(it.Entities, Entity{Text: sc.issue})
 		it.ObservationScopes = [][]string{{"issue:" + sc.issue}}
 	}
 	if cut {

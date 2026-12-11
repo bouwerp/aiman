@@ -88,7 +88,7 @@ type row struct {
 // newRow is one bank's row of a retain.
 type newRow struct {
 	bank, document, kind, strategy, session string
-	item                                    retainItem // without content
+	item                                    RetainItem // without content
 }
 
 func ms(t time.Time) int64 { return t.UnixMilli() }
