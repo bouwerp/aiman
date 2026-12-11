@@ -34,10 +34,19 @@ func parseIssueStatuses(s string) []string {
 	return out
 }
 
+// Setup wizard inputs, in screen order. The API token is not one of them:
+// aiman jira auth set stores it in the Jira auth file.
+const (
+	setupInputURL = iota
+	setupInputEmail
+	setupInputStatuses
+	setupInputCount
+)
+
 func NewSetupModel(cfg *config.Config) SetupModel {
 	m := SetupModel{
 		cfg:    cfg,
-		inputs: make([]textinput.Model, 4),
+		inputs: make([]textinput.Model, setupInputCount),
 	}
 
 	var t textinput.Model
@@ -47,26 +56,14 @@ func NewSetupModel(cfg *config.Config) SetupModel {
 		t.CharLimit = 128
 
 		switch i {
-		case 0:
+		case setupInputURL:
 			t.Placeholder = "JIRA URL (e.g., https://company.atlassian.net)"
 			t.SetValue(cfg.Integrations.Jira.URL)
 			t.Focus()
-		case 1:
+		case setupInputEmail:
 			t.Placeholder = "JIRA Email"
 			t.SetValue(cfg.Integrations.Jira.Email)
-		case 2:
-			t.Placeholder = "JIRA API Token"
-			// Never cap a credential near its real length. Atlassian's current
-			// tokens (ATATT…) run about 192 characters, so the shared 128 limit
-			// truncated them silently — the field is masked, so there was nothing
-			// to see — and the saved token then failed every request with 401.
-			// The symptom was "no JIRA issues in the picker", which looks like a
-			// JQL or status-filter problem and sends you looking in the wrong place.
-			t.CharLimit = 4096
-			t.SetValue(cfg.Integrations.Jira.APIToken)
-			t.EchoMode = textinput.EchoPassword
-			t.EchoCharacter = '•'
-		case 3:
+		case setupInputStatuses:
 			t.Placeholder = "e.g. Dev Ready, In Development, Dev Review"
 			t.CharLimit = 512
 			t.SetWidth(56)
@@ -138,10 +135,9 @@ func (m *SetupModel) updateInputs(msg tea.Msg) tea.Cmd {
 }
 
 func (m SetupModel) save() (tea.Model, tea.Cmd) {
-	m.cfg.Integrations.Jira.URL = m.inputs[0].Value()
-	m.cfg.Integrations.Jira.Email = m.inputs[1].Value()
-	m.cfg.Integrations.Jira.APIToken = m.inputs[2].Value()
-	m.cfg.Integrations.Jira.IssueStatuses = parseIssueStatuses(m.inputs[3].Value())
+	m.cfg.Integrations.Jira.URL = m.inputs[setupInputURL].Value()
+	m.cfg.Integrations.Jira.Email = m.inputs[setupInputEmail].Value()
+	m.cfg.Integrations.Jira.IssueStatuses = parseIssueStatuses(m.inputs[setupInputStatuses].Value())
 
 	if err := m.cfg.Save(); err != nil {
 		m.err = err
@@ -160,7 +156,7 @@ func (m SetupModel) viewString() string {
 	var b strings.Builder
 	b.WriteString("Aiman Setup - JIRA Configuration\n\n")
 
-	labels := []string{"URL", "Email", "API Token", "Issue statuses"}
+	labels := []string{"URL", "Email", "Issue statuses"}
 	hintStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	for i := range m.inputs {
 		b.WriteString(hintStyle.Render(labels[i]) + "\n")
@@ -170,6 +166,8 @@ func (m SetupModel) viewString() string {
 	b.WriteString(hintStyle.Render("  Only issues assigned to you in these statuses are offered when starting a\n"+
 		"  session. Comma-separated; leave empty to use the defaults:\n  "+
 		strings.Join(jira.DefaultIssueStatuses, ", ")) + "\n")
+	b.WriteString("\n" + hintStyle.Render("  The API token is not set here. Run aiman jira auth set on this machine,\n"+
+		"  and aiman jira auth set --remote NAME for a host.") + "\n")
 
 	button := &strings.Builder{}
 	fmt.Fprintf(button, "[ Save ]")

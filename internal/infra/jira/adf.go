@@ -272,3 +272,19 @@ func applyTextMarks(text string, marks interface{}) string {
 	}
 	return text
 }
+
+// ADFToMarkdown renders an ADF document (decoded JSON or raw bytes) or a
+// legacy plain string as markdown. Anything else is "".
+func ADFToMarkdown(v any) string {
+	if b, ok := v.(json.RawMessage); ok {
+		if len(b) == 0 || string(b) == "null" {
+			return ""
+		}
+		var any2 any
+		if json.Unmarshal(b, &any2) != nil {
+			return ""
+		}
+		v = any2
+	}
+	return formatIssueDescription(v)
+}

@@ -97,6 +97,9 @@ const (
 	// CodeRateLimited refuses a session's request over its per-minute budget.
 	// Error.Data is a RetryAfterData.
 	CodeRateLimited = "rate_limited"
+	// CodeMemoryBudget refuses a memory call that would spend LLM tokens
+	// once the day's memory.daily_retain_tokens are spent.
+	CodeMemoryBudget = "memory_budget"
 )
 
 type Request struct {

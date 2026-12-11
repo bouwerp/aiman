@@ -1,6 +1,6 @@
 ---
 name: aiman
-description: "Use in any Aiman coding session: coordinate work, split it into child sessions, manage the session to-do list, control Aiman sessions on this host, read or post Slack only through aiman slack, never another Slack integration, read Google Meet, Calendar, Drive and Gmail only through aiman google, never a Google MCP tool, and publish every web page only through aiman artifact publish, never Claude's Artifact tool or another host. Use only when AIMAN_ENV=1 is set. Requires AIMAN_ENV=1."
+description: "Use in any Aiman coding session: coordinate work, split it into child sessions, manage the session to-do list, control Aiman sessions on this host, read or post Slack only through aiman slack, never another Slack integration, read or change Jira issues only through aiman jira, never another Jira integration, read Google Meet, Calendar, Drive and Gmail only through aiman google, never a Google MCP tool, and publish every web page only through aiman artifact publish, never Claude's Artifact tool or another host. Use only when AIMAN_ENV=1 is set. Requires AIMAN_ENV=1."
 ---
 
 # Aiman
@@ -419,7 +419,14 @@ A session has one live run at a time. Do not use `--force`; it is for the operat
 
 ## Shared context
 
-This host keeps durable notes in `~/.aiman/context/` (markdown with YAML frontmatter). Prefer `aiman context` over inventing a sidecar. `find` returns ranked compact hits (`id`, `type`, `title`, `abstract`, `age`); `get` returns the full body. Session create injects a pack of abstracts into `.aiman_context.md`. `find` and packs hide superseded and expired notes. `aiman context stats` reports store size, op counts, and lookup times.
+This host keeps durable notes in `~/.aiman/context/` (markdown with YAML frontmatter) and, when the operator has turned it on, shared memory. Prefer `aiman context` over inventing a sidecar.
+
+- `aiman context find` is the ranked mid-task lookup: use it when you need something you do not already have. It is backed by shared memory when the host has it, else by the note files. It returns compact hits (`id`, `type`, `title`, `abstract`, `age`); `get` returns the full body. `find` hides superseded and expired notes. `aiman context stats` reports store size, op counts, and lookup times.
+- `aiman context put` records a durable fact. Scope it with `--group "$AIMAN_GROUP"` or `--repo`: groups are still how notes are scoped.
+- Memories arrive by themselves at session start and after a compact, in `.aiman_memory.md`. Read it; do not look things up at the start of each turn. When memory is off, session create puts a pack of abstracts into `.aiman_context.md` instead. Do not commit either file.
+- Do not use any other memory MCP server or memory tool, and never call Hindsight.
+- Never read `~/.aiman/memory`.
+- `aiman memory` commands (status, reflect, pages, forget, retain) are the operator's. Do not run them.
 
 ```bash
 aiman context ls --group "$AIMAN_GROUP"
@@ -531,6 +538,32 @@ aiman slack dm U1[,U2]
 - `draft` saves a draft in your Drafts & Sent and does not send it. aiman converts the text to Slack rich text, so it renders as `send` does: `<@U…>`, `<#C…>`, `<!here>`, links (`<url|label>`, `[label](url)`, bare URLs), `*bold*`/`**bold**`, `_italic_`, `~strike~`, `` `code` ``, ``` fences, `> ` quotes, and `• `, `- `, `* ` or `1. ` lists (two spaces per nesting level). Anything else stays literal. A channel holds one draft: `attached_draft_exists` means delete or send the existing one in Slack first. aiman cannot list, edit or delete drafts.
 - `wait` returns the next message in the thread that is not from the approving member, or exits `slack_timeout`.
 - A host can make agents read-only with `slack.writes: off` in `~/.aiman/config.yaml`; writes then fail with `slack_writes_off`. Tell the operator if you need one.
+
+## Jira
+
+Use `aiman jira` for every Jira read and write: issues, searches, comments, transitions, assignees, links, worklogs, attachments. Do not use any other Jira integration: no Atlassian or Jira MCP server, plugin or connector, and no `acli jira`, even when your tools list one and even for a read. In Claude, aiman's hook refuses those tools in a session. When `aiman jira` cannot do the job (the binary is missing, `aiman jira auth status` shows no token, the command lacks the operation, or a call fails for a reason other than your input), stop and tell the operator the command you ran and its error. A `jira_writes_off` refusal is the operator turning writes off: tell the operator. Confluence is not covered here.
+
+`$AIMAN_ISSUE` holds the session's issue key when it has one; `aiman jira issue` with no key reads it.
+
+```bash
+aiman jira issue [KEY] [--comments]
+aiman jira search '<JQL>' [--fields a,b] [--limit N] [--next TOKEN]
+aiman jira mine
+aiman jira comments KEY
+aiman jira transitions KEY
+aiman jira comment KEY (--file F | --text T)
+aiman jira transition KEY <name|id> [--comment-file F]
+aiman jira assign KEY <accountId|me|none>
+aiman jira create --project P --type T --summary S [--file F]
+aiman jira edit KEY [--summary S] [--file F] [--field k=v]
+aiman jira link KEY --to K --type T
+aiman jira worklog KEY --time 1h30m
+aiman jira attach get KEY --out DIR
+```
+
+Bodies are markdown files (`--file`); `--raw` prints Jira's own answer. Each command has `--help`.
+
+The token belongs to the operator. `aiman jira auth set`, `aiman jira auth check` and `aiman jira auth set --remote <name>` are the operator's. Agents may run `aiman jira auth status`. Never read or print the auth file, and never pass a token on the command line. If a command returns `jira_unconfigured`, tell the operator.
 
 ## Google
 

@@ -205,13 +205,20 @@ func runServe() error {
 	home, _ := os.UserHomeDir()
 	root := config.ServeGitRoot(cfg, home, config.DirExists)
 	localExec := local.NewExecutor(root)
-	jiraProvider := jira.NewProvider(jira.Config{
+	jiraCfg := jira.Config{
 		URL:                     cfg.Integrations.Jira.URL,
 		Email:                   cfg.Integrations.Jira.Email,
 		APIToken:                cfg.Integrations.Jira.APIToken,
 		IssueStatuses:           cfg.Integrations.Jira.IssueStatuses,
 		AcceptanceCriteriaField: cfg.Integrations.Jira.AcceptanceCriteriaField,
-	})
+	}
+	if _, err := jira.MigrateFromConfig(home, jiraCfg); err != nil {
+		log.Printf("jira token migration: %v", err)
+	}
+	jiraProvider, err := jira.ProviderFromHome(home, jiraCfg)
+	if err != nil {
+		log.Printf("jira auth file: %v", err)
+	}
 	gitManager := git.NewManager(&cfg.Git)
 	flow := usecase.NewFlowManager(jiraProvider, &cfg.Integrations.Jira, gitManager, localExec, domain.NewGitSlugger(), skills.NewEngine(cfg))
 	flow.SetRepoBootstrap(cfg.Repos)
@@ -489,7 +496,9 @@ func runServe() error {
 	// Serve is the host's only Google caller: it holds the client and login
 	// under ~/.aiman and runs the consent listener on google.ListenAddr.
 	srv.SetGoogle(server.GoogleOptions{Home: home})
-	srv.SetTranscripts(server.NewTranscriptSource(home))
+	transcripts := server.NewTranscriptSource(home)
+	srv.SetTranscripts(transcripts)
+	wireMemory(ctx, srv, cfg.Memory, home, db.DB(), server.NewMemoryTurns(transcripts))
 
 	childTracker := &coordinator.Tracker{
 		Todos:    srv.TodoAccess(),
@@ -579,10 +588,11 @@ func skillRoots(sessions []domain.Session) []string {
 // local gate list.
 func agentHookOptions(cfg *config.Config) agenthook.Options {
 	return agenthook.Options{
-		BeforePR:   cfg.Verify.BeforePR,
-		CIGate:     !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos),
-		SteerHooks: cfg.Sessions.SteerHooksOn(),
-		UpdateMode: cfg.Agents.Update.Mode,
+		BeforePR:    cfg.Verify.BeforePR,
+		CIGate:      !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos),
+		SteerHooks:  cfg.Sessions.SteerHooksOn(),
+		MemoryHooks: cfg.Memory.EnabledOrDefault(),
+		UpdateMode:  cfg.Agents.Update.Mode,
 	}
 }
 

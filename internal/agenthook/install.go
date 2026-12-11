@@ -40,6 +40,10 @@ type Options struct {
 	// SteerHooks installs the PostToolUse hook (PreInvocation for agy) that
 	// hands a working agent its queued steering notes, sessions.steer_hooks.
 	SteerHooks bool
+	// MemoryHooks installs the memory hook script and its groups (recall at
+	// session start, retain at turn ends), memory.enabled. Off removes the
+	// script and only the memory groups.
+	MemoryHooks bool
 	// UpdateMode is agents.update.mode: off, notify or auto (empty is auto).
 	UpdateMode string
 	// QwenModels and QwenLedger are P6's local models for Qwen's settings.
@@ -77,10 +81,13 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureOptionalScript(gatePath(home), verifyGateScript, opts.BeforePR))
 	record(ensureOptionalScript(ciGatePath(home), ciGateScript, opts.CIGate))
 	record(ensureOptionalScript(steerHookPath(home), steerHookScript, opts.SteerHooks))
+	record(ensureOptionalScript(memoryHookPath(home), memoryHookScript, opts.MemoryHooks))
 	record(ensureHookScript(slackGuardPath(home), slackGuardScript))
 	record(ensureHookScript(googleGuardPath(home), googleGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
 	record(ensureHookScript(secretGuardPath(home), secretGuardScript))
+	record(ensureHookScript(jiraGuardPath(home), jiraGuardScript))
+	record(ensureHookScript(memoryGuardPath(home), memoryGuardScript))
 	record(ensureDeepcodeLauncher(home))
 	record(ensureOpenCodeLauncher(home))
 	record(ensureOpenCodePlugin(home))
@@ -157,12 +164,15 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		google := upsertMatchedPreToolUseHook(root, googleGuardMatcher, googleGuardPath(home), GoogleGuardMarker)
 		artifacts := upsertMatchedPreToolUseHook(root, artifactGuardMatcher, artifactGuardPath(home), ArtifactGuardMarker)
 		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
+		jira := upsertGuardGroups(root, JiraGuardMarker, jiraGuardPath(home), JiraGuardMCPMatcher, jiraGuardBashMatcher)
+		memory := upsertMemoryGuardHooks(root, memoryGuardPath(home))
 		steer := toggleSteerHook(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
+		memoryHooks := toggleMemoryHooks(root, home, MemoryVendorClaude, opts.MemoryHooks)
 		status := false
 		if editStatusLine != nil {
 			status, statusErr = editStatusLine(home, root)
 		}
-		return identity || compact || turns || todos || gate || ciGate || slack || google || artifacts || secrets || steer || status
+		return identity || compact || turns || todos || gate || ciGate || slack || google || artifacts || secrets || jira || memory || steer || memoryHooks || status
 	})
 	// On any error settings may still point at the script, so it stays.
 	if !wrapStatusLine && err == nil && statusErr == nil {
@@ -180,6 +190,7 @@ func ensureGrok(home, command, todoReporter string, opts Options) (InstallResult
 	root := claudeOwnedDoc(command)
 	upsertTodoHook(root, todoReporter, grokTodoMatcher)
 	toggleSteerHook(root, "PostToolUse", SteerVendorGrok, steerHookCommand(home, SteerVendorGrok), opts.SteerHooks)
+	toggleMemoryHooks(root, home, MemoryVendorGrok, opts.MemoryHooks)
 	return writeJSONFile(filepath.Join(home, ".grok", "hooks", "aiman.json"), root)
 }
 
@@ -203,7 +214,8 @@ func ensureCodex(home, command string, opts Options) (InstallResult, error) {
 		compact := upsertCompactHook(root, command)
 		turns := upsertTurnHooks(root, command)
 		steer := toggleSteerHook(root, "PostToolUse", SteerVendorCodex, steerHookCommand(home, SteerVendorCodex), opts.SteerHooks)
-		return identity || compact || turns || steer
+		memory := toggleMemoryHooks(root, home, MemoryVendorCodex, opts.MemoryHooks)
+		return identity || compact || turns || steer || memory
 	})
 }
 

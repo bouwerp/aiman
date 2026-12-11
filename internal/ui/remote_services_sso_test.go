@@ -47,7 +47,7 @@ func writeLaptopAWSConfig(t *testing.T, body string) {
 func pushedDelegations(t *testing.T, cfg *config.Config) (string, []config.ServeAWSDelegation) {
 	t.Helper()
 	writer := &recordingServeConfigWriter{}
-	if err := writeServeConfig(context.Background(), cfg, "h1", writer); err != nil {
+	if err := writeServeConfig(context.Background(), cfg, "h1", config.ServeConfigOptions{}, writer); err != nil {
 		t.Fatalf("writeServeConfig: %v", err)
 	}
 	var got config.ServeConfig

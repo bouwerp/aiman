@@ -183,6 +183,14 @@ func contextRPC(cmd string, args []string) (string, map[string]any, error) {
 		if t := strings.Join(rest, " "); t != "" {
 			params["text"] = t
 		}
+		for _, k := range []string{"task", "issue", "session"} {
+			if v := flags[k]; v != "" {
+				params[k] = v
+			}
+		}
+		if repos := packRepos(flags["repos"]); len(repos) > 0 {
+			params["repos"] = repos
+		}
 		return "context.pack", params, nil
 	case "verify":
 		if len(rest) < 1 {
@@ -220,6 +228,17 @@ func contextParams(flags map[string]string) map[string]any {
 		params["limit"] = atoi(n)
 	}
 	return params
+}
+
+// packRepos is --repos a,b as a list, empty entries left out.
+func packRepos(raw string) []string {
+	var out []string
+	for _, r := range strings.Split(raw, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func readPutBody(flags map[string]string, rest []string) (string, error) {

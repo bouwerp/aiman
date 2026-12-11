@@ -17,7 +17,7 @@ func TestEnsureOnHostWritesReporterOnlyWhenNoAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 9 { // reporter, to-do reporter, Slack, Google, artifact and secret guards, Deep Code and OpenCode launchers, OpenCode plugin
+	if len(results) != 11 { // reporter, to-do reporter, Slack, Google, artifact, secret, Jira and memory guards, Deep Code and OpenCode launchers, OpenCode plugin
 		t.Fatalf("results=%d %+v", len(results), results)
 	}
 	if results[0].Action != ActionInstalled {

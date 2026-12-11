@@ -30,6 +30,7 @@ func ensureQwen(home, command string, opts Options) (InstallResult, error) {
 		changed := upsertIdentityHooks(root, command)
 		changed = upsertCompactHook(root, command) || changed
 		changed = upsertTurnHooks(root, command) || changed
+		changed = toggleMemoryHooks(root, home, MemoryVendorQwen, opts.MemoryHooks) || changed
 		general, _ := root["general"].(map[string]any)
 		v, has := general["enableAutoUpdate"]
 		_, markerErr := os.Stat(owned)

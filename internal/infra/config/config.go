@@ -65,8 +65,12 @@ type Config struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
+	// Memory configures the shared memory engine and its broker.
+	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// Slack configures the aiman slack CLI on this machine.
 	Slack SlackConfig `yaml:"slack,omitempty"`
+	// Jira configures the aiman jira CLI on this machine.
+	Jira JiraCLIConfig `yaml:"jira,omitempty"`
 	// LocalModels is the local_models block serve reads; on the laptop it
 	// lives on each remote.
 	LocalModels  []LocalModel `yaml:"local_models,omitempty"`
@@ -129,6 +133,8 @@ type ServeConfig struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
+	// Memory configures the shared memory engine and its broker.
+	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// LocalModels lists this host's local OpenAI-compatible endpoints.
 	LocalModels []LocalModel `yaml:"local_models,omitempty"`
 }
@@ -142,11 +148,30 @@ type SlackConfig struct {
 
 // WritesOn reports whether aiman slack may change Slack; unset is on.
 func (s SlackConfig) WritesOn() bool {
-	switch strings.ToLower(strings.TrimSpace(s.Writes)) {
+	return writesSwitchOn(s.Writes)
+}
+
+// writesSwitchOn reads a writes switch: "off" or "false" (any case) is off,
+// anything else, unset included, is on.
+func writesSwitchOn(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "off", "false":
 		return false
 	}
 	return true
+}
+
+// JiraCLIConfig configures the aiman jira CLI. It is not the
+// integrations.jira block the issue picker reads.
+type JiraCLIConfig struct {
+	// Writes set to "off" or "false" (any case) makes aiman jira refuse
+	// every command that changes Jira. Unset is on.
+	Writes string `yaml:"writes,omitempty"`
+}
+
+// WritesOn reports whether aiman jira may change Jira; unset is on.
+func (j JiraCLIConfig) WritesOn() bool {
+	return writesSwitchOn(j.Writes)
 }
 
 // SessionsConfig configures how sessions on a host may reach each other.
@@ -648,13 +673,30 @@ func (d DesignConfig) DirOrDefault() string {
 	return DefaultDesignDir
 }
 
+// ServeConfigOptions holds what the client knows about the host it pushes to.
+type ServeConfigOptions struct {
+	// JiraAuthOnHost leaves the Jira API token out: the host reads its own
+	// from its Jira auth file.
+	JiraAuthOnHost bool
+}
+
 // MarshalServeConfig serializes the settings a remote Agent API needs.
 func (c *Config) MarshalServeConfig(host string) ([]byte, error) {
+	return c.MarshalServeConfigWith(host, ServeConfigOptions{})
+}
+
+// MarshalServeConfigWith is MarshalServeConfig with opts applied. It never
+// changes the receiver.
+func (c *Config) MarshalServeConfigWith(host string, opts ServeConfigOptions) ([]byte, error) {
 	if c == nil {
 		return yaml.Marshal(ServeConfig{})
 	}
+	integrations := c.Integrations
+	if opts.JiraAuthOnHost {
+		integrations.Jira.APIToken = ""
+	}
 	return yaml.Marshal(ServeConfig{
-		Integrations:  c.Integrations,
+		Integrations:  integrations,
 		Git:           c.Git,
 		Skills:        c.Skills,
 		AgentDefaults: c.AgentDefaults,
@@ -677,6 +719,7 @@ func (c *Config) MarshalServeConfig(host string) ([]byte, error) {
 		Resources:     c.Resources,
 		Harness:       c.Harness,
 		Feed:          c.Feed,
+		Memory:        c.Memory,
 		LocalModels:   c.LocalModelsFor(host),
 	})
 }
@@ -945,7 +988,7 @@ func (c *Config) AutoUpdateRemotes() bool {
 type JiraConfig struct {
 	URL              string `yaml:"url"`
 	Email            string `yaml:"email"`
-	APIToken         string `yaml:"api_token"`
+	APIToken         string `yaml:"api_token,omitempty"`
 	TransitionStatus string `yaml:"transition_status,omitempty"` // Status to move issue to when starting (e.g. "In Development")
 	// IssueStatuses limits the issue picker to issues in these statuses. Empty falls back
 	// to jira.DefaultIssueStatuses.
@@ -1126,7 +1169,7 @@ func Load() (*Config, error) {
 	tightened, permErr := SecureConfigFile(path)
 	cfg.PermissionsTightened = tightened
 	cfg.PermissionsError = permErr
-	cfg.Warnings = ignoredKeyWarnings(data)
+	cfg.Warnings = append(ignoredKeyWarnings(data), cfg.Memory.MemoryWarnings()...)
 
 	return &cfg, nil
 }

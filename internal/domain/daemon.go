@@ -27,6 +27,15 @@ type Daemon struct {
 	// manager checked for a release within the last hour. The laptop then
 	// leaves the gateway's updates to the host.
 	HostManaged bool
+	// JiraAuth is the serve probe's JIRA_AUTH= word: ok, classic, missing or
+	// invalid; empty when the probe did not say.
+	JiraAuth string
+}
+
+// JiraAuthOnHost reports whether the host holds a usable Jira auth file, so
+// the laptop need not push its token.
+func (d Daemon) JiraAuthOnHost() bool {
+	return d.JiraAuth == "ok" || d.JiraAuth == "classic"
 }
 
 // SelfUpdateAttempt is the part of serve's host-update attempt the laptop

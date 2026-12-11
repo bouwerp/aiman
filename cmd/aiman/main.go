@@ -391,6 +391,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 		return true, runVerify(rest[1:])
 	case "slack":
 		return true, runSlack(context.Background(), rest[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "jira":
+		return true, runJira(context.Background(), rest[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "google":
 		return true, runGoogle(context.Background(), rest[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "harness":
@@ -400,6 +402,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 			return true, runFeedCollect(rest[2:])
 		}
 		return true, runFeed(rest[1:], os.Stdout)
+	case "memory":
+		return true, runMemory(rest[1:], os.Stdout)
 	}
 	return false, nil
 }

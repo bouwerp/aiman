@@ -82,6 +82,110 @@ func InjectSharedContext(ctx context.Context, remote contextRemote, worktreePath
 	return joinPrompt(ContextPackPrompt, prompt)
 }
 
+// MemoryFileName is the file a memory-backed pack is written to in the
+// session's working directory.
+const MemoryFileName = ".aiman_memory.md"
+
+const MemoryPackPrompt = "Read " + MemoryFileName + ": it holds what aiman remembers about this repository and this task. Use aiman context find <words> for more."
+
+// memoryTaskMaxRunes bounds the task text sent to the pack command.
+const memoryTaskMaxRunes = 2000
+
+// SessionPackRequest names what a session's pack is built for.
+type SessionPackRequest struct {
+	Dir     string // working directory the file goes into
+	Group   string
+	Repos   []string // one for a plain session, the members' slugs in order for a workspace
+	Issue   string   // issue key
+	Task    string   // issue summary and description, else the initial prompt
+	Session string   // session id
+}
+
+// InjectSessionMemory asks serve for one pack for the whole session. A
+// memory-backed answer is written to MemoryFileName; a files answer (or one
+// from an older serve with no source) keeps the shared-context file. Any
+// failure leaves the prompt as it was.
+func InjectSessionMemory(ctx context.Context, remote contextRemote, r SessionPackRequest, prompt string) string {
+	if remote == nil {
+		return prompt
+	}
+	out, err := remote.Execute(ctx, sessionPackCommand(r))
+	if err != nil {
+		return prompt
+	}
+	text, source := parseSessionPack(out)
+	if strings.TrimSpace(text) == "" {
+		return prompt
+	}
+	if source != "memory" {
+		if err := contextstore.WriteSessionPack(ctx, remote, r.Dir, text); err != nil {
+			return prompt
+		}
+		return joinPrompt(ContextPackPrompt, prompt)
+	}
+	body := domain.AimanScaffoldHeader + text
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if _, err := remotefile.WriteIfChanged(ctx, remote, filepath.Join(r.Dir, MemoryFileName), []byte(body)); err != nil {
+		return prompt
+	}
+	return joinPrompt(MemoryPackPrompt, prompt)
+}
+
+func sessionPackCommand(r SessionPackRequest) string {
+	var b strings.Builder
+	b.WriteString(`PATH="$HOME/.local/bin:$PATH" aiman context pack`)
+	flag := func(name, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			b.WriteString(" --" + name + " " + shellx.Quote(v))
+		}
+	}
+	flag("group", domain.ContextGroup(r.Group))
+	var repos []string
+	for _, repo := range r.Repos {
+		if repo = strings.TrimSpace(repo); repo != "" {
+			repos = append(repos, repo)
+		}
+	}
+	if len(repos) == 1 {
+		flag("repo", repos[0])
+	} else if len(repos) > 1 {
+		flag("repos", strings.Join(repos, ","))
+	}
+	task := strings.TrimSpace(r.Task)
+	if rs := []rune(task); len(rs) > memoryTaskMaxRunes {
+		task = string(rs[:memoryTaskMaxRunes])
+	}
+	flag("task", task)
+	flag("issue", r.Issue)
+	flag("session", r.Session)
+	return b.String()
+}
+
+// parseSessionPack reads the pack answer's text and source. Output that is not
+// the JSON answer falls back to parseContextPackOutput with no source.
+func parseSessionPack(out string) (text, source string) {
+	out = strings.TrimSpace(out)
+	var parsed struct {
+		Text   string `json:"text"`
+		Source string `json:"source"`
+	}
+	if i := strings.Index(out, "{"); i >= 0 && json.Unmarshal([]byte(out[i:]), &parsed) == nil {
+		return parsed.Text, parsed.Source
+	}
+	return parseContextPackOutput(out), ""
+}
+
+// sessionTask is the task text a pack is ranked against: the issue's summary
+// and description when the session has an issue, else the initial prompt.
+func sessionTask(issue *domain.Issue, initial string) string {
+	if issue != nil && strings.TrimSpace(issue.Summary+issue.Description) != "" {
+		return strings.TrimSpace(issue.Summary + "\n\n" + issue.Description)
+	}
+	return initial
+}
+
 // InjectWorkspaceContext is InjectSharedContext for a multi-repo session: it
 // packs the shared context once per member slug and writes one file holding
 // every note once, in the order the packs listed them.

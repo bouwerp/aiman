@@ -130,12 +130,19 @@ export default function (pi: PiAPI): void {
     stopSteer ??= startSteer(async (text: string) => {
       await pi.sendMessage?.({ customType: "aiman-steer", content: text, display: true }, { deliverAs: "steer" });
     });
+    // Shared memory: the recall waits for the next prompt and starts no turn.
+    void memoryRecall(async (text: string) => {
+      await pi.sendMessage?.({ customType: "aiman-memory", content: text, display: false }, { deliverAs: "nextTurn" });
+    });
   });
   pi.on("session_info_changed", (e, ctx) => report(ctx, e?.name ? { title: e.name } : {}));
   pi.on("agent_start", (_e, ctx) => report(ctx, { state: "working" }));
   // agent_end is not final: retries, compaction and queued messages can start
   // another run. agent_settled fires once nothing else will run.
-  pi.on("agent_settled", (_e, ctx) => report(ctx, { state: "idle" }));
+  pi.on("agent_settled", (_e, ctx) => {
+    report(ctx, { state: "idle" });
+    void memoryHook("Stop");
+  });
   pi.on("ui_prompt_start", (e, ctx) =>
     report(ctx, { state: "waiting_input", message: e?.title || e?.kind || "" }));
   pi.on("ui_prompt_end", (_e, ctx) => report(ctx, { state: ctx?.isIdle?.() ? "idle" : "working" }));
@@ -144,9 +151,10 @@ export default function (pi: PiAPI): void {
   pi.on("session_shutdown", (e, ctx) => {
     stopSteer?.();
     stopSteer = null;
+    void memoryHook("SessionEnd");
     if (e?.reason === "quit") {
       report(ctx, { ended: true, state: "idle" });
     }
   });
 }
-` + steerPluginCore
+` + steerPluginCore + memoryPluginCore
