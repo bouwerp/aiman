@@ -865,8 +865,9 @@ memory:
 11. The TUI accepts a handover memory candidate with `context.put` as the operator. With memory on, the note retains with tag `kind:note`, not `kind:handover` (4.3, 8.3).
 12. The memory hook writes no file. Create and restart write `.aiman_memory.md` (8.5); the design's flow shows the hook writing it.
 13. Memory is on unless `memory.enabled` is false, and serve installs, upgrades and restarts the engine (A1, design `.aiman_design_memory_auto.md` decisions 1 and 16). The shared-memory design had memory off by default and the operator installing the unit. The pressure gate still does not count the engine (A2 declined).
-14. A unit file the reconciler cannot write (14.3 rule 4) leaves the state `waiting` with error `unit file: <error>`; 14.3 names no state for it. A preflight read error says `MemAvailable unknown below 4.0G: <error>` or `docker root free unknown below 8.0G: <error>`, and the thresholds print as `4.0G` and `8.0G`.
-15. Before its first `Step` the reconciler's state is `""`, so `memory.status` answers `engine.state: ""` for the first moments after serve starts.
+14. B3's host source also lists ended sessions (`internal/memory/eval/ledger_source.go`). Serve's `sessions` table holds only live rows, because `dropSession` deletes ended ones. The source reads `session.created` rows of the ledger whose id is not in `sessions` (repo, branch, agent; hidden roles, review and workspace sessions skipped), finds the worktree at `<root>/<repo name>@<branch with / as ->` under serve's git root and every remote root, and takes each transcript in that directory as one session (Claude `~/.claude/projects/<slug>/*.jsonl`, Codex and Pi by the cwd in the file). Start is the file's first timestamp. Dedupe is by vendor session id and live rows win. `aiman memory eval --dry-run` prints per-repo counts before and after the split and starts no engine or judge.
+15. A unit file the reconciler cannot write (14.3 rule 4) leaves the state `waiting` with error `unit file: <error>`; 14.3 names no state for it. A preflight read error says `MemAvailable unknown below 4.0G: <error>` or `docker root free unknown below 8.0G: <error>`, and the thresholds print as `4.0G` and `8.0G`.
+16. Before its first `Step` the reconciler's state is `""`, so `memory.status` answers `engine.state: ""` for the first moments after serve starts.
 
 ## 12. Open items
 
