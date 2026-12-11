@@ -16,12 +16,20 @@ import (
 // holds the single writer connection.
 type Index struct{ db, rd *sql.DB }
 
-// OpenIndex creates the index tables when they are absent. It fails when the
-// SQLite build has no FTS5 support. db is the writer and rd the reader pool;
-// a caller with one handle passes it twice.
+// OpenIndex creates the index tables when they are absent and drops the
+// pre-notes context_fts table. It fails when the SQLite build has no FTS5
+// support. db is the writer and rd the reader pool; a caller with one handle
+// passes it twice. Episodes (handover, review) go to context_episodes_fts,
+// every other note to context_fts2.
 func OpenIndex(db, rd *sql.DB) (*Index, error) {
+	var hadFTS2 int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'context_fts2'`).Scan(&hadFTS2); err != nil {
+		return nil, fmt.Errorf("opening context index: %w", err)
+	}
 	stmts := []string{
-		`CREATE VIRTUAL TABLE IF NOT EXISTS context_fts USING fts5(id UNINDEXED, title, abstract, body, tokenize='unicode61 remove_diacritics 2');`,
+		`DROP TABLE IF EXISTS context_fts;`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS context_fts2 USING fts5(id UNINDEXED, title, abstract, body, paths, symbols, issue, tokenize='unicode61 remove_diacritics 2');`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS context_episodes_fts USING fts5(id UNINDEXED, title, body, tokenize='unicode61 remove_diacritics 2');`,
 		`CREATE TABLE IF NOT EXISTS context_index(
 			id TEXT PRIMARY KEY,
 			path TEXT NOT NULL,
@@ -43,10 +51,56 @@ func OpenIndex(db, rd *sql.DB) (*Index, error) {
 			return nil, fmt.Errorf("opening context index: %w", err)
 		}
 	}
+	for _, col := range []string{"body", "paths", "symbols", "issue"} {
+		if err := addColumn(db, "context_index", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return nil, fmt.Errorf("opening context index: %w", err)
+		}
+	}
+	if hadFTS2 == 0 {
+		// A new search table is empty: read every file again on the next Reindex.
+		if _, err := db.Exec(`DELETE FROM context_index_meta WHERE k = 'high_water'`); err != nil {
+			return nil, fmt.Errorf("opening context index: %w", err)
+		}
+	}
 	return &Index{db: db, rd: rd}, nil
 }
 
-// Upsert replaces one note in both the metadata and FTS tables.
+// addColumn adds col to table unless it is there already.
+func addColumn(db *sql.DB, table, col, decl string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == col {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_ = rows.Close()
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + decl)
+	return err
+}
+
+// joinList stores a path or symbol list in one text column.
+func joinList(list []string) string { return strings.Join(list, "\n") }
+
+// splitList reads a list stored by joinList.
+func splitList(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// Upsert replaces one note in the metadata table and in its search table.
 func (ix *Index) Upsert(ctx context.Context, e domain.ContextEntry, path string, mtime time.Time) error {
 	validUntil := int64(0)
 	if !e.ValidUntil.IsZero() {
@@ -61,27 +115,43 @@ func (ix *Index) Upsert(ctx context.Context, e domain.ContextEntry, path string,
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM context_fts WHERE id = ?`, e.ID); err != nil {
+	if err := deleteFTS(ctx, tx, e.ID); err != nil {
+		return err
+	}
+	paths, symbols := joinList(e.Paths), joinList(e.Symbols)
+	if IsEpisode(e.Type) {
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO context_episodes_fts(id, title, body) VALUES(?,?,?)`, e.ID, e.Title, e.Body)
+	} else {
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO context_fts2(id, title, abstract, body, paths, symbols, issue) VALUES(?,?,?,?,?,?,?)`,
+			e.ID, e.Title, e.Abstract, e.Body, paths, symbols, e.Issue)
+	}
+	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO context_fts(id, title, abstract, body) VALUES(?,?,?,?)`,
-		e.ID, e.Title, e.Abstract, e.Body); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO context_index(id, path, ns, key, type, supersedes, valid_until, created, title, abstract, session, mtime)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+		`INSERT INTO context_index(id, path, ns, key, type, supersedes, valid_until, created, title, abstract, session, mtime, body, paths, symbols, issue)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   path=excluded.path, ns=excluded.ns, key=excluded.key, type=excluded.type,
 		   supersedes=excluded.supersedes, valid_until=excluded.valid_until,
 		   created=excluded.created, title=excluded.title, abstract=excluded.abstract,
-		   session=excluded.session, mtime=excluded.mtime`,
+		   session=excluded.session, mtime=excluded.mtime, body=excluded.body,
+		   paths=excluded.paths, symbols=excluded.symbols, issue=excluded.issue`,
 		e.ID, path, e.Namespace, e.Key, string(e.Type), e.Supersedes, validUntil, created,
-		e.Title, e.Abstract, e.SessionID, mtime.UnixNano()); err != nil {
+		e.Title, e.Abstract, e.SessionID, mtime.UnixNano(), e.Body, paths, symbols, e.Issue); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func deleteFTS(ctx context.Context, tx *sql.Tx, id string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM context_fts2 WHERE id = ?`, id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM context_episodes_fts WHERE id = ?`, id)
+	return err
 }
 
 // Remove deletes one note from both tables.
@@ -91,7 +161,7 @@ func (ix *Index) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM context_fts WHERE id = ?`, id); err != nil {
+	if err := deleteFTS(ctx, tx, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM context_index WHERE id = ?`, id); err != nil {
@@ -143,7 +213,7 @@ func (ix *Index) Search(ctx context.Context, q domain.ContextQuery, live bool, n
 		args = append(args, q.Key, SafeKey(q.Key))
 	}
 	if text := ftsQuery(q.Text); text != "" {
-		where = append(where, "mi.id IN (SELECT id FROM context_fts WHERE context_fts MATCH ?)")
+		where = append(where, "mi.id IN (SELECT id FROM context_fts2 WHERE context_fts2 MATCH ?)")
 		args = append(args, text)
 	} else if strings.TrimSpace(q.Text) != "" {
 		return nil, nil

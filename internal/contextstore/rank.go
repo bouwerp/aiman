@@ -31,8 +31,8 @@ func Live(e domain.ContextEntry, superseded map[string]bool, now time.Time) bool
 	return e.ValidUntil.IsZero() || e.ValidUntil.After(now)
 }
 
-// Rank sorts in place: decisions, pitfalls and conventions first, then newest,
-// then id descending.
+// Rank sorts in place: rank tier 0 types (spec 3.2) first, then newest, then
+// id descending.
 func Rank(list []domain.ContextEntry) {
 	sort.Slice(list, func(i, j int) bool {
 		ti, tj := rankTier(list[i]), rankTier(list[j])
@@ -50,8 +50,15 @@ func Rank(list []domain.ContextEntry) {
 }
 
 func rankTier(e domain.ContextEntry) int {
-	switch e.Type {
-	case domain.ContextTypeDecision, domain.ContextTypePitfall, domain.ContextTypeConvention, domain.ContextTypeHabit:
+	return typeRank(e.Type)
+}
+
+// typeRank is the rank tier of a type: 0 for rules and lessons, 1 for the rest.
+func typeRank(t domain.ContextType) int {
+	switch t {
+	case domain.ContextTypeUser, domain.ContextTypeFeedback, domain.ContextTypeDecision,
+		domain.ContextTypePitfall, domain.ContextTypeConvention, domain.ContextTypeHabit,
+		domain.ContextTypeProcedure:
 		return 0
 	default:
 		return 1

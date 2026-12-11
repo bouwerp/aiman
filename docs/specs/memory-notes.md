@@ -799,3 +799,16 @@ func ImportNotes(ctx context.Context, n *Notes, files []MemoryFile, dryRun bool)
 | P5 | `make ci`, `make eval`, `go test ./internal/infra/remotesvc -run 'TestRetireMemoryEngine\|TestRetireMemoryNothingToDo\|TestRetireMemoryKeepsVolumes'` and `go test ./internal/archtest -run TestNoHindsightImports` |
 
 ## Deviations from the approved design
+
+P1 (note store and tiers):
+
+- `context_uses` has an extra column `seq INTEGER PRIMARY KEY AUTOINCREMENT`, and `context_tiers` an extra `moved_seq`. The promotion window (5.4) starts after the use that caused the last move, by `seq`, not by `moved_at`: two uses can share a second, and the window must not count the uses that made the move.
+- `context_index` gains `body`, `paths`, `symbols` and `issue`, so the janitor, pins and packs read notes from sqlite without reading files. Content in it is a copy of the file, as before.
+- The 5.10 upgrade gives a note that another file's `supersedes` names state `superseded` and tier `archive`.
+- A hash mismatch in `Reindex` also stores the new hash, so the next `Reindex` does not flag the same file again; the note stays source `unknown`, taint `strong`.
+- A put with an `id` that exists keeps the tier row and the original `created`, and lowers the tier to the new taint's cap when needed.
+- A supersede whose target is already `archive` takes the requested or start tier, not `archive`.
+- The pack cut (11.1 Cut) is applied per note: a hot note's heading and body go in whole or not at all.
+- Matches use each word as a quoted prefix token (`"word"*`), joined by OR, the same token form as 10.
+- `Reindex` deletes the provenance, tier, anchor and use rows of a note whose file is gone.
+- Until P2 lands, serve still uses `Files` with the old `Index`; that path now searches `context_fts2`, so episodes no longer show in the old `context.find`.
