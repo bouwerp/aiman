@@ -489,7 +489,9 @@ func runServe() error {
 	// Serve is the host's only Google caller: it holds the client and login
 	// under ~/.aiman and runs the consent listener on google.ListenAddr.
 	srv.SetGoogle(server.GoogleOptions{Home: home})
-	srv.SetTranscripts(server.NewTranscriptSource(home))
+	transcripts := server.NewTranscriptSource(home)
+	srv.SetTranscripts(transcripts)
+	wireMemory(ctx, srv, cfg.Memory, home, db.DB(), server.NewMemoryTurns(transcripts))
 
 	childTracker := &coordinator.Tracker{
 		Todos:    srv.TodoAccess(),

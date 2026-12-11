@@ -208,6 +208,15 @@ const (
 	EventHarnessImageApproved EventKind = "harness.image_approved"
 	// EventHarnessImageBlocked records a blocked digest: digest, ref and reasons.
 	EventHarnessImageBlocked EventKind = "harness.image_blocked"
+	// EventMemoryRetained records a retain queue row that ended: op, bank,
+	// kind, bytes, sha256 of the content sent and state (done, dropped).
+	// Never the text.
+	EventMemoryRetained EventKind = "memory.retained"
+	// EventMemoryForgotten records an operator's forget: id and bank.
+	EventMemoryForgotten EventKind = "memory.forgotten"
+	// EventMemoryRecallFailed records a recall that failed: bank or banks,
+	// reason (timeout, down, error) and ms. Never the query.
+	EventMemoryRecallFailed EventKind = "memory.recall_failed"
 )
 
 // HarnessImageLedger is the ledger id of the harness image rows. An image
@@ -233,6 +242,10 @@ const FeedLedger = "feed"
 // ResourcesLedger is the ledger id of the resources.settings_set rows. The
 // settings belong to the host, not to a session.
 const ResourcesLedger = "resources"
+
+// MemoryLedger is the ledger id of the operator's memory.* rows. A memory
+// call from a session goes on that session's ledger.
+const MemoryLedger = "memory"
 
 // OverviewLedger is the ledger id of the overview.* rows. A run covers the
 // whole host, so it has no session of its own.

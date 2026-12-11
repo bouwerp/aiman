@@ -24,6 +24,7 @@ import (
 	"github.com/bouwerp/aiman/internal/hoststats"
 	"github.com/bouwerp/aiman/internal/infra/config"
 	"github.com/bouwerp/aiman/internal/limits"
+	"github.com/bouwerp/aiman/internal/memory"
 	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
@@ -185,6 +186,9 @@ type Server struct {
 
 	// memoryJobs queues handover-derived memory candidates for the laptop.
 	memoryJobs *memoryjob.Queue
+	// memBroker answers memory.recall and the other shared-memory methods;
+	// nil while memory is off (SetMemory).
+	memBroker atomic.Pointer[memory.Broker]
 
 	// ciWatch polls watched sessions' PRs; nil until SetCIWatcher.
 	ciWatch *ciwatch.Watcher
@@ -590,6 +594,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchHandover(ctx, req)
 	case "memory.jobs", "memory.done":
 		return s.dispatchMemory(ctx, req)
+	case "memory.recall", "memory.retain", "memory.retain_turns", "memory.reflect", "memory.pages", "memory.forget", "memory.status":
+		return s.dispatchSharedMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":
 		return s.handleTodo(ctx, req)
 	case "steer.claim", "steer.ack":
