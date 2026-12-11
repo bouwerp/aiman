@@ -812,3 +812,5 @@ P1 (note store and tiers):
 - Matches use each word as a quoted prefix token (`"word"*`), joined by OR, the same token form as 10.
 - `Reindex` deletes the provenance, tier, anchor and use rows of a note whose file is gone.
 - Until P2 lands, serve still uses `Files` with the old `Index`; that path now searches `context_fts2`, so episodes no longer show in the old `context.find`.
+- P4: serve's handover `NoteWriter` (`serverNotes`, `internal/server/handover.go`) calls `Server.SetHandoverNotePutter`'s func, which P2 must set to the section 9 put path (worker taint, redaction, repo bank). Until then it stores a plain context entry (id `hov-<hash of run id and title>`, repo bank, else group, else host) with no taint.
+- P4: with no child, a handover no longer stores candidates anywhere; only the mechanical `handover-<id>` note is kept. `memoryjob` and `memory.jobs` stay for P5 to delete.

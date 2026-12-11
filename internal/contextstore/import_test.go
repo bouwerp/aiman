@@ -15,7 +15,7 @@ func TestParseImportAgents(t *testing.T) {
 	if len(got) != 2 || got[0] != "claude" || got[1] != "agy" {
 		t.Fatalf("%v", got)
 	}
-	if len(ParseImportAgents("all")) != 4 {
+	if len(ParseImportAgents("all")) != 5 {
 		t.Fatal("all")
 	}
 	if ParseImportAgents("antigravity")[0] != "agy" {

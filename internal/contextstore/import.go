@@ -64,6 +64,8 @@ func CollectMemories(home string, agents []string) []MemoryFile {
 			out = append(out, collectCodex(home)...)
 		case "agy":
 			out = append(out, collectAgy(home)...)
+		case "qwen":
+			out = append(out, collectQwen(home)...)
 		}
 	}
 	return out
@@ -160,10 +162,13 @@ func importID(agent, rel string) string {
 	return "imp-" + hex.EncodeToString(sum[:8])
 }
 
+func importAgentsAll() []string { return []string{"claude", "grok", "codex", "agy", "qwen"} }
+
+// ParseImportAgents reads an --agent list; empty or "all" is every agent.
 func ParseImportAgents(raw string) []string {
 	raw = strings.TrimSpace(strings.ToLower(raw))
 	if raw == "" || raw == "all" {
-		return []string{"claude", "grok", "codex", "agy"}
+		return importAgentsAll()
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -178,8 +183,10 @@ func ParseImportAgents(raw string) []string {
 			p = "codex"
 		case "agy", "antigravity", "gemini":
 			p = "agy"
+		case "qwen", "qwen-code":
+			p = "qwen"
 		case "all":
-			return []string{"claude", "grok", "codex", "agy"}
+			return importAgentsAll()
 		case "":
 			continue
 		default:
@@ -192,7 +199,7 @@ func ParseImportAgents(raw string) []string {
 		out = append(out, p)
 	}
 	if len(out) == 0 {
-		return []string{"claude", "grok", "codex", "agy"}
+		return importAgentsAll()
 	}
 	return out
 }
@@ -207,6 +214,8 @@ func agentLabel(agent string) string {
 		return "Codex"
 	case "agy":
 		return "agy"
+	case "qwen":
+		return "Qwen"
 	default:
 		return agent
 	}
@@ -225,4 +234,48 @@ func relFrom(home, abs string) string {
 		return abs
 	}
 	return rel
+}
+
+// ImportNotes puts each file as a note with source native, taint weak (reason
+// native_import) and tier cold. The id is stable, so a second import replaces
+// the content and keeps the tier. A file with no body and no abstract is
+// skipped, as is one the store refuses.
+func ImportNotes(ctx context.Context, n *Notes, files []MemoryFile, dryRun bool) (ImportResult, error) {
+	res := ImportResult{Type: "context_import", DryRun: dryRun, Notes: []ImportedNote{}}
+	if n == nil && !dryRun {
+		return res, fmt.Errorf("note store unavailable")
+	}
+	seenAgent := map[string]bool{}
+	for _, f := range files {
+		if strings.TrimSpace(f.Body) == "" && strings.TrimSpace(f.Abstract) == "" {
+			res.Skipped++
+			continue
+		}
+		e := EntryFromMemory(f)
+		if !dryRun {
+			put, err := n.Put(ctx, PutRequest{
+				Entry: e,
+				Prov: domain.NoteProvenance{
+					Source:       domain.NoteSourceNative,
+					Taint:        domain.NoteTaintWeak,
+					TaintReasons: []string{"native_import"},
+				},
+				Tier: domain.NoteTierCold,
+			})
+			if err != nil {
+				res.Skipped++
+				continue
+			}
+			e = put.Entry
+		}
+		res.Imported++
+		if !seenAgent[f.Agent] {
+			seenAgent[f.Agent] = true
+			res.Agents = append(res.Agents, f.Agent)
+		}
+		res.Notes = append(res.Notes, ImportedNote{
+			ID: e.ID, Agent: f.Agent, Title: e.Title, NS: e.Namespace, Key: e.Key, Path: f.RelPath, DryRun: dryRun,
+		})
+	}
+	return res, nil
 }

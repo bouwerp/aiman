@@ -54,8 +54,9 @@ type MemoryCandidate struct {
 	Body     string      `json:"body"`
 }
 
-// FilterMemoryCandidates keeps candidates typed decision, pitfall, convention
-// or fact (an empty type reads as fact) with a non-blank title, trims the
+// FilterMemoryCandidates keeps candidates typed user, feedback, project,
+// reference, procedure, decision, pitfall, convention or fact (an empty type
+// reads as fact) with a non-blank title, trims the
 // title, and stops at MaxMemoryCandidates. Input order is kept.
 func FilterMemoryCandidates(in []MemoryCandidate) []MemoryCandidate {
 	out := make([]MemoryCandidate, 0, MaxMemoryCandidates)
@@ -65,7 +66,8 @@ func FilterMemoryCandidates(in []MemoryCandidate) []MemoryCandidate {
 			continue
 		}
 		switch typ {
-		case ContextTypeDecision, ContextTypePitfall, ContextTypeConvention, ContextTypeFact:
+		case ContextTypeUser, ContextTypeFeedback, ContextTypeProject, ContextTypeReference, ContextTypeProcedure,
+			ContextTypeDecision, ContextTypePitfall, ContextTypeConvention, ContextTypeFact:
 		default:
 			continue
 		}
