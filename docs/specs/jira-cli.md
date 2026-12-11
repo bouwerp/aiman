@@ -328,6 +328,15 @@ Each command is one `registerJira` name in `cmd/aiman/jira_<name>_cmd.go` (`atta
 
 Rejected: 3LO OAuth (a secret on the host, 90-day refresh rotation). Keeping `api_token` in the pushed config (any agent on any host reads it).
 
+## Deviations from the approved design
+
+1. The push drops `api_token` when the probe says `ok` or `classic` (`Daemon.JiraAuthOnHost`). The design names `ok` only.
+2. The setup wizard does not run `aiman jira auth set`. It has no token input and tells the operator to run it.
+3. `JiraConfig.APIToken` is `omitempty`, so a config with an empty token has no `api_token` key.
+4. `link KEY --to K` sends KEY as `outwardIssue` and K as `inwardIssue`. No check against a live site has run yet.
+5. `upsertGuardGroups` is a general helper in `internal/agenthook/jira_guard.go`. The memory guard keeps its own `upsertMemoryGuardHooks`.
+6. `aiman jira auth state` and `jira.ProviderFromHome` are added; the design's command table does not list them.
+
 ## Acceptance tests
 
 | Piece | Files | Command |

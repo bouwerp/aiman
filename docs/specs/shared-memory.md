@@ -860,6 +860,9 @@ memory:
 7. `issue:` and `session:` rank hints are applied by the broker to `scores.final` (× 1.2 and × 1.1); Hindsight's recall has no boost parameter (4.2).
 8. `memory.retain` and `memory.retain_turns` never answer `unavailable` with reason `down`; they queue and wait `held`, as the design's state diagram says (5).
 9. Rows with the `notes` strategy pass the LLM-key and budget gates, since chunks mode spends no LLM token (4.6).
+10. `context.pack` cuts the text greedily on whole lines (`memoryPackText`). A long overview page can use the whole `recall_budget * 4` runes and leave no `## Recalled` lines. The budget is not split between the page and the recall (8.4).
+11. The TUI accepts a handover memory candidate with `context.put` as the operator. With memory on, the note retains with tag `kind:note`, not `kind:handover` (4.3, 8.3).
+12. The memory hook writes no file. Create and restart write `.aiman_memory.md` (8.5); the design's flow shows the hook writing it.
 
 ## 12. Open items
 
