@@ -61,6 +61,7 @@ func (a agentJudge) Score(ctx context.Context, later Session, items []Recalled) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, a.o.Command, "-p", "--model", a.o.Model, "--output-format", "text") //nolint:gosec // G204: the operator's judge command and model
 	cmd.Dir = dir
+	cmd.Env = JudgeEnv(os.Environ())
 	cmd.Stdin = strings.NewReader(JudgeBrief(later, items, a.o.Redactions, newNonce()))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -68,6 +69,37 @@ func (a agentJudge) Score(ctx context.Context, later Session, items []Recalled) 
 		return nil, fmt.Errorf("memory eval: judge %s: %w: %s", a.o.Command, err, lastLine(stderr.String()))
 	}
 	return ParseScores(stdout.String(), len(items))
+}
+
+// JudgeEnv is environ without the variables that tie a process to the
+// session running the eval: every AIMAN_* (so no aiman hook, session
+// report, steer or memory call fires as that session), CLAUDECODE,
+// CLAUDE_PID and the CLAUDE_CODE_* session, child, bridge, messaging and
+// entrypoint ids. Credentials and settings stay.
+func JudgeEnv(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if judgeDropsVar(name) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func judgeDropsVar(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "AIMAN_"), name == "CLAUDECODE", name == "CLAUDE_PID":
+		return true
+	case strings.HasPrefix(name, "CLAUDE_CODE_"):
+		for _, part := range []string{"SESSION", "CHILD", "BRIDGE", "MESSAGING", "ENTRYPOINT"} {
+			if strings.Contains(name, part) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // JudgeBrief is the judge's prompt: the later session's query and its

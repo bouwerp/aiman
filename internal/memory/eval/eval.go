@@ -5,8 +5,6 @@ package eval
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +13,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/bouwerp/aiman/internal/memory"
+	"github.com/bouwerp/aiman/internal/redact"
 	"github.com/bouwerp/aiman/internal/transcript"
 )
 
@@ -59,6 +61,8 @@ type Config struct {
 	Now           func() time.Time
 	Poll          time.Duration // operation poll; 0 is 2s
 	RetainTimeout time.Duration // per operation; 0 is 10m
+	MaxTrain      int           // newest train sessions kept; 0 is all
+	MaxQueries    int           // query sessions evaluated before stopping; 0 is all
 }
 
 // Defaults of Config's zero fields.
@@ -67,6 +71,10 @@ const (
 	DefaultRetainItems   = 40
 	DefaultPoll          = 2 * time.Second
 	DefaultRetainTimeout = 10 * time.Minute
+	// MaxRetainErrors bounds EngineReport.RetainErrors.
+	MaxRetainErrors = 5
+	// maxRetainErrorLen bounds one RetainErrors line, in bytes.
+	maxRetainErrorLen = 300
 	// StoppedJudgeBudget is Report.Stopped when the judge budget ran out.
 	StoppedJudgeBudget = "judge_budget"
 )
@@ -92,6 +100,9 @@ type EngineReport struct {
 	Retains, RetainFailed int
 	HasSpend              bool // Capabilities().Spend
 	RetainTokens          int  // with HasSpend: LLMTokensSince(run start) summed over trained banks
+	// RetainErrors holds the first MaxRetainErrors retain failures, one
+	// redacted line each.
+	RetainErrors []string `json:",omitempty"`
 }
 
 func (c Config) withDefaults() Config {
@@ -146,6 +157,9 @@ func Run(ctx context.Context, cfg Config, src Source, engines map[string]memory.
 		return rep, fmt.Errorf("memory eval: sessions: %w", err)
 	}
 	train, query := split(selectSessions(all, cfg), cfg.Split)
+	if cfg.MaxTrain > 0 && len(train) > cfg.MaxTrain {
+		train = train[len(train)-cfg.MaxTrain:]
+	}
 	rep.Train = len(train)
 
 	runs := engineRuns(engines)
@@ -163,6 +177,9 @@ func Run(ctx context.Context, cfg Config, src Source, engines map[string]memory.
 	}
 
 	for _, s := range query {
+		if cfg.MaxQueries > 0 && rep.Queries >= cfg.MaxQueries {
+			break
+		}
 		q := Query(s.Session)
 		if q == "" || !trainedBanks[s.bank] {
 			rep.Skipped++
@@ -284,19 +301,20 @@ func retainAll(ctx context.Context, cfg Config, er *engineRun, train []banked) e
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if retainOne(ctx, cfg, er.eng, s, text) {
-				er.report.Retains++
-			} else {
+			if err := retainOne(ctx, cfg, er.eng, s, text); err != nil {
 				er.report.RetainFailed++
+				er.noteRetainError(err, cfg.Redactions)
+			} else {
+				er.report.Retains++
 			}
 		}
 	}
 	return nil
 }
 
-// retainOne sends one retain and polls its operation. It reports whether
-// the operation completed.
-func retainOne(ctx context.Context, cfg Config, eng memory.Engine, s banked, text string) bool {
+// retainOne sends one retain and polls its operation until it completes.
+// The error says why it did not.
+func retainOne(ctx context.Context, cfg Config, eng memory.Engine, s banked, text string) error {
 	op := newOpID()
 	item := memory.RetainItem{
 		Content:    text,
@@ -306,32 +324,66 @@ func retainOne(ctx context.Context, cfg Config, eng memory.Engine, s banked, tex
 		Entities:   []memory.Entity{{Text: s.Repo}},
 	}
 	if err := eng.Retain(ctx, s.bank, op, item); err != nil {
-		return false
+		return fmt.Errorf("retain: %w", err)
 	}
 	pctx, cancel := context.WithTimeout(ctx, cfg.RetainTimeout)
 	defer cancel()
+	state, lastErr := "", error(nil)
 	for {
-		state, err := eng.Operation(pctx, s.bank, op)
+		st, err := eng.Operation(pctx, s.bank, op)
 		if err == nil {
-			switch state {
+			state, lastErr = st, nil
+			switch st {
 			case "completed":
-				return true
+				return nil
 			case "failed", "cancelled", "not_found":
-				return false
+				return fmt.Errorf("operation %s", st)
 			}
+		} else {
+			lastErr = err
 		}
 		select {
 		case <-pctx.Done():
-			return false
+			switch {
+			case lastErr != nil:
+				return fmt.Errorf("operation not done after %s: %w", cfg.RetainTimeout, lastErr)
+			case state != "":
+				return fmt.Errorf("operation still %s after %s", state, cfg.RetainTimeout)
+			}
+			return fmt.Errorf("operation not done after %s", cfg.RetainTimeout)
 		case <-time.After(cfg.Poll):
 		}
 	}
 }
 
+// noteRetainError keeps err as one redacted line while fewer than
+// MaxRetainErrors are kept.
+func (er *engineRun) noteRetainError(err error, redactions []string) {
+	if len(er.report.RetainErrors) >= MaxRetainErrors {
+		return
+	}
+	er.report.RetainErrors = append(er.report.RetainErrors, retainErrorLine(err, redactions))
+}
+
+// retainErrorLine is err's text through redact.Line, on one line, cut to
+// maxRetainErrorLen bytes on a rune boundary.
+func retainErrorLine(err error, redactions []string) string {
+	line := strings.Join(strings.Fields(err.Error()), " ")
+	line, _ = redact.Line(line, redactions)
+	if len(line) <= maxRetainErrorLen {
+		return line
+	}
+	cut := maxRetainErrorLen
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+	return line[:cut] + "…"
+}
+
+// newOpID is a random UUID: Hindsight 1.3.2 answers 422 to an
+// operation_id that is not one, as the broker's ids are.
 func newOpID() string {
-	var b [12]byte
-	_, _ = rand.Read(b[:])
-	return "eval-" + hex.EncodeToString(b[:])
+	return uuid.NewString()
 }
 
 func readSpend(ctx context.Context, er *engineRun, since time.Time) error {

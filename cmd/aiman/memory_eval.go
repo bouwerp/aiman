@@ -33,6 +33,7 @@ import (
 const memoryEvalUsage = `usage: aiman memory eval --split T [--since D] [--repos owner/name,...] [--k 8]
                          [--judge-budget 200] [--judge-model sonnet] [--out FILE]
                          [--dry-run] [--engines hindsight,fts] [--eval-port 18898] [--eval-project aiman-memory-eval]
+                         [--max-train N] [--max-queries N]
 
 Replays this host's transcripts through memory engines: sessions before --split are
 retained, sessions at or after it are recalled for, and a headless judge scores the
@@ -49,7 +50,9 @@ after the run; the FTS engine is a temporary file. Serve's engine is never touch
   --dry-run          print per-repo session counts before and after the split, then exit; starts no engine or judge
   --engines LIST     hindsight,fts (default both)
   --eval-port N      loopback port of the throwaway Hindsight (default 18898)
-  --eval-project P   compose project of the throwaway Hindsight (default aiman-memory-eval)`
+  --eval-project P   compose project of the throwaway Hindsight (default aiman-memory-eval)
+  --max-train N      retain only the newest N sessions before the split, 0 for all (default 0)
+  --max-queries N    evaluate at most N sessions after the split, 0 for all (default 0)`
 
 const (
 	memoryEvalDefaultPort    = 18898
@@ -69,6 +72,8 @@ type memoryEvalOpts struct {
 	EvalPort     int
 	EvalProject  string
 	DryRun       bool
+	MaxTrain     int
+	MaxQueries   int
 }
 
 var memoryEvalDays = regexp.MustCompile(`^([0-9]+)d$`)
@@ -91,6 +96,8 @@ func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEv
 	engines := fs.String("engines", memoryEvalHindsight+","+memoryEvalFTS, "")
 	fs.IntVar(&o.EvalPort, "eval-port", memoryEvalDefaultPort, "")
 	fs.StringVar(&o.EvalProject, "eval-project", memoryEvalDefaultProject, "")
+	fs.IntVar(&o.MaxTrain, "max-train", 0, "")
+	fs.IntVar(&o.MaxQueries, "max-queries", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return o, fmt.Errorf("aiman memory eval: %w", err)
 	}
@@ -121,6 +128,12 @@ func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEv
 	}
 	if o.JudgeBudget < 0 {
 		return o, fmt.Errorf("aiman memory eval: --judge-budget %d is negative", o.JudgeBudget)
+	}
+	if o.MaxTrain < 0 {
+		return o, fmt.Errorf("aiman memory eval: --max-train %d is negative", o.MaxTrain)
+	}
+	if o.MaxQueries < 0 {
+		return o, fmt.Errorf("aiman memory eval: --max-queries %d is negative", o.MaxQueries)
 	}
 	if strings.TrimSpace(o.JudgeModel) == "" {
 		return o, errors.New("aiman memory eval: --judge-model is empty")
@@ -317,6 +330,8 @@ func memoryEvalRun(ctx context.Context, o memoryEvalOpts, s memoryEngineSetup) (
 		K:           o.K,
 		JudgeBudget: o.JudgeBudget,
 		Redactions:  redactions,
+		MaxTrain:    o.MaxTrain,
+		MaxQueries:  o.MaxQueries,
 	}
 	src := eval.NewHostSource(eval.HostSourceOptions{DB: db, Home: s.home, Roots: memoryEvalRoots(s)})
 	judge := eval.NewAgentJudge(eval.AgentJudgeOptions{Model: o.JudgeModel, Redactions: redactions})
@@ -403,4 +418,13 @@ func writeEvalReport(w io.Writer, r eval.Report) {
 			e.Retains, e.RetainFailed, tokens)
 	}
 	_ = tw.Flush()
+	for _, e := range r.Engines {
+		if len(e.RetainErrors) == 0 {
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "%s retain errors (first %d):\n", e.Name, len(e.RetainErrors))
+		for _, line := range e.RetainErrors {
+			_, _ = fmt.Fprintf(w, "  %s\n", line)
+		}
+	}
 }
