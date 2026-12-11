@@ -202,41 +202,110 @@ Config: `Config.Jira JiraCLIConfig` with YAML key `jira` on the host `Config`, b
 
 ## Commands (J2)
 
-Every command answers JSON. `--raw` prints Jira's response bodies, one per line, for reads only; on a write it is `jira_params`. `KEY` defaults to `$AIMAN_ISSUE` where the table says so.
+Each command is one `registerJira` name in `cmd/aiman/jira_<name>_cmd.go` (`attach` takes the subcommand `get`). Reads have a nil `write`; every write command's `write` returns true for any args, so `jira.writes: off` refuses it before `run` and before any request.
 
-| Command | Kind | Behaviour |
+### Common rules
+
+- Output is one JSON value on stdout (`jiraWrite`). Errors are `{"error":{"code","message"}}` on stderr (rule 4).
+- No auth file: `jira_unconfigured`, no request. 401: `jira_unauthorized`. Any other non-2xx or transport failure: `jira_api`, the message carrying Jira's `errorMessages` and `errors`.
+- A missing or malformed flag, a missing argument, or two sources where one is allowed is `jira_params` before any request.
+- `KEY` must match `^[A-Za-z][A-Za-z0-9_]*-[0-9]+$` or be all digits; anything else (a `/`, `?`, space, `..`, empty) is `jira_params` before any request. `--to` and `--parent` follow the same rule.
+- `issue` alone defaults `KEY` to `$AIMAN_ISSUE`; with neither, `jira_params` naming `AIMAN_ISSUE`.
+- `--raw` on a read sets `Client.Raw` and prints each Jira response body compacted to one line, one per line, instead of the shaped answer. `--raw` on a write is `jira_params` naming `--raw`, no request.
+- Markdown inputs (`--file F`, `--text T`, `--comment T`, `--comment-file F`) go through `MarkdownToADF`. `--file -` reads stdin. A file that cannot be read is `jira_params`. `--adf F` sends the file's JSON as it is; it must be an object with `"type":"doc"`, else `jira_params`.
+- `--field k=v` sends the string `v`; `--field k:=JSON` sends the JSON value (`customfield_10016:=5` is the number 5). No `=` is `jira_params`.
+- ADF read back is markdown through the `adf.go` reader (exported for J2). Times and dates are Jira's strings, unchanged.
+- An issue URL is `<site>/browse/<KEY>` from the auth file's site, also for a scoped token.
+
+### Reads
+
+| Command | Requests | Output |
 |---|---|---|
-| `search '<JQL>' [--fields a,b] [--limit N] [--next T]` | read | `Client.Search`; prints issues (key, summary, status, type, assignee, updated) and `next_page_token` |
-| `issue [KEY] [--comments] [--raw]` | read | markdown of summary, description, status, type, assignee, parent, subtasks, issue links and remote links; `--comments` adds comments |
-| `mine` | read | `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC` |
-| `comments KEY` | read | newest last, body as markdown |
-| `transitions KEY` | read | names, ids and target status |
-| `fields [--project P]` | read | field ids, names and types; custom fields marked |
-| `projects` | read | keys and names |
-| `types --project P` | read | issue types from createmeta |
-| `user QUERY` | read | account ids, names; never an email the API hides |
-| `attach get KEY [--name N] --out DIR` | read | downloads attachments into DIR; never overwrites a file |
-| `links KEY` | read | issue links and remote links |
-| `create --project P --type T --summary S [--file F] [--parent K] [--field k=v]` | write | description from markdown |
-| `edit KEY [--summary S] [--file F \| --adf F] [--field k=v] [--labels +a,-b]` | write | sends only the fields named; `--file` replaces the description and loses ADF-only nodes (tables, media, panels, mentions); `--adf` sends raw ADF JSON |
-| `comment KEY (--file F \| --text T \| --adf F)` | write | markdown to ADF |
-| `transition KEY <name\|id> [--comment-file F]` | write | name matches the transition or its target status, ignoring case |
-| `assign KEY <account\|me\|none>` | write | |
-| `link KEY --to K --type T` | write | |
-| `worklog KEY --time 1h30m [--comment T]` | write | |
+| `search '<JQL>' [--fields a,b] [--limit N] [--next T]` | `Client.Search`: `jql`, `maxResults` from `--limit`, `nextPageToken` from `--next`; `--fields` adds its names to the default five | `{"issues":[{key, summary, status, type, assignee, updated[, fields]}], "next_page_token"?}`. `status` and `type` are names, `assignee` the display name (`""` when unassigned). `fields` (Jira's values of the `--fields` names) only with `--fields`. `next_page_token` only when the search stopped early. No JQL: `jira_params`. |
+| `issue [KEY] [--comments]` | `GET /rest/api/3/issue/KEY`, `GET /rest/api/3/issue/KEY/remotelink`; with `--comments` the comment pages below | `{key, url, summary, status, type, assignee, description, parent: {key, summary}\|null, subtasks: [{key, summary, status}], links: [link], remote_links: [{title, url}], comments?: [comment], markdown}`. `description` is the description as markdown. `markdown` is the whole issue as one markdown document (heading with key and summary, the fields, description, parent, subtasks, links, remote links, comments). `comments` only with `--comments`. |
+| `mine` | `Client.Search` with `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC` | as `search` |
+| `comments KEY` | `GET /rest/api/3/issue/KEY/comment?orderBy=created&startAt=<n>&maxResults=100`, following `startAt` until `total` | `{key, comments: [{id, author, created, updated, body}]}`, oldest first; `author` the display name, `body` markdown |
+| `transitions KEY` | `GET /rest/api/3/issue/KEY/transitions` | `{key, transitions: [{id, name, to}]}`, `to` the target status name |
+| `fields` | `GET /rest/api/3/field` | `{fields: [{id, name, type, custom}]}`, `type` from `schema.type` (`""` when none) |
+| `fields --project P` | `GET /rest/api/3/issue/createmeta/P/issuetypes`, then `…/issuetypes/<id>` per type (the page's `fields` array, or `results` where a site answers that); pages follow `startAt` until `total` | `{project, fields: [{id, name, type, custom, types}]}`, each field once, `types` the issue type names that have it in createmeta order, `custom` true for a `customfield_` id or a `schema.custom` |
+| `projects` | `GET /rest/api/3/project/search?startAt=<n>&maxResults=50`, following pages until `isLast` | `{projects: [{id, key, name}]}` |
+| `types --project P` | `GET /rest/api/3/issue/createmeta/P/issuetypes` | `{project, types: [{id, name, subtask}]}`. No `--project`: `jira_params`. |
+| `user QUERY` | `GET /rest/api/3/user/search?query=<QUERY, URL-encoded>` | `{users: [{account_id, name, active, email?}]}`; `email` only when Jira sent one |
+| `links KEY` | the issue and remotelink requests of `issue` | `{key, links: [link], remote_links: [{title, url}]}` |
+| `attach get KEY [--name N] --out DIR` | `GET /rest/api/3/issue/KEY?fields=attachment`, then `GET /rest/api/3/attachment/content/<id>` on the API base per file | below |
+
+`link` is `{type, relation, key, summary, status}`: `type` the link type name, `relation` the type's `outward` text when the other issue is `outwardIssue` and its `inward` text when it is `inwardIssue`, read from this issue's side, in Jira's order.
+
+`attach get`:
+
+- `--out` is required; DIR is created 0700 when missing. `--name N` keeps only the attachment whose filename is exactly N; no such name is `jira_params` listing the names, and nothing is downloaded.
+- The attachment's `content` URL from Jira is never fetched (it is on the site, not the API base, and credentials never go to a URL Jira sent).
+- An attachment is refused, not requested and listed in `refused` with a `reason`, when its filename is empty, `.` or `..`, holds `/`, `\`, NUL or another control character, or starts with `/`; when its `size` is over 100 MiB; or when `DIR/<filename>` exists (never overwritten; the file is created with `O_EXCL` and mode 0600, so a symlink is never followed). A download that passes 100 MiB stops, and its partial file is removed and refused.
+- Output `{key, dir, files: [{id, name, path, size}], refused: [{id, name, reason}]}`. Refusals do not make the command fail.
+
+### Writes
+
+| Command | Request | Output |
+|---|---|---|
+| `create --project P --type T --summary S [--file F \| --adf F] [--parent K] [--field k=v]…` | `POST /rest/api/3/issue` `{"fields": {project: {key: P}, issuetype: {name: T} (or {id: T} when T is all digits), summary, description?, parent?: {key: K}, <k>: <v>…}}`; `description` only with `--file` or `--adf` | `{key, id, url}` |
+| `edit KEY [--summary S] [--file F \| --adf F] [--field k=v]… [--labels +a,-b]` | `PUT /rest/api/3/issue/KEY` alone: no read first. `fields` holds only the named fields (`--file`/`--adf` set `description`); `--labels` sends `update: {labels: [{add: a}, {remove: b}]}` in the given order, and `update` is left out without it; `fields` is left out when only labels change | `{ok, key, fields}`, `fields` the names sent in `fields`, sorted |
+| `comment KEY (--file F \| --text T \| --adf F)` | `POST /rest/api/3/issue/KEY/comment` `{"body": ADF}` | `{ok, key, id, url}`, `url` `<site>/browse/KEY?focusedCommentId=<id>` |
+| `transition KEY <name\|id> [--comment-file F]` | `GET …/KEY/transitions`, then `POST …/KEY/transitions` `{"transition": {"id"}}` plus `update: {comment: [{add: {body: ADF}}]}` with `--comment-file` | `{ok, key, transition: {id, name, to}}` |
+| `assign KEY <accountId\|me\|none>` | `PUT /rest/api/3/issue/KEY/assignee` `{"accountId": …}`; `me` reads `/myself` first; `none` sends `null` | `{ok, key, account_id}` (`null` for none) |
+| `link KEY --to K --type T` | `POST /rest/api/3/issueLink` `{type: {name: T}, inwardIssue: {key}, outwardIssue: {key}}` so that Jira shows "KEY <T's outward text> K" (`link A --to B --type Blocks`: A blocks B). The implementation confirms the side against a live site once, since Jira's naming of the two sides is easy to invert; the tests pin only that both keys are sent. | `{ok, key, to, type}` |
+| `worklog KEY --time D [--comment T]` | `POST /rest/api/3/issue/KEY/worklog` `{timeSpent, comment?: ADF}` | `{ok, key, id, time_spent}` |
+
+- `transition` matches, in order: an all-digit argument equal to a transition id; transition names equal to it ignoring case; target status names equal to it ignoring case. The first step with matches decides: one match is used, more than one is `jira_params` listing those, none at any step is `jira_params` listing every transition as `name (id) → status`. Nothing is posted then.
+- `--time` is units `w`, `d`, `h`, `m` in that order, each at most once, positive integers, no spaces (`1h30m`, `45m`, `1d4h`). It is sent as Jira's own format with a space between units (`1h 30m`), so the site's day and week lengths apply. Anything else (`90`, `0m`, `1.5h`, `30m1h`, `1h1h`) is `jira_params`.
 
 ## Guard, skill, config and callers (J3)
 
-- `jira-guard.sh` (Claude PreToolUse, marker `jira-guard.sh`), exits 2 with a pointer to `aiman jira` when `AIMAN_ENV=1`, else exits 0. Two groups, one script:
-  - matcher `mcp__.*([Aa]tlassian|[Jj]ira).*`: refuses every tool whose name does not hold `confluence` or `Cql` (any case). So Rovo `search`, `fetch` and `getAccessibleAtlassianResources` are refused. Tests pin real Rovo tool names.
-  - matcher `Bash`: refuses a command that runs `acli jira`.
+### Guard hook
+
+`agenthook.JiraGuardMarker` is `jira-guard.sh`. `EnsureOnHost` writes `~/.aiman/hooks/jira-guard.sh` and, when `~/.claude` exists, adds two Claude PreToolUse groups that run that one script:
+
+| Matcher | Refuses |
+|---|---|
+| `mcp__.*([Aa]tlassian\|[Jj]ira).*` (`agenthook.JiraGuardMCPMatcher`) | every tool whose `tool_name` does not hold `confluence` or `cql` in any case |
+| `Bash` | a command that runs `acli jira`: `acli`, one or more spaces, `jira`, where `acli` is at the start or after a character that is not a letter, digit, `_` or `-` |
+
+- The script reads the hook payload on stdin. It decides on `tool_name` for an MCP tool and on `tool_input.command` for Bash. The JSON may have spaces after `:`. It never decides on other input fields: a Jira tool whose input holds `cql` is still refused.
+- `AIMAN_ENV` is not `1`: exit 0, no output.
+- A refusal exits 2. Stderr holds `use aiman jira`, `the aiman skill's Jira section` and `tell the operator`. Stdout is empty.
+- Anything else exits 0 with no output.
+- A second install changes nothing. An existing group with the marker and an old matcher gets the right matcher; there are never more than two groups with the marker. Other groups stay.
+- Real tool names the tests pin. Refused: `mcp__plugin_atlassian_atlassian__getJiraIssue`, `…__search`, `…__fetch`, `…__getAccessibleAtlassianResources`, `…__atlassianUserInfo`, `…__searchJiraIssuesUsingJql`, `mcp__claude_ai_Atlassian__createJiraIssue`, `mcp__claude_ai_Atlassian_MCP__authenticate`, `mcp__jira__jira_get_issue`. Allowed: `…__searchConfluenceUsingCql`, `…__getConfluencePage`, `mcp__claude_ai_Atlassian__createConfluencePage`.
 - The guard covers Claude only. For other agents the skill and the task-file line are the control.
-- `secret-guard.sh` also matches `.aiman/jira-auth.json`.
-- `skills.JiraFirstLine`, the skill's `## Jira` section and its description: use `aiman jira` for all Jira; send a failure to the operator.
-- `AIMAN_ISSUE`: `SessionRuntimeEnv` sets it from the session's issue key.
-- `MarshalServeConfig` leaves out `integrations.jira.api_token` for a host whose serve probe prints `JIRA_AUTH=ok` (a valid auth file). URL, statuses and fields are still pushed.
-- `aiman serve` and `aiman-trigger` call `MigrateFromConfig` at start. Serve's create flow, `aiman-trigger` and the laptop TUI picker read their own machine's `jira-auth.json` through `NewClient`. The picker keeps its own status JQL.
-- The setup wizard runs `aiman jira auth set` instead of saving `api_token` in the YAML.
+
+`secret-guard.sh` also refuses (exit 2) a Bash command whose payload holds `.aiman/jira-auth.json`, inside a session only. Its stderr for that path names `aiman jira`.
+
+### Skill and task file
+
+- `skills.JiraFirstLine` is one list item, `- **Jira.** …\n`, holding `` `aiman jira` ``, `the aiman skill's Jira section`, `Do not use any other Jira integration`, `acli` and `tell the operator`. `writeTaskFile` writes it in `## Guardrails`, after `SlackFirstLine`.
+- SKILL.md frontmatter `description` holds `only through aiman jira, never another Jira integration`.
+- SKILL.md `## Jira` holds `Do not use any other Jira integration`, `even when your tools list one`, `acli`, `stop and tell the operator`, `jira_writes_off`, `$AIMAN_ISSUE`, `aiman jira issue`, `aiman jira search`, `aiman jira comment`, `aiman jira transition` and `aiman jira auth`. It never says to read `jira-auth.json`.
+
+### `AIMAN_ISSUE`
+
+`usecase.SessionRuntimeEnv` sets `AIMAN_ISSUE` to the session's `IssueKey` with spaces trimmed. An empty or blank key leaves the variable out.
+
+### Probe and config push
+
+- `jira.AuthState(path string) string` reads the auth file at `path` without the network: `ok` (valid `scoped`), `classic` (valid `classic`), `missing` (no file) or `invalid` (anything else).
+- `aiman jira auth state` prints `AuthState(AuthPath(~/.aiman))` and a newline on stdout and exits 0. It honours `AIMAN_JIRA_AUTH_FILE`.
+- The serve probe (`remotesvc.ProbeScript(KindServe)`, not the trigger's) prints `JIRA_AUTH=<word>` from `"$HOME/.local/bin/aiman" jira auth state` before `---LOGS---`. An old binary prints nothing after `=`.
+- `ParseProbe` sets `domain.Daemon.JiraAuth` to `ok`, `classic`, `missing` or `invalid`, else `""`. A line after `---LOGS---` does not count. `Daemon.JiraAuthOnHost()` is true for `ok` and `classic`.
+- `config.ServeConfigOptions{JiraAuthOnHost bool}`; `(*Config).MarshalServeConfigWith(host, opts)`. With `JiraAuthOnHost` the YAML has no `integrations.jira.api_token` key and no token text; `url`, `email`, `transition_status`, `issue_statuses` and `acceptance_criteria_field` are still pushed. Without it the token is pushed as before. `MarshalServeConfig(host)` is `MarshalServeConfigWith(host, ServeConfigOptions{})`. Neither changes the receiver.
+- The TUI's serve-config push passes `JiraAuthOnHost` from that host's last serve probe. No probe is false.
+
+### Callers
+
+- `jira.ProviderFromHome(home string, cfg Config) (*Provider, error)`:
+  - auth file at `AuthPath(<home>/.aiman)` valid: requests go to `Auth.BaseURL()` with Basic `email:token` from the file. `cfg.URL`, `cfg.Email` and `cfg.APIToken` are not used. `cfg.IssueStatuses` and `cfg.AcceptanceCriteriaField` still apply. The error is nil.
+  - no file: the provider uses `cfg` as `NewProvider` does. The error is nil.
+  - a file that does not load: the provider uses `cfg` and the error is not nil. No error text holds a token.
+- `aiman serve` and `aiman-trigger` call `MigrateFromConfig` once at start (a failure is logged, never fatal), then build their provider with `ProviderFromHome`. The laptop TUI picker (`searchJira`) uses `ProviderFromHome` on the laptop's home. The picker keeps its own status JQL.
+- The setup wizard has no API token input and never writes `APIToken`; a value already in the config stays. Its screen tells the operator to run `aiman jira auth set` (and `--remote NAME` for a host).
 
 ## Decisions
 
@@ -264,5 +333,5 @@ Rejected: 3LO OAuth (a secret on the host, 90-day refresh rotation). Keeping `ap
 | Piece | Files | Command |
 |---|---|---|
 | J1 | `internal/infra/jira/auth_acceptance_test.go`, `client_acceptance_test.go`, `mdadf_acceptance_test.go`, `cmd/aiman/jira_auth_acceptance_test.go` | `go test ./internal/infra/jira -run 'TestAuth\|TestMarkdownADF\|TestRetryAfter\|TestSearchJQL\|TestMigrate'` and `go test ./cmd/aiman -run TestJiraAuth` |
-| J2 | to come | `go test ./cmd/aiman -run 'TestJira'` |
-| J3 | to come | `go test ./internal/agenthook ./internal/aimanskill ./internal/infra/config -run 'Jira'` |
+| J2 | `cmd/aiman/jira_j2_acceptance_test.go` | `go test ./cmd/aiman -run TestJiraCmd` |
+| J3 | `internal/agenthook/jira_guard_acceptance_test.go`, `internal/aimanskill/jira_skill_acceptance_test.go`, `internal/infra/skills/jira_acceptance_test.go`, `internal/usecase/jira_env_acceptance_test.go`, `internal/infra/config/jira_push_acceptance_test.go`, `internal/infra/remotesvc/jira_probe_acceptance_test.go`, `internal/infra/jira/provider_home_acceptance_test.go`, `internal/ui/setup_jira_acceptance_test.go`, `cmd/aiman/jira_auth_state_acceptance_test.go` | `go test ./internal/agenthook -run TestJiraGuard`, `go test ./internal/aimanskill -run TestJiraSkill`, `go test ./internal/infra/config ./internal/infra/remotesvc ./internal/infra/jira ./internal/usecase ./internal/infra/skills ./internal/ui -run Jira`, `go test ./cmd/aiman -run TestProbeJiraAuthState` |
