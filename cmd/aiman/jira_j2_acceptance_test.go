@@ -1306,7 +1306,8 @@ func TestJiraCmdLink(t *testing.T) {
 	in, _ := body["inwardIssue"].(map[string]any)
 	out, _ := body["outwardIssue"].(map[string]any)
 	keys := []any{in["key"], out["key"]}
-	if !(keys[0] == "PROJ-1" && keys[1] == "PROJ-9") && !(keys[0] == "PROJ-9" && keys[1] == "PROJ-1") {
+	pair := [2]any{keys[0], keys[1]}
+	if pair != [2]any{"PROJ-1", "PROJ-9"} && pair != [2]any{"PROJ-9", "PROJ-1"} {
 		t.Errorf("link issues = inward %v, outward %v; want PROJ-1 and PROJ-9", in, out)
 	}
 	if !res.OK || res.Key != "PROJ-1" || res.To != "PROJ-9" || res.Type != "Blocks" {
