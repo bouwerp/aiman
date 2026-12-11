@@ -507,7 +507,14 @@ func (m *FlowManager) CreateSession(ctx context.Context, config domain.SessionCo
 			sendKeysPrompt = joinPrompt(sendKeysPrompt, "Read your brief in "+domain.AimanTaskFileName+" first.")
 		}
 	}
-	sendKeysPrompt = InjectSharedContext(ctx, sshMgr, workingDir, session.Group, session.RepoName, sendKeysPrompt)
+	sendKeysPrompt = InjectSessionMemory(ctx, sshMgr, SessionPackRequest{
+		Dir:     workingDir,
+		Group:   session.Group,
+		Repos:   []string{session.RepoName},
+		Issue:   session.IssueKey,
+		Task:    sessionTask(config.Issue, config.InitialPrompt),
+		Session: session.ID,
+	}, sendKeysPrompt)
 	writeIntelBestEffort(ctx, sshMgr, withWorkingDir(*session, workingDir))
 	// Append any free-text prompt entered in the summary dialog. For JIRA sessions
 	// this follows the "Read .aiman_task.md…" trigger; for ad-hoc sessions it becomes

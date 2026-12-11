@@ -55,6 +55,7 @@ func wireMemory(ctx context.Context, srv *server.Server, mc config.MemoryConfig,
 		return
 	}
 	srv.SetMemory(b)
+	srv.SetMemoryHome(home)
 	go func() {
 		t := time.NewTicker(memoryDrainEvery)
 		defer t.Stop()

@@ -24,6 +24,9 @@ const memoryUsage = "usage: aiman memory engine run|up|down [--volumes]|health|i
 
 // runMemory is `aiman memory`. Only the engine subcommands exist so far.
 func runMemory(args []string, stdout io.Writer) error {
+	if len(args) > 0 && args[0] == "import" {
+		return runMemoryImport(args[1:])
+	}
 	if len(args) == 0 || args[0] != "engine" {
 		fmt.Fprintln(os.Stderr, memoryUsage)
 		return errUsage

@@ -129,6 +129,9 @@ func (sc scope) firstBank(repo *target) (string, []string) {
 // tags are the tags of one retain item (spec 4.2).
 func (sc scope) tags(kind string) []string {
 	if sc.operator {
+		if sc.group != "" {
+			return []string{"group:" + sc.group, "kind:" + kind}
+		}
 		return []string{"kind:" + kind}
 	}
 	tags := []string{"session:" + sc.session}

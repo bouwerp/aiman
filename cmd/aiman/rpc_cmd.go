@@ -70,6 +70,7 @@ var rpcMethods = map[string]bool{
 	"memory.pages":           true,
 	"memory.forget":          true,
 	"memory.status":          true,
+	"memory.import":          true,
 	"ci.get":                 true,
 	"ci.watch":               true,
 	"verify.start":           true,

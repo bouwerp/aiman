@@ -189,6 +189,9 @@ type Server struct {
 	// memBroker answers memory.recall and the other shared-memory methods;
 	// nil while memory is off (SetMemory).
 	memBroker atomic.Pointer[memory.Broker]
+	// memHome is the home memory.import reads agent memories under; empty
+	// is the user's home (SetMemoryHome).
+	memHome atomic.Pointer[string]
 
 	// ciWatch polls watched sessions' PRs; nil until SetCIWatcher.
 	ciWatch *ciwatch.Watcher
@@ -594,6 +597,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchHandover(ctx, req)
 	case "memory.jobs", "memory.done":
 		return s.dispatchMemory(ctx, req)
+	case "memory.import":
+		return s.handleMemoryImport(ctx, req)
 	case "memory.recall", "memory.retain", "memory.retain_turns", "memory.reflect", "memory.pages", "memory.forget", "memory.status":
 		return s.dispatchSharedMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":

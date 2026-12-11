@@ -217,6 +217,9 @@ const (
 	// EventMemoryRecallFailed records a recall that failed: bank or banks,
 	// reason (timeout, down, error) and ms. Never the query.
 	EventMemoryRecallFailed EventKind = "memory.recall_failed"
+	// EventMemoryImported records an operator's memory.import: imported,
+	// already, skipped and banks (counts only). None for a dry run.
+	EventMemoryImported EventKind = "memory.imported"
 )
 
 // HarnessImageLedger is the ledger id of the harness image rows. An image

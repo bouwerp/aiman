@@ -69,7 +69,7 @@ type queue struct {
 }
 
 func openQueue(db *sql.DB, dir string) (*queue, error) {
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + importedSchema); err != nil {
 		return nil, fmt.Errorf("memory: creating queue tables: %w", err)
 	}
 	return &queue{db: db, dir: dir}, nil
