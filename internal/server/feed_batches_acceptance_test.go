@@ -9,17 +9,13 @@ import (
 )
 
 type feedBatchesResult struct {
-	Type    string `json:"type"`
-	Batches []struct {
-		domain.FeedBatch
-		Actions int `json:"actions"`
-	} `json:"batches"`
-	NextBefore int64 `json:"next_before"`
+	Type       string             `json:"type"`
+	Batches    []domain.FeedBatch `json:"batches"`
+	NextBefore int64              `json:"next_before"`
 }
 
-// feed.batches lists batches newest first, pages with before, and counts the
-// actions each batch produced.
-func TestFeedBatchesListsNewestFirstWithActionCounts(t *testing.T) {
+// feed.batches lists batches newest first, and pages with before.
+func TestFeedBatchesListsNewestFirst(t *testing.T) {
 	r := newFeedRig(t)
 	ctx := context.Background()
 	var ids []int64
@@ -30,13 +26,6 @@ func TestFeedBatchesListsNewestFirstWithActionCounts(t *testing.T) {
 		}
 		ids = append(ids, b.ID)
 	}
-	for range 2 {
-		if _, err := r.repo.InsertFeedAction(ctx, domain.FeedAction{BatchID: ids[1], Kind: domain.FeedRead, Priority: "normal", Answers: []int64{2},
-			Options: []domain.FeedOption{{Label: "o", Params: []byte(`{}`)}}, State: "proposed", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	var all feedBatchesResult
 	rpcOK(t, r.srv, "", "feed.batches", map[string]any{}, &all)
 	if all.Type != "feed_batches" || len(all.Batches) != 3 {
@@ -44,9 +33,6 @@ func TestFeedBatchesListsNewestFirstWithActionCounts(t *testing.T) {
 	}
 	if all.Batches[0].ID != ids[2] || all.Batches[2].ID != ids[0] {
 		t.Fatalf("order = %d, %d, %d; want newest first", all.Batches[0].ID, all.Batches[1].ID, all.Batches[2].ID)
-	}
-	if all.Batches[1].Actions != 2 || all.Batches[0].Actions != 0 {
-		t.Errorf("action counts = %d, %d; want 0 then 2", all.Batches[0].Actions, all.Batches[1].Actions)
 	}
 	if all.Batches[0].Summary != "s" || len(all.Batches[0].EventIDs) != 1 {
 		t.Errorf("batch fields lost: %+v", all.Batches[0])

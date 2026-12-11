@@ -14,14 +14,13 @@ func TestWriteBatchDirMasksExact(t *testing.T) {
 	const val = "session-secret-123"
 	dir := t.TempDir()
 	in := BatchInput{
-		Batch:     domain.FeedBatch{ID: 1},
-		Events:    []domain.FeedEvent{{ID: 1, Body: "pasted " + val}},
-		Context:   []SessionFacts{{ID: "s1", Name: "n", Todos: []string{"use " + val}}},
-		Memory:    []MemoryBullet{{ID: "m1", Text: val}},
-		Summaries: []string{val},
-		Nonce:     "abcdef0123456789",
-		Now:       time.Now(),
-		Exact:     []string{val},
+		Batch:    domain.FeedBatch{ID: 1},
+		Events:   []domain.FeedEvent{{ID: 1, Body: "pasted " + val}},
+		Context:  []SessionFacts{{ID: "s1", Name: "n", Todos: []string{"use " + val}}},
+		Insights: []domain.FeedInsight{{Topic: "issue:P-1", Version: 1, Text: val}},
+		Nonce:    "abcdef0123456789",
+		Now:      time.Now(),
+		Exact:    []string{val},
 	}
 	if err := WriteBatchDir(dir, in); err != nil {
 		t.Fatal(err)

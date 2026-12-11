@@ -486,6 +486,9 @@ func runServe() error {
 		log.Printf("artifacts: publishing off: %s", why)
 	}
 	wireArtifactDefaults(srv, home)
+	// Serve is the host's only Google caller: it holds the client and login
+	// under ~/.aiman and runs the consent listener on google.ListenAddr.
+	srv.SetGoogle(server.GoogleOptions{Home: home})
 	srv.SetTranscripts(server.NewTranscriptSource(home))
 
 	childTracker := &coordinator.Tracker{

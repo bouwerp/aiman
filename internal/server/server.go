@@ -210,6 +210,8 @@ type Server struct {
 	// artifactDefaults is the host's default share list; nil until
 	// SetArtifactDefaults.
 	artifactDefaults ArtifactDefaultsStore
+	// google is the Google integration; nil until SetGoogle.
+	google *googleService
 	// inbox holds files the operator shares; nil until SetInboxRoot.
 	inbox *fileInbox
 	// transcripts opens vendor transcripts; nil until SetTranscripts.
@@ -485,6 +487,14 @@ func (s *Server) decodeAdmit(ctx context.Context, line []byte) (Request, context
 	return req, ctx, done, nil
 }
 
+// dispatchVerify routes the verify methods.
+func (s *Server) dispatchVerify(ctx context.Context, req Request) Response {
+	if req.Method == "verify.start" {
+		return s.handleVerifyStart(ctx, req)
+	}
+	return s.handleVerifyStatus(ctx, req)
+}
+
 func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 	req, ctx, done, refused := s.decodeAdmit(ctx, line)
 	if refused != nil {
@@ -533,17 +543,16 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handleNotifySince(ctx, req)
 	case "session.events_since":
 		return s.handleEventsSince(ctx, req)
-	case "verify.start":
-		return s.handleVerifyStart(ctx, req)
-	case "verify.status":
-		return s.handleVerifyStatus(ctx, req)
+	case "verify.start", "verify.status":
+		return s.dispatchVerify(ctx, req)
 	case "ci.get", "ci.watch", "ci.local", "ci.status", "ci.gate", "ci.ready":
 		return s.dispatchCI(ctx, req)
 	case "context.put", "context.get", "context.list", "context.find", "context.pack", "context.stats", "context.verify":
 		return s.dispatchContext(ctx, req)
 	case "usage.get", "limits.get":
 		return s.dispatchUsage(ctx, req)
-	case "feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory", "feed.act":
+	case "feed.status", "feed.batches", "feed.events", "feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources",
+		"feed.source_add", "feed.source_set", "feed.source_remove", "feed.source_test", "feed.source_backfill", "feed.source_purge", "feed.source_dryrun":
 		return s.dispatchFeed(ctx, req)
 	case "overview.run", "overview.get", "overview.list":
 		return s.dispatchOverview(ctx, req)
@@ -568,6 +577,10 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 	case "artifact.publish", "artifact.list", "artifact.get", "artifact.share", "artifact.unshare", "artifact.delete",
 		"artifact.defaults", "artifact.defaults_set":
 		return s.dispatchArtifact(ctx, req)
+	case "google.status", "google.client_set", "google.auth_start", "google.logout",
+		"google.meet_list", "google.meet_transcript", "google.calendar_list",
+		"google.drive_search", "google.drive_read", "google.gmail_search", "google.gmail_thread":
+		return s.dispatchGoogle(ctx, req)
 	case "local_models.list", "local_models.detect", "local_models.add", "local_models.set", "local_models.remove":
 		return s.dispatchLocalModels(ctx, req)
 	case "review.reveal", "review.post", "review.refresh", "review.run", "review.debug", "review.coverage",

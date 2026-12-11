@@ -286,6 +286,7 @@ func RestartSession(ctx context.Context, remote domain.RemoteExecutor, engine do
 	} else {
 		prompt = InjectSharedContext(ctx, remote, workingDir, s.Group, s.RepoName, prompt)
 	}
+	writeIntelBestEffort(ctx, remote, withWorkingDir(*s, workingDir))
 	WriteMuseSessionID(ctx, remote, workingDir, agentCmd, s.ID)
 	if cfg.FreshAgent {
 		clearRemoteNativeSidecar(ctx, remote, s.ID)

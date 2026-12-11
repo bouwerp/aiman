@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"time"
@@ -13,20 +12,32 @@ import (
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/feed"
 	"github.com/bouwerp/aiman/internal/feeddb"
+	"github.com/bouwerp/aiman/internal/feedsources"
 	"github.com/bouwerp/aiman/internal/infra/sqlite"
 )
 
 // FeedEvents is feed.db as the feed RPCs read it: the manager's reader plus
-// the collector's health. Every method answers feeddb.ErrNoDatabase while
-// the collector has not created the file.
+// the browser's reads (*feeddb.Reader has every method). Every method
+// answers feeddb.ErrNoDatabase while the collector has not created the file.
 type FeedEvents interface {
 	feed.EventReader
 	Health(ctx context.Context) ([]feeddb.Health, error)
+	Search(ctx context.Context, q feeddb.SearchQuery) ([]feeddb.SearchHit, bool, error)
+	Event(ctx context.Context, id int64) (domain.FeedEvent, error)
+	Document(ctx context.Context, eventID int64, offset, limit int) (feeddb.Document, error)
+	ByEntity(ctx context.Context, e domain.FeedEntity, beforeID int64, limit int) ([]domain.FeedEvent, error)
+	Counts(ctx context.Context, since time.Time) (map[string]feeddb.SubCount, error)
+	Requests(ctx context.Context, sub string) ([]feeddb.Request, error)
+	Insights(ctx context.Context, q feeddb.InsightQuery) ([]domain.FeedInsight, error)
 }
 
-// FeedUnmuter removes a mute from feed.db.
-type FeedUnmuter interface {
-	Unmute(ctx context.Context, scope domain.FeedMuteScope, key string) error
+// FeedAccount is one account a subscription may name: a host AWS profile
+// (kind aws), the JIRA sites, the gh host, and so on. Detail is shown, never
+// a credential.
+type FeedAccount struct {
+	Kind   domain.FeedSource `json:"kind"`
+	Name   string            `json:"name"`
+	Detail string            `json:"detail,omitempty"`
 }
 
 // FeedDeps is what the feed.* RPCs need. With Enabled false they answer
@@ -35,11 +46,11 @@ type FeedDeps struct {
 	Enabled bool
 	Store   feed.Store
 	Events  FeedEvents
-	Mutes   FeedUnmuter
-	// Act holds the executors and the mute writer; Store, Events and Now
-	// are filled from this struct.
-	Act    feed.ActDeps
-	Memory *feed.Memory
+	// Sources is the subscription store (feed.sources and feed.source_*).
+	Sources feedsources.Store
+	// Accounts lists the accounts feed.sources shows and feed.source_add
+	// checks; nil skips the check.
+	Accounts func(ctx context.Context) ([]FeedAccount, error)
 	// Dir is the manager's directory (digest lines live under it).
 	Dir string
 	// Settings is the feed config block as serve read it.
@@ -58,31 +69,6 @@ func (s *Server) SetFeed(d FeedDeps) {
 // FeedBatchChanged publishes the hub event for a batch change.
 func (s *Server) FeedBatchChanged(b domain.FeedBatch) {
 	s.hub.Publish(SessionEvent{Type: "feed", Batch: b.ID, State: string(b.State)})
-}
-
-// FeedActionChanged publishes the hub event for an action change, and a
-// feed_action notification when a high-priority action is proposed.
-func (s *Server) FeedActionChanged(a domain.FeedAction) {
-	s.hub.Publish(SessionEvent{Type: "feed", Action: a.ID, State: string(a.State)})
-	if a.State != feed.ActionProposed || a.Priority != "high" {
-		return
-	}
-	rec := s.NotifyRecorder()
-	if rec == nil {
-		return
-	}
-	detail := fmt.Sprintf("feed: %s: %s", a.Kind, firstLine(a.Rationale))
-	if err := rec.Emit(context.Background(), "", "", domain.NotifyFeedAction, detail); err != nil {
-		log.Printf("feed: notify: %v", err)
-	}
-}
-
-func firstLine(s string) string {
-	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
 }
 
 // FeedContext is context.md's session facts: the visible root sessions,
@@ -127,17 +113,26 @@ func (s *Server) dispatchFeed(ctx context.Context, req Request) Response {
 	if d == nil || !d.Enabled || d.Store == nil {
 		return errResp(req.ID, CodeUnavailable, "the feed is off on this host (feed.enabled)")
 	}
+	if strings.HasPrefix(req.Method, "feed.source_") {
+		return s.dispatchFeedSources(ctx, req, d)
+	}
 	switch req.Method {
-	case "feed.actions":
-		return handleFeedActions(ctx, req, d)
 	case "feed.batches":
 		return handleFeedBatches(ctx, req, d)
 	case "feed.events":
 		return handleFeedEvents(ctx, req, d)
-	case "feed.memory":
-		return feedMemoryResp(ctx, req, d)
+	case "feed.search":
+		return handleFeedSearch(ctx, req, d)
+	case "feed.event":
+		return handleFeedEvent(ctx, req, d)
+	case "feed.insights":
+		return handleFeedInsights(ctx, req, d)
+	case "feed.intel":
+		return s.handleFeedIntel(ctx, req, d)
+	case "feed.sources":
+		return handleFeedSources(ctx, req, d)
 	default:
-		return s.handleFeedAct(ctx, req, d)
+		return errResp(req.ID, CodeInvalidParams, "unknown method "+req.Method)
 	}
 }
 
@@ -195,17 +190,6 @@ func (s *Server) handleFeedStatus(ctx context.Context, req Request, d *FeedDeps)
 		}
 	}
 	out["pending"] = pending
-	open, err := d.Store.ListFeedActions(ctx, feed.OpenStates(), 1000)
-	if err != nil {
-		return feedErr(req, err)
-	}
-	high := 0
-	for _, a := range open {
-		if a.Priority == "high" && a.State == feed.ActionProposed {
-			high++
-		}
-	}
-	out["open_actions"], out["high_actions"] = len(open), high
 	if bs, err := d.Store.ListFeedBatches(ctx, 1); err == nil && len(bs) == 1 {
 		out["last_batch"] = bs[0]
 	}
@@ -242,33 +226,6 @@ func collectorState(health []feeddb.Health, now time.Time) string {
 		return "stale"
 	}
 	return "ok"
-}
-
-func handleFeedActions(ctx context.Context, req Request, d *FeedDeps) Response {
-	var p struct {
-		State []domain.FeedActionState `json:"state"`
-		ID    int64                    `json:"id"`
-		Limit int                      `json:"limit"`
-	}
-	if r := feedParams(req, &p); r != nil {
-		return *r
-	}
-	if p.ID != 0 {
-		a, err := d.Store.GetFeedAction(ctx, p.ID)
-		if err != nil {
-			return errResp(req.ID, CodeNotFound, fmt.Sprintf("no feed action %d", p.ID))
-		}
-		return Response{ID: req.ID, Result: map[string]any{"type": "feed_actions", "actions": []domain.FeedAction{a}}}
-	}
-	limit := clampLimit(p.Limit, 100, 1000)
-	acts, err := d.Store.ListFeedActions(ctx, p.State, limit)
-	if err != nil {
-		return feedErr(req, err)
-	}
-	if acts == nil {
-		acts = []domain.FeedAction{}
-	}
-	return Response{ID: req.ID, Result: map[string]any{"type": "feed_actions", "actions": acts}}
 }
 
 // feedBatchPager is the store's batch history page; the repository has it.
@@ -311,8 +268,8 @@ func clampLimit(n, def, max int) int {
 }
 
 // handleFeedEvents answers events by ids, by batch, or with digest true the
-// newest batches' events no action answered, plus every event of a batch that
-// failed twice (unprocessed). A digest line the agent wrote replaces the
+// events of the newest batches, plus every event of a batch that failed twice
+// (unprocessed). A digest line the agent wrote replaces the
 // event's title.
 func handleFeedEvents(ctx context.Context, req Request, d *FeedDeps) Response {
 	var p struct {
@@ -361,16 +318,6 @@ func feedDigest(ctx context.Context, d *FeedDeps, limit int) ([]domain.FeedEvent
 	if err != nil {
 		return nil, err
 	}
-	acts, err := d.Store.ListFeedActions(ctx, nil, 1000)
-	if err != nil {
-		return nil, err
-	}
-	answered := map[int64]bool{}
-	for _, a := range acts {
-		for _, id := range a.Answers {
-			answered[id] = true
-		}
-	}
 	var out []domain.FeedEvent
 	for _, b := range batches {
 		if b.State == feed.BatchRunning || (b.State == feed.BatchFailed && b.Attempts < 2) {
@@ -382,9 +329,6 @@ func feedDigest(ctx context.Context, d *FeedDeps, limit int) ([]domain.FeedEvent
 		}
 		lines := feed.ReadDigestLines(d.Dir, b.ID)
 		for _, e := range evs {
-			if b.State == feed.BatchDone && answered[e.ID] {
-				continue
-			}
 			if l, ok := lines[e.ID]; ok {
 				e.Title = l
 			}
@@ -395,135 +339,4 @@ func feedDigest(ctx context.Context, d *FeedDeps, limit int) ([]domain.FeedEvent
 		}
 	}
 	return out, nil
-}
-
-func feedMemoryResp(ctx context.Context, req Request, d *FeedDeps) Response {
-	bullets := []feed.MemoryBullet{}
-	if d.Memory != nil {
-		bs, err := d.Memory.Bullets()
-		if err != nil {
-			return feedErr(req, err)
-		}
-		if bs != nil {
-			bullets = bs
-		}
-	}
-	mutes := []domain.FeedMute{}
-	if d.Events != nil {
-		ms, err := d.Events.Mutes(ctx, d.Now())
-		if err != nil && !errors.Is(err, feeddb.ErrNoDatabase) {
-			return feedErr(req, err)
-		}
-		if ms != nil {
-			mutes = ms
-		}
-	}
-	return Response{ID: req.ID, Result: map[string]any{"type": "feed_memory", "bullets": bullets, "mutes": mutes}}
-}
-
-// handleFeedAct runs feed.act.
-func (s *Server) handleFeedAct(ctx context.Context, req Request, d *FeedDeps) Response {
-	if s.isSessionCall(ctx, req) {
-		return errResp(req.ID, CodeNeedsOperator, "only the operator acts on the feed")
-	}
-	var p struct {
-		ID       int64                    `json:"id"`
-		Op       string                   `json:"op"`
-		MemoryID string                   `json:"memory_id"`
-		Scope    string                   `json:"scope"`
-		Key      string                   `json:"key"`
-		Option   *int                     `json:"option"`
-		Params   json.RawMessage          `json:"params"`
-		Reason   domain.FeedDismissReason `json:"reason"`
-		Note     string                   `json:"note"`
-		Until    time.Time                `json:"until"`
-	}
-	if r := feedParams(req, &p); r != nil {
-		return *r
-	}
-	switch p.Op {
-	case "approve", "dismiss":
-		return s.feedDecide(ctx, req, d, p.ID, feed.ActRequest{
-			Op: p.Op, Option: p.Option, Params: p.Params, Reason: p.Reason, Note: p.Note, Until: p.Until, By: "operator",
-		})
-	case "forget_memory":
-		if p.MemoryID == "" || d.Memory == nil {
-			return errResp(req.ID, CodeInvalidParams, "forget_memory needs memory_id")
-		}
-		ok, err := d.Memory.Forget(p.MemoryID)
-		if err != nil {
-			return feedErr(req, err)
-		}
-		if !ok {
-			return errResp(req.ID, CodeNotFound, "no memory bullet "+p.MemoryID)
-		}
-	case "unmute":
-		switch p.Scope {
-		case "thread", "sender", "channel":
-		default:
-			return errResp(req.ID, CodeInvalidParams, "unmute needs scope thread, sender or channel")
-		}
-		if p.Key == "" {
-			return errResp(req.ID, CodeInvalidParams, "unmute needs key")
-		}
-		if d.Mutes == nil {
-			return feedErr(req, feeddb.ErrNoDatabase)
-		}
-		if err := d.Mutes.Unmute(ctx, domain.FeedMuteScope(p.Scope), p.Key); err != nil {
-			return feedErr(req, err)
-		}
-	default:
-		return errResp(req.ID, CodeInvalidParams, fmt.Sprintf("feed.act op %q is not available on this serve", p.Op))
-	}
-	s.hub.Publish(SessionEvent{Type: "feed", State: "memory"})
-	return feedMemoryResp(ctx, req, d)
-}
-
-// feedDecide runs approve or dismiss through feed.Act and publishes the
-// change.
-func (s *Server) feedDecide(ctx context.Context, req Request, d *FeedDeps, id int64, ar feed.ActRequest) Response {
-	if id == 0 {
-		return errResp(req.ID, CodeInvalidParams, "feed.act needs id")
-	}
-	if _, err := d.Store.GetFeedAction(ctx, id); err != nil {
-		return errResp(req.ID, CodeNotFound, fmt.Sprintf("no feed action %d", id))
-	}
-	deps := d.Act
-	deps.Store, deps.Now = d.Store, d.Now
-	if d.Events != nil {
-		deps.Events = d.Events
-	}
-	deps.OnAction = s.FeedActionChanged
-	a, err := feed.Act(ctx, deps, id, ar)
-	if errors.Is(err, feed.ErrRefused) {
-		return errResp(req.ID, CodeInvalidParams, err.Error())
-	}
-	if err != nil {
-		return feedErr(req, err)
-	}
-	return Response{ID: req.ID, Result: map[string]any{"type": "feed_action", "action": a}}
-}
-
-// FeedTodoAdd adds an open to-do, authored by aiman, to the visible session
-// named by id or name.
-func (s *Server) FeedTodoAdd(ctx context.Context, session, text string) error {
-	text = oneLine(text)
-	if text == "" {
-		return errors.New("to-do text is empty")
-	}
-	sessions, err := s.loadSessions(ctx)
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(sessions, func(x domain.Session) bool {
-		return !x.Role.Hidden() && (x.ID == session || x.Name == session)
-	})
-	if i < 0 {
-		return fmt.Errorf("no visible session %q", session)
-	}
-	_, err = s.MutateTodos(ctx, sessions[i], domain.AuthorAiman, func(l *domain.TodoList) error {
-		l.Items = append(l.Items, domain.TodoItem{Text: text, State: domain.TodoPending})
-		return nil
-	})
-	return err
 }

@@ -20,7 +20,7 @@ func TestSlackFollowsThreadsTheMemberIsIn(t *testing.T) {
 	// A quiet channel is read within 15 minutes; by then the thread is known.
 	for m := 1; m <= 16; m++ {
 		env.at(time.Duration(m) * time.Minute)
-		env.poll(t, nil)
+		env.poll(t)
 	}
 
 	// The new reply comes after the channel's cursor passed the parent, so
@@ -32,7 +32,7 @@ func TestSlackFollowsThreadsTheMemberIsIn(t *testing.T) {
 	var got []domain.FeedEvent
 	for m := 41; m <= 46 && len(got) == 0; m++ {
 		env.at(time.Duration(m) * time.Minute)
-		got = eventsFor(env.poll(t, nil), want)
+		got = eventsFor(env.poll(t), want)
 	}
 	if len(got) != 1 {
 		t.Fatalf("the new reply %s did not reach the feed within 6 minutes", want)
@@ -56,7 +56,7 @@ func TestSlackForgetsOldThreads(t *testing.T) {
 	api.reply("C1", parent, msg(self, slackTS(at, 2), "noted"))
 	for m := 1; m <= 16; m++ {
 		env.at(time.Duration(m) * time.Minute)
-		env.poll(t, nil)
+		env.poll(t)
 	}
 	hasThreadCursor := func() bool {
 		for k := range env.cursors {
@@ -71,7 +71,7 @@ func TestSlackForgetsOldThreads(t *testing.T) {
 	}
 	api.takeCalls()
 	env.at(15 * 24 * time.Hour)
-	env.poll(t, nil)
+	env.poll(t)
 	for _, c := range api.takeCalls() {
 		if c.method == "replies" && c.ts == parent {
 			t.Fatal("a thread idle for 15 days was read")

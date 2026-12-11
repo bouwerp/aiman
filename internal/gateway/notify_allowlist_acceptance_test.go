@@ -59,7 +59,6 @@ func TestPushKindsMatchPhoneStates(t *testing.T) {
 		domain.NotifyReviewDone,
 		domain.NotifyEnded,
 		domain.NotifyError,
-		domain.NotifyFeedAction,
 		domain.NotifyKind("aws_expiring"), // docs/specs/aws-phone-mint.md
 		domain.NotifyLocalModelFound,      // docs/specs/local-models-ux.md §3
 	}

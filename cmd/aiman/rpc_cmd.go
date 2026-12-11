@@ -80,11 +80,20 @@ var rpcMethods = map[string]bool{
 	"overview.list":          true,
 	"overview.run":           true,
 	"feed.status":            true,
-	"feed.actions":           true,
 	"feed.batches":           true,
 	"feed.events":            true,
-	"feed.memory":            true,
-	"feed.act":               true,
+	"feed.search":            true,
+	"feed.event":             true,
+	"feed.insights":          true,
+	"feed.intel":             true,
+	"feed.sources":           true,
+	"feed.source_add":        true,
+	"feed.source_set":        true,
+	"feed.source_remove":     true,
+	"feed.source_test":       true,
+	"feed.source_backfill":   true,
+	"feed.source_purge":      true,
+	"feed.source_dryrun":     true,
 	"harness.status":         true,
 	"harness.verdict":        true,
 	// The laptop's harness console calls these through the RPC stream.
@@ -121,6 +130,20 @@ var rpcMethods = map[string]bool{
 	"aws.setup_script":    true,
 	"aws.mint_spec":       true,
 	"aws.credentials_put": true,
+
+	// Google: serve refuses client_set, auth_start and logout from a session
+	// caller.
+	"google.status":          true,
+	"google.client_set":      true,
+	"google.auth_start":      true,
+	"google.logout":          true,
+	"google.meet_list":       true,
+	"google.meet_transcript": true,
+	"google.calendar_list":   true,
+	"google.drive_search":    true,
+	"google.drive_read":      true,
+	"google.gmail_search":    true,
+	"google.gmail_thread":    true,
 }
 
 // rpcParams validates the method and params. It passes the bytes through

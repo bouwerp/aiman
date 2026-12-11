@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/feedsources"
 )
 
 // RPCFunc calls one serve method as the operator and decodes the result into
@@ -44,6 +45,7 @@ var aimanLedgerKinds = []string{
 }
 
 type aimanSource struct {
+	sub      feedsources.Subscription
 	rpc      RPCFunc
 	rootOnly bool
 
@@ -55,14 +57,26 @@ type aimanSource struct {
 	names map[string]string
 }
 
-// NewAimanSource reads serve's notifications and ledger. With rootOnly it
-// keeps the events of root sessions only (no parent, not a hidden helper).
-func NewAimanSource(rpc RPCFunc, rootOnly bool) Source {
-	return &aimanSource{rpc: rpc, rootOnly: rootOnly, keep: map[string]bool{}, names: map[string]string{}}
+func init() { RegisterKind(domain.FeedKindAiman, newAimanFromSub) }
+
+// newAimanFromSub is the aiman kind's factory: root sessions of this host,
+// read through serve's socket.
+func newAimanFromSub(sub feedsources.Subscription, d Deps) (Source, error) {
+	if d.RPC == nil {
+		return nil, fmt.Errorf("%s: no serve socket", sub.ID)
+	}
+	return NewAimanSource(sub, d.RPC, true), nil
 }
 
-func (a *aimanSource) Name() domain.FeedSource { return "aiman" }
-func (a *aimanSource) Every() time.Duration    { return AimanEvery }
+// NewAimanSource reads serve's notifications and ledger for sub. With
+// rootOnly it keeps the events of root sessions only (no parent, not a
+// hidden helper).
+func NewAimanSource(sub feedsources.Subscription, rpc RPCFunc, rootOnly bool) Source {
+	return &aimanSource{sub: sub, rpc: rpc, rootOnly: rootOnly, keep: map[string]bool{}, names: map[string]string{}}
+}
+
+func (a *aimanSource) Sub() feedsources.Subscription { return a.sub }
+func (a *aimanSource) Every() time.Duration          { return everyOr(a.sub, AimanEvery) }
 
 type aimanNotification struct {
 	Seq       int64  `json:"seq"`
@@ -87,7 +101,7 @@ type aimanLedgerRow struct {
 // Poll reads what serve added after the cursors. A missing cursor starts at
 // serve's current tail, so a first start replays no history. Any RPC failure
 // fails the whole poll, so the collector keeps both cursors.
-func (a *aimanSource) Poll(ctx context.Context, cursors map[string]string, mutes []domain.FeedMute) ([]domain.FeedEvent, map[string]string, error) {
+func (a *aimanSource) Poll(ctx context.Context, cursors map[string]string) ([]domain.FeedEvent, map[string]string, error) {
 	next := map[string]string{}
 	notifs, notifyCur, err := a.readNotifications(ctx, cursors[aimanNotifyCursor])
 	if err != nil {
@@ -113,15 +127,15 @@ func (a *aimanSource) Poll(ctx context.Context, cursors map[string]string, mutes
 		if !aimanNotifyKinds[n.Kind] || !a.counts(n.SessionID) {
 			continue
 		}
-		evs = append(evs, finish(a.notifyEvent(n), a.Name()))
+		evs = append(evs, finish(a.notifyEvent(n), a.sub))
 	}
 	for _, r := range rows {
 		if !slices.Contains(aimanLedgerKinds, r.Kind) || !a.counts(r.SessionID) {
 			continue
 		}
-		evs = append(evs, finish(a.ledgerEvent(r), a.Name()))
+		evs = append(evs, finish(a.ledgerEvent(r), a.sub))
 	}
-	return unmuted(evs, mutes), next, nil
+	return evs, next, nil
 }
 
 func (a *aimanSource) readNotifications(ctx context.Context, cursor string) ([]aimanNotification, string, error) {

@@ -1,6 +1,6 @@
 // Package feeddb is the event feed's own database, ~/.aiman/feed.db. The
 // collector owns it through Writer; serve reads it through Reader and writes
-// only mutes and the prune floor through MuteWriter.
+// only insights through InsightWriter.
 package feeddb
 
 import (
@@ -18,7 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// ErrNoDatabase is returned by OpenReader and OpenMuteWriter when the file
+// ErrNoDatabase is returned by OpenReader when the file
 // does not exist yet.
 var ErrNoDatabase = errors.New("feed database does not exist")
 
@@ -28,39 +28,26 @@ const (
 	readerConns = 4
 )
 
-const schema = `
-CREATE TABLE IF NOT EXISTS events(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  source TEXT NOT NULL, external_id TEXT NOT NULL,
-  at INTEGER NOT NULL, actor TEXT NOT NULL, actor_name TEXT NOT NULL DEFAULT '',
-  kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
-  thread_key TEXT NOT NULL, class TEXT NOT NULL, urgent INTEGER NOT NULL DEFAULT 0,
-  own INTEGER NOT NULL DEFAULT 0, enrichment TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '',
-  stored_at INTEGER NOT NULL,
-  UNIQUE(source, external_id));
-CREATE INDEX IF NOT EXISTS events_thread ON events(thread_key, id);
-CREATE TABLE IF NOT EXISTS cursors(source TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(source, key));
-CREATE TABLE IF NOT EXISTS health(source TEXT PRIMARY KEY, last_poll INTEGER, last_ok INTEGER, error TEXT NOT NULL DEFAULT '', calls INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS mutes(scope TEXT NOT NULL, key TEXT NOT NULL, until INTEGER NOT NULL, action_id INTEGER NOT NULL, PRIMARY KEY(scope, key));
-CREATE TABLE IF NOT EXISTS floor(id INTEGER PRIMARY KEY CHECK(id = 1), min_event_id INTEGER NOT NULL);
-`
-
 // Path is the feed database inside an aiman directory.
 func Path(aimanDir string) string { return filepath.Join(aimanDir, fileName) }
 
-// CursorKey names one collector cursor.
+// CursorKey names one collector cursor. Source holds the subscription id.
 type CursorKey struct {
 	Source domain.FeedSource
 	Key    string
 }
 
-// Health is one source's last poll outcome.
+// Health is one subscription's last poll outcome. Source holds the
+// subscription id.
 type Health struct {
 	Source   domain.FeedSource `json:"source"`
 	LastPoll time.Time         `json:"last_poll"`
 	LastOK   time.Time         `json:"last_ok"`
 	Error    string            `json:"error,omitempty"`
 	Calls    int               `json:"calls"`
+	State    string            `json:"state,omitempty"`
+	Detail   string            `json:"detail,omitempty"`
+	Fails    int               `json:"fails,omitempty"`
 }
 
 func ms(t time.Time) int64 {
@@ -114,7 +101,7 @@ func OpenWriter(path string) (*Writer, error) {
 		return nil, fmt.Errorf("open feed database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(context.Background(), db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate feed database: %w", err)
 	}
@@ -124,14 +111,17 @@ func OpenWriter(path string) (*Writer, error) {
 // Close closes the handle.
 func (w *Writer) Close() error { return w.db.Close() }
 
-// Append inserts the events that are new by (source, external_id), sets the
-// cursors and deletes the drop cursors, in one transaction. It returns the
-// events stored, with ids. An event with an empty ExternalID fails the call and
-// writes nothing.
+// Append inserts the events that are new by (source, external_id) with their
+// entities and documents, sets the cursors and deletes the drop cursors, in one
+// transaction. It returns the events stored, with ids. An event with an empty
+// ExternalID or Sub fails the call and writes nothing.
 func (w *Writer) Append(ctx context.Context, events []domain.FeedEvent, cursors map[CursorKey]string, drop ...CursorKey) ([]domain.FeedEvent, error) {
 	for _, ev := range events {
 		if ev.ExternalID == "" {
 			return nil, errors.New("feed event has an empty external id")
+		}
+		if ev.Sub == "" {
+			return nil, fmt.Errorf("feed event %s/%s has no subscription", ev.Source, ev.ExternalID)
 		}
 	}
 	tx, err := w.db.BeginTx(ctx, nil)
@@ -143,10 +133,10 @@ func (w *Writer) Append(ctx context.Context, events []domain.FeedEvent, cursors 
 	now := time.Now().UnixMilli()
 	stored := make([]domain.FeedEvent, 0, len(events))
 	for _, ev := range events {
-		res, err := tx.ExecContext(ctx, `INSERT INTO events(source, external_id, at, actor, actor_name, kind, title, body, url, thread_key, class, urgent, own, enrichment, channel, stored_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source, external_id) DO NOTHING`,
+		res, err := tx.ExecContext(ctx, `INSERT INTO events(source, external_id, at, actor, actor_name, kind, title, body, url, thread_key, class, urgent, own, enrichment, channel, stored_at, sub, account)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source, external_id) DO NOTHING`,
 			string(ev.Source), ev.ExternalID, ms(ev.At), ev.Actor, ev.ActorName, ev.Kind, ev.Title, ev.Body, ev.URL,
-			ev.ThreadKey, string(ev.Class), boolInt(ev.Urgent), boolInt(ev.Own), ev.Enrichment, ev.Channel, now)
+			ev.ThreadKey, string(ev.Class), boolInt(ev.Urgent), boolInt(ev.Own), ev.Enrichment, ev.Channel, now, ev.Sub, ev.Account)
 		if err != nil {
 			return nil, err
 		}
@@ -162,6 +152,12 @@ func (w *Writer) Append(ctx context.Context, events []domain.FeedEvent, cursors 
 			return nil, err
 		}
 		ev.ID = id
+		if ev.Entities, err = insertEntities(ctx, tx, id, ev.Entities); err != nil {
+			return nil, err
+		}
+		if err := insertDocument(ctx, tx, id, ev.Doc); err != nil {
+			return nil, err
+		}
 		stored = append(stored, ev)
 	}
 	for k, v := range cursors {
@@ -236,9 +232,10 @@ func (w *Writer) Cursors(ctx context.Context, source domain.FeedSource) (map[str
 
 // SetHealth records a source's last poll outcome.
 func (w *Writer) SetHealth(ctx context.Context, h Health) error {
-	_, err := w.db.ExecContext(ctx, `INSERT INTO health(source, last_poll, last_ok, error, calls) VALUES(?,?,?,?,?)
-		ON CONFLICT(source) DO UPDATE SET last_poll = excluded.last_poll, last_ok = excluded.last_ok, error = excluded.error, calls = excluded.calls`,
-		string(h.Source), ms(h.LastPoll), ms(h.LastOK), h.Error, h.Calls)
+	_, err := w.db.ExecContext(ctx, `INSERT INTO health(source, last_poll, last_ok, error, calls, state, detail, fails) VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(source) DO UPDATE SET last_poll = excluded.last_poll, last_ok = excluded.last_ok, error = excluded.error,
+		calls = excluded.calls, state = excluded.state, detail = excluded.detail, fails = excluded.fails`,
+		string(h.Source), ms(h.LastPoll), ms(h.LastOK), h.Error, h.Calls, h.State, h.Detail, h.Fails)
 	return err
 }
 
@@ -247,43 +244,6 @@ func (w *Writer) SetHealth(ctx context.Context, h Health) error {
 func (w *Writer) DeleteHealth(ctx context.Context, source domain.FeedSource) error {
 	_, err := w.db.ExecContext(ctx, `DELETE FROM health WHERE source = ?`, string(source))
 	return err
-}
-
-// Prune deletes events older than before and strictly below the prune floor.
-// With no floor row it deletes nothing.
-func (w *Writer) Prune(ctx context.Context, before time.Time) (int, error) {
-	res, err := w.db.ExecContext(ctx, `DELETE FROM events WHERE at < ? AND id < (SELECT min_event_id FROM floor WHERE id = 1)`, ms(before))
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
-}
-
-// Mutes lists the mutes still in force at now.
-func (w *Writer) Mutes(ctx context.Context, now time.Time) ([]domain.FeedMute, error) {
-	return queryMutes(ctx, w.db, now)
-}
-
-func queryMutes(ctx context.Context, db *sql.DB, now time.Time) ([]domain.FeedMute, error) {
-	rows, err := db.QueryContext(ctx, `SELECT scope, key, until, action_id FROM mutes WHERE until > ? ORDER BY scope, key`, ms(now))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.FeedMute
-	for rows.Next() {
-		var m domain.FeedMute
-		var scope string
-		var until int64
-		if err := rows.Scan(&scope, &m.Key, &until, &m.ActionID); err != nil {
-			return nil, err
-		}
-		m.Scope = domain.FeedMuteScope(scope)
-		m.Until = fromMS(until)
-		out = append(out, m)
-	}
-	return out, rows.Err()
 }
 
 // Reader is serve's read-only handle. It never migrates.
@@ -317,7 +277,20 @@ func (r *Reader) Close() error { return r.db.Close() }
 // DB is the underlying read-only pool.
 func (r *Reader) DB() *sql.DB { return r.db }
 
-const eventCols = `id, source, external_id, at, actor, actor_name, kind, title, body, url, thread_key, class, urgent, own, enrichment, channel`
+const eventCols = `id, source, external_id, at, actor, actor_name, kind, title, body, url, thread_key, class, urgent, own, enrichment, channel, sub, account`
+
+// queryEvents runs a query selecting eventCols and fills each event's entities.
+func (r *Reader) queryEvents(ctx context.Context, query string, args ...any) ([]domain.FeedEvent, error) {
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	evs, err := scanEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	return evs, r.fillEntities(ctx, evs)
+}
 
 func scanEvents(rows *sql.Rows) ([]domain.FeedEvent, error) {
 	defer rows.Close()
@@ -328,7 +301,7 @@ func scanEvents(rows *sql.Rows) ([]domain.FeedEvent, error) {
 		var at int64
 		var urgent, own int
 		if err := rows.Scan(&ev.ID, &source, &ev.ExternalID, &at, &ev.Actor, &ev.ActorName, &ev.Kind, &ev.Title, &ev.Body,
-			&ev.URL, &ev.ThreadKey, &class, &urgent, &own, &ev.Enrichment, &ev.Channel); err != nil {
+			&ev.URL, &ev.ThreadKey, &class, &urgent, &own, &ev.Enrichment, &ev.Channel, &ev.Sub, &ev.Account); err != nil {
 			return nil, err
 		}
 		ev.Source = domain.FeedSource(source)
@@ -343,11 +316,7 @@ func scanEvents(rows *sql.Rows) ([]domain.FeedEvent, error) {
 
 // After returns up to limit events with an id above afterID, oldest first.
 func (r *Reader) After(ctx context.Context, afterID int64, limit int) ([]domain.FeedEvent, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+eventCols+` FROM events WHERE id > ? ORDER BY id ASC LIMIT ?`, afterID, limit)
-	if err != nil {
-		return nil, err
-	}
-	return scanEvents(rows)
+	return r.queryEvents(ctx, `SELECT `+eventCols+` FROM events WHERE id > ? ORDER BY id ASC LIMIT ?`, afterID, limit)
 }
 
 // ByIDs returns the events with these ids, oldest first. Unknown ids are skipped.
@@ -360,11 +329,7 @@ func (r *Reader) ByIDs(ctx context.Context, ids []int64) ([]domain.FeedEvent, er
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+eventCols+` FROM events WHERE id IN (`+marks+`) ORDER BY id ASC`, args...) //nolint:gosec // G202: the query adds only ? placeholders
-	if err != nil {
-		return nil, err
-	}
-	return scanEvents(rows)
+	return r.queryEvents(ctx, `SELECT `+eventCols+` FROM events WHERE id IN (`+marks+`) ORDER BY id ASC`, args...) //nolint:gosec // G202: the query adds only ? placeholders
 }
 
 // Thread returns the newest limit events of a thread with an id below beforeID,
@@ -373,18 +338,14 @@ func (r *Reader) Thread(ctx context.Context, threadKey string, beforeID int64, l
 	if beforeID <= 0 {
 		beforeID = 1<<63 - 1
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+eventCols+` FROM (
+	return r.queryEvents(ctx, `SELECT `+eventCols+` FROM (
 		SELECT `+eventCols+` FROM events WHERE thread_key = ? AND id < ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC`,
 		threadKey, beforeID, limit)
-	if err != nil {
-		return nil, err
-	}
-	return scanEvents(rows)
 }
 
 // Health lists every source's last poll outcome.
 func (r *Reader) Health(ctx context.Context) ([]Health, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT source, COALESCE(last_poll,0), COALESCE(last_ok,0), error, calls FROM health ORDER BY source`)
+	rows, err := r.db.QueryContext(ctx, `SELECT source, COALESCE(last_poll,0), COALESCE(last_ok,0), error, calls, state, detail, fails FROM health ORDER BY source`)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +355,7 @@ func (r *Reader) Health(ctx context.Context) ([]Health, error) {
 		var h Health
 		var source string
 		var poll, ok int64
-		if err := rows.Scan(&source, &poll, &ok, &h.Error, &h.Calls); err != nil {
+		if err := rows.Scan(&source, &poll, &ok, &h.Error, &h.Calls, &h.State, &h.Detail, &h.Fails); err != nil {
 			return nil, err
 		}
 		h.Source = domain.FeedSource(source)
@@ -402,54 +363,4 @@ func (r *Reader) Health(ctx context.Context) ([]Health, error) {
 		out = append(out, h)
 	}
 	return out, rows.Err()
-}
-
-// Mutes lists the mutes still in force at now.
-func (r *Reader) Mutes(ctx context.Context, now time.Time) ([]domain.FeedMute, error) {
-	return queryMutes(ctx, r.db, now)
-}
-
-// MuteWriter is serve's only write handle. It writes mutes and the prune floor
-// and never migrates.
-type MuteWriter struct{ db *sql.DB }
-
-// OpenMuteWriter opens the existing database for writing mutes and the floor.
-func OpenMuteWriter(path string) (*MuteWriter, error) {
-	if err := requireFile(path); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", dsn(path, "_txlock=immediate"))
-	if err != nil {
-		return nil, fmt.Errorf("open feed database mute writer: %w", err)
-	}
-	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return &MuteWriter{db: db}, nil
-}
-
-// Close closes the handle.
-func (m *MuteWriter) Close() error { return m.db.Close() }
-
-// Mute sets or replaces a mute.
-func (m *MuteWriter) Mute(ctx context.Context, mute domain.FeedMute) error {
-	_, err := m.db.ExecContext(ctx, `INSERT INTO mutes(scope, key, until, action_id) VALUES(?,?,?,?)
-		ON CONFLICT(scope, key) DO UPDATE SET until = excluded.until, action_id = excluded.action_id`,
-		string(mute.Scope), mute.Key, ms(mute.Until), mute.ActionID)
-	return err
-}
-
-// Unmute removes a mute.
-func (m *MuteWriter) Unmute(ctx context.Context, scope domain.FeedMuteScope, key string) error {
-	_, err := m.db.ExecContext(ctx, `DELETE FROM mutes WHERE scope = ? AND key = ?`, string(scope), key)
-	return err
-}
-
-// SetFloor sets the prune floor: events with an id below it may be pruned.
-func (m *MuteWriter) SetFloor(ctx context.Context, minEventID int64) error {
-	_, err := m.db.ExecContext(ctx, `INSERT INTO floor(id, min_event_id) VALUES(1, ?)
-		ON CONFLICT(id) DO UPDATE SET min_event_id = excluded.min_event_id`, minEventID)
-	return err
 }

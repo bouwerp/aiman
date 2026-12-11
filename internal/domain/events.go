@@ -57,6 +57,9 @@ const (
 	// EventArtifactDefaultsSet records an operator change of the host's
 	// default share list: counts and the switch, never the addresses.
 	EventArtifactDefaultsSet EventKind = "artifact.defaults_set"
+	// EventGoogleRead records one google.* read: method, ids and bytes of the
+	// answer. It never records content.
+	EventGoogleRead EventKind = "google.read"
 	// EventSecretSet records an operator secret for the session: name, bytes,
 	// ttl and source, never the value.
 	EventSecretSet EventKind = "secret.set"
@@ -182,6 +185,13 @@ const (
 	// EventHarnessAWSApplied records an applied aws plan: run, service,
 	// resources, calls and warnings (counts).
 	EventHarnessAWSApplied EventKind = "harness.aws_applied"
+	// EventFeedPushed records a feed note sent to a session: the event ids it
+	// shows and their count, never a title.
+	EventFeedPushed EventKind = "feed.pushed"
+	// EventFeedSourceChanged records an operator change to the feed
+	// subscriptions on FeedLedger: op (add, set, remove, test, backfill,
+	// purge, dryrun) and ids.
+	EventFeedSourceChanged EventKind = "feed.source_changed"
 	// EventHarnessAWSWrite records the operator's write to a run's aws
 	// service: run, service, op, the bucket, table or queue, key_sha256 and
 	// payload_sha256, never a key or value; a reset adds resources and calls.
@@ -211,6 +221,14 @@ const AWSLoginLedger = "aws-login"
 // ArtifactsLedger is the ledger id of the operator's artifact share and
 // delete rows. Those actions are host-wide and belong to no session.
 const ArtifactsLedger = "artifacts"
+
+// GoogleLedger is the ledger id of the operator's google.* reads. A read
+// from a session goes on that session's ledger.
+const GoogleLedger = "google"
+
+// FeedLedger is the ledger id of the feed.source_* rows. Subscriptions
+// belong to the host, not to a session.
+const FeedLedger = "feed"
 
 // ResourcesLedger is the ledger id of the resources.settings_set rows. The
 // settings belong to the host, not to a session.

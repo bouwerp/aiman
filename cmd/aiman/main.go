@@ -391,6 +391,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 		return true, runVerify(rest[1:])
 	case "slack":
 		return true, runSlack(context.Background(), rest[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "google":
+		return true, runGoogle(context.Background(), rest[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "harness":
 		return true, runHarness(rest[1:])
 	case "feed":

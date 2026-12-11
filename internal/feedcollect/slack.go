@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/feedsources"
 	"github.com/bouwerp/aiman/internal/infra/slack"
 )
 
@@ -32,8 +34,12 @@ type SlackOptions struct {
 	CallsPerMinute int
 	Exclude        []string
 	Bots           []string
-	Now            func() time.Time
-	Sleep          func(ctx context.Context, d time.Duration) error
+	// NoDMs skips DM and group DM history (scope dms: false).
+	NoDMs bool
+	// Sub is the subscription the events belong to; zero is slack/main.
+	Sub   feedsources.Subscription
+	Now   func() time.Time
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // RateLimitError is a call Slack answered with HTTP 429.
@@ -137,6 +143,9 @@ func NewSlackSource(o SlackOptions) Source {
 	if o.Sleep == nil {
 		o.Sleep = sleepCtx
 	}
+	if o.Sub.ID == "" {
+		o.Sub = feedsources.Subscription{ID: "slack/main", Kind: domain.FeedKindSlack, Name: "main", Account: "main", Enabled: true}
+	}
 	s := &slackSource{
 		o:       o,
 		exclude: map[string]bool{},
@@ -160,8 +169,8 @@ func NewSlackSource(o SlackOptions) Source {
 	return s
 }
 
-func (s *slackSource) Name() domain.FeedSource { return "slack" }
-func (s *slackSource) Every() time.Duration    { return SlackEvery }
+func (s *slackSource) Sub() feedsources.Subscription { return s.o.Sub }
+func (s *slackSource) Every() time.Duration          { return everyOr(s.o.Sub, SlackEvery) }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -179,7 +188,6 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 type slackPoll struct {
 	ctx    context.Context
 	next   map[string]string
-	mutes  []domain.FeedMute
 	events []domain.FeedEvent
 	seen   map[string]bool
 }
@@ -195,10 +203,10 @@ func (p *slackPoll) add(ev domain.FeedEvent) {
 // Poll runs one pass in the minute's order: listing, DM history, the
 // mention search, replies, channel history. A step out of budget waits for
 // the next minute.
-func (s *slackSource) Poll(ctx context.Context, cursors map[string]string, mutes []domain.FeedMute) ([]domain.FeedEvent, map[string]string, error) {
+func (s *slackSource) Poll(ctx context.Context, cursors map[string]string) ([]domain.FeedEvent, map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := &slackPoll{ctx: ctx, next: maps.Clone(cursors), mutes: mutes, seen: map[string]bool{}}
+	p := &slackPoll{ctx: ctx, next: maps.Clone(cursors), seen: map[string]bool{}}
 	if p.next == nil {
 		p.next = map[string]string{}
 	}
@@ -215,9 +223,9 @@ func (s *slackSource) Poll(ctx context.Context, cursors map[string]string, mutes
 		return nil, nil, err
 	}
 	for i := range p.events {
-		p.events[i] = finish(p.events[i], s.Name())
+		p.events[i] = finish(p.events[i], s.o.Sub)
 	}
-	return unmuted(p.events, mutes), p.next, nil
+	return p.events, p.next, nil
 }
 
 // call runs fn inside method's budget. It returns false when the budget is
@@ -283,24 +291,6 @@ func gone(err error) bool {
 // excluded reports whether a conversation is never read.
 func (s *slackSource) excluded(id, name string) bool {
 	return s.exclude[strings.ToLower(id)] || (name != "" && s.exclude[strings.ToLower(name)])
-}
-
-func channelMuted(id string, mutes []domain.FeedMute) bool {
-	for _, m := range mutes {
-		if m.Scope == "channel" && m.Key == id {
-			return true
-		}
-	}
-	return false
-}
-
-func threadMuted(key string, mutes []domain.FeedMute) bool {
-	for _, m := range mutes {
-		if m.Scope == "thread" && m.Key == key {
-			return true
-		}
-	}
-	return false
 }
 
 // list runs once a minute: DMs and group DMs, or every type when the last
@@ -380,10 +370,10 @@ func (s *slackSource) learn(c slack.Channel, dm bool, now time.Time) {
 
 // convsBy returns the readable conversations of one kind, least recently
 // read first.
-func (s *slackSource) convsBy(dm bool, mutes []domain.FeedMute) []*slackConv {
+func (s *slackSource) convsBy(dm bool) []*slackConv {
 	var out []*slackConv
 	for _, c := range s.convs {
-		if c.dm == dm && !s.excluded(c.id, c.name) && !channelMuted(c.id, mutes) {
+		if c.dm == dm && !s.excluded(c.id, c.name) {
 			out = append(out, c)
 		}
 	}
@@ -399,8 +389,11 @@ func (s *slackSource) convsBy(dm bool, mutes []domain.FeedMute) []*slackConv {
 // dmHistory reads each DM and group DM once a minute. DMs never wait for
 // channels: they spend the history budget first.
 func (s *slackSource) dmHistory(p *slackPoll) error {
+	if s.o.NoDMs {
+		return nil
+	}
 	minute := s.o.Now().Truncate(time.Minute)
-	for _, c := range s.convsBy(true, p.mutes) {
+	for _, c := range s.convsBy(true) {
 		if !c.lastRead.Truncate(time.Minute).Before(minute) {
 			continue
 		}
@@ -432,7 +425,7 @@ func channelInterval(c *slackConv, now time.Time) time.Duration {
 func (s *slackSource) channelHistory(p *slackPoll) error {
 	now := s.o.Now()
 	var due []*slackConv
-	for _, c := range s.convsBy(false, p.mutes) {
+	for _, c := range s.convsBy(false) {
 		if now.Sub(c.lastRead) >= channelInterval(c, now) {
 			due = append(due, c)
 		}
@@ -571,7 +564,7 @@ func (s *slackSource) searchMentions(p *slackPoll) error {
 		if tsAfter(h.TS, newest) {
 			newest = h.TS
 		}
-		if h.User == s.o.Self || s.excluded(h.Channel, h.Name) || channelMuted(h.Channel, p.mutes) {
+		if h.User == s.o.Self || s.excluded(h.Channel, h.Name) {
 			continue
 		}
 		c := s.convs[h.Channel]
@@ -618,7 +611,7 @@ func (s *slackSource) replies(p *slackPoll) error {
 			continue
 		}
 		c := s.convs[ch]
-		if c == nil || s.excluded(c.id, c.name) || channelMuted(ch, p.mutes) || threadMuted(domain.FeedThreadKeySlack(ch, ts, ts), p.mutes) {
+		if c == nil || s.excluded(c.id, c.name) {
 			continue
 		}
 		due = append(due, pending{key: k, channel: ch, ts: ts, t: t})
@@ -698,4 +691,62 @@ func (s *slackSource) thread(p *slackPoll, c *slackConv, key string, t threadCur
 	t.read = t.seen
 	p.next[key] = t.String()
 	return true, nil
+}
+
+func init() { RegisterKind(domain.FeedKindSlack, newSlackFromSub) }
+
+// newSlackFromSub is the slack kind's factory. It needs the member's Slack
+// login (~/.aiman/slack-oauth.json or AIMAN_SLACK_USER_TOKEN); the source
+// asks auth.test who the member is on its first poll.
+func newSlackFromSub(sub feedsources.Subscription, d Deps) (Source, error) {
+	path := slack.TokenPath(d.AimanDir())
+	if strings.TrimSpace(os.Getenv("AIMAN_SLACK_USER_TOKEN")) == "" {
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("%s: no Slack login (%s): %w", sub.ID, path, ErrNeedsAuth)
+		}
+	}
+	client := &slack.Client{Tokens: slack.Tokens(path), Sleep: SlackNoRetry}
+	calls := DefaultSlackCallsPerMinute
+	if d.Serve != nil {
+		calls = d.Serve.Feed.Slack.CallsPerMinuteOrDefault()
+	}
+	return &lazySlack{auth: client, opts: SlackOptions{
+		API: client, CallsPerMinute: calls, Exclude: sub.Scope.Exclude, Bots: sub.Scope.Bots,
+		NoDMs: sub.Scope.DMs != nil && !*sub.Scope.DMs, Sub: sub, Now: d.Now,
+	}}, nil
+}
+
+// slackAuth is the part of *slack.Client the lazy source asks who it is.
+type slackAuth interface {
+	AuthTest(ctx context.Context) (slack.Auth, error)
+}
+
+// lazySlack builds the Slack source on its first poll that can ask auth.test
+// who the member is, so a collector started offline still reads Slack once
+// the network is back; until then the poll error is the health.
+type lazySlack struct {
+	auth slackAuth
+	opts SlackOptions
+	src  Source
+}
+
+func (l *lazySlack) Sub() feedsources.Subscription { return l.opts.Sub }
+func (l *lazySlack) Every() time.Duration          { return everyOr(l.opts.Sub, SlackEvery) }
+
+func (l *lazySlack) Poll(ctx context.Context, cursors map[string]string) ([]domain.FeedEvent, map[string]string, error) {
+	if l.src == nil {
+		auth, err := l.auth.AuthTest(ctx)
+		if errors.Is(err, slack.ErrTokenExpired) {
+			return nil, nil, fmt.Errorf("slack auth.test: %w: %w", err, ErrNeedsAuth)
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("slack auth.test: %w", err)
+		}
+		if auth.UserID == "" {
+			return nil, nil, errors.New("slack auth.test: no user id")
+		}
+		l.opts.Self = auth.UserID
+		l.src = NewSlackSource(l.opts)
+	}
+	return l.src.Poll(ctx, cursors)
 }

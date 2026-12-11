@@ -70,8 +70,8 @@ func (s *Server) admitDevice(w http.ResponseWriter, r *http.Request, body rpcBod
 	if !admitSessionLimits(w, body) {
 		return false
 	}
-	if body.Method == "feed.act" {
-		return s.admitFeedAct(w, body)
+	if !admitFeedSourceSet(w, body) {
+		return false
 	}
 	if !gateCheckedMethod(body.Method) {
 		return true

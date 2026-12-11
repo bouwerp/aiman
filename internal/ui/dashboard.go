@@ -183,7 +183,7 @@ const (
 	viewStateOverview           // the newest overview of one host's sessions
 	viewStateSelfUpdate         // update this laptop's aiman and restart
 	viewStateGatewayPair        // pairing QR for the phone gateway on a remote
-	viewStateFeed               // the Feed page (F): actions, digest, batches, memory
+	viewStateFeed               // the Feed page (F): events, topics, daily, sources
 	viewStateFeedSettings       // Admin Menu → Feed
 	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
 	viewStateShare              // `>` on a session: send a secret or file, list the inbox
@@ -382,12 +382,9 @@ type Model struct {
 	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
 	overview         *overviewView                  // Overview page state
 	overviewStatus   map[string]*overviewHostStatus // host → newest overview run, for the header banner
-	feed             map[string]*feedHostState      // host → feed status, open actions and their events
-	feedCursor       int                            // selected action in the feed panel
-	feedExpanded     bool                           // v: the panel lists more rows
-	feedTrace        bool                           // t: the detail shows the whole trace
-	feedMenu         *feedDismissMenu               // D: dismiss reason menu
-	feedEdit         *feedEditState                 // e: option text editor
+	feed             map[string]*feedHostState      // host → feed status
+	feedIntel        map[string]*feedSessionIntel   // session id → panel insights and intel count
+	feedCursor       int                            // selected insight in the panel
 	feedPage         *feedPageView                  // Feed page state
 	feedSettings     *feedSettingsView              // Feed settings page state
 	gatewayPair      *gatewayPairView               // phone pairing page state
@@ -3189,7 +3186,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case daemonProbeMsg, serviceOpMsg, rtkInstallMsg, agentsStatusMsg, agentsUpdateMsg, agentsPollMsg, agentsMoveMsg, localModelsMsg, artifactDefaultsMsg,
 		gatewayPairMsg, gatewayPairTickMsg, githubReleaseMsg, githubReleaseDueMsg, resourcesMsg, resourcesTickMsg,
 		sessionIdentitySyncMsg, shareListMsg, shareDoneMsg, shareTickMsg, overviewMsg, overviewStartedMsg, overviewStatusMsg,
-		feedReadMsg, feedActedMsg, feedPageMsg, feedMemoryMsg,
+		feedReadMsg, feedPageMsg, feedIntelMsg, feedSourceOpMsg,
 		selfUpdateStageMsg, selfUpdateStepMsg:
 		return m.routeRemoteServiceMsg(msg)
 	case discoveryResultMsg:
@@ -4498,17 +4495,6 @@ func (m *Model) handleMainUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 	}
-	if m.focus == focusFeed && (m.feedEdit != nil || m.feedMenu != nil) {
-		if _, isKey := msg.(tea.KeyPressMsg); !isKey {
-			var cmd tea.Cmd
-			if m.feedEdit != nil {
-				m.feedEdit.input, cmd = m.feedEdit.input.Update(msg)
-			} else {
-				m.feedMenu.note, cmd = m.feedMenu.note.Update(msg)
-			}
-			cmds = append(cmds, cmd)
-		}
-	}
 	if m.focus == focusTodos && m.todoEdit != nil {
 		if _, isKey := msg.(tea.KeyPressMsg); !isKey {
 			m.ensureTodoInput()
@@ -4848,7 +4834,7 @@ func (m *Model) forwardToFocused(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.Cm
 			// the preview panel shows that progress instead.
 			if !m.skipSessionPolling(s.ID) {
 				usageCmd := m.maybeFetchUsage(s, false)
-				cmds = append(cmds, m.queuePreview(s), m.fetchGitStatus(s, fetchForeground), usageCmd)
+				cmds = append(cmds, m.queuePreview(s), m.fetchGitStatus(s, fetchForeground), usageCmd, m.feedIntelFetch(s, fetchForeground))
 			}
 			cmds = append(cmds, m.fetchTodosCmd(s), m.fetchCIStatusCmd(s))
 		}
@@ -4939,7 +4925,8 @@ func (m *Model) handleMainKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			m.enterTodoFocus()
 			return m, nil, true
 		case "ctrl+e":
-			return m, m.enterFeedFocus(), true
+			m.enterFeedFocus()
+			return m, nil, true
 		case "?":
 			m.showKeys = !m.showKeys
 			if m.width > 0 && m.height > 0 {
@@ -7753,10 +7740,8 @@ func (m *Model) renderMainView() string {
 	}
 
 	body := header + "\n\n" + columns + "\n"
-	if m.currentTab == tabSessions {
-		if panel := m.renderFeedPanel(contentWidth); panel != "" {
-			body += panel + "\n"
-		}
+	if panel := m.renderFeedPanel(contentWidth); panel != "" {
+		body += panel + "\n"
 	}
 	body += m.mainFooter(contentWidth)
 	if banner := m.renderAWSCredExpiryBanner(); banner != "" {
@@ -7768,15 +7753,12 @@ func (m *Model) renderMainView() string {
 // renderSessionPanel builds the right-hand panel for the currently selected row.
 func (m *Model) renderSessionPanel(mainWidth int) string {
 	it, ok := m.selectedSessionItem()
-	if !ok && m.focus != focusFeed {
+	if !ok {
 		return ""
 	}
 	contentW := mainWidth - mainPanelFrame
 	if contentW < 1 {
 		contentW = 1
-	}
-	if m.focus == focusFeed {
-		return m.renderFeedDetail(contentW, m.list.Height())
 	}
 	toast := m.snapshotToastBlock()
 	s := it.session

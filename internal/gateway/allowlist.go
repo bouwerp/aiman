@@ -8,7 +8,9 @@ var (
 	// harness.result and harness.image_status are here because the phone only
 	// reads the harness: every other harness method starts, stops or judges a
 	// run, reads its logs or database, or approves an image, and stays off the device
-	// list.
+	// list. google.status and the Meet and Calendar reads are here; the Drive
+	// and Gmail reads stay off the device list because they can expose any
+	// document or mail, and google.client_set carries the client secret.
 	deviceReadMethods = []string{
 		"ping",
 		"session.list", "session.get", "session.children", "session.read", "session.wait", "session.log",
@@ -24,8 +26,10 @@ var (
 		"resources.settings", "session.limits",
 		"aws.status", "aws.login_status", "aws.log", "aws.setup_script", "aws.mint_spec",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
-		"feed.status", "feed.actions", "feed.batches", "feed.events", "feed.memory",
+		"feed.status", "feed.batches", "feed.events",
+		"feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources",
 		"local_models.list",
+		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 		"secret.list", "file.list", "file.get",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
@@ -33,13 +37,11 @@ var (
 	// a phone does not have. session.terminate stops an agent, but any paired
 	// phone may call it: the app confirms, and it refuses work it would lose
 	// without an explicit discard. todo.update and todo.remove on a gate item
-	// also need allow_destructive (gate_todo.go). todo.approve_design and
+	// also need allow_destructive (gate_todo.go). feed.source_set is here for
+	// pausing; any other field needs allow_destructive (gate_feed_sources.go).
+	// todo.approve_design and
 	// todo.approve_review stay here because serve accepts them only from the
-	// list's own session, and a device has no caller. feed.act is here because
-	// dismiss, forget_memory and unmute only change the feed; an approve passes
-	// without allow_destructive only for a safe kind (gate_feed.go): a
-	// slack_draft writes a draft only the member can see and sends nothing, a
-	// todo_add adds a to-do, and a read opens nothing on the host.
+	// list's own session, and a device has no caller.
 	deviceWriteMethods = []string{
 		"session.prompt", "session.rename", "session.move", "session.pin",
 		"session.terminate",
@@ -48,8 +50,8 @@ var (
 		"todo.ensure_done", "todo.mark_met", "todo.gate",
 		"todo.approve_design", "todo.approve_review",
 		"ci.watch",
-		"feed.act",
 		"file.delete",
+		"feed.source_set",
 		"push.register", "push.unregister",
 	}
 	// deviceDestructiveMethods kill terminals, drop sessions, post to GitHub,
@@ -62,7 +64,10 @@ var (
 	// aws.login_code and aws.logout are here because one submits a console
 	// sign-in code and the other ends a profile's console session.
 	// aws.credentials_put is here because it replaces a profile's host
-	// credentials.
+	// credentials. google.auth_start and google.logout are here because they
+	// replace or remove the host's Google login. The feed.source_* writes are
+	// here because they change what the host reads from other systems and
+	// delete stored events.
 	// session.revive is here because it relaunches an agent process on the
 	// host, as session.restart does.
 	// host.update, host.restart and gateway.restart_serve are here because they
@@ -82,6 +87,9 @@ var (
 		"gateway.restart_serve",
 		"secret.set", "secret.delete",
 		"local_models.detect", "local_models.add", "local_models.set", "local_models.remove",
+		"google.auth_start", "google.logout",
+		"feed.source_add", "feed.source_remove", "feed.source_test", "feed.source_backfill",
+		"feed.source_purge", "feed.source_dryrun",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.
 	gatewayMethods = []string{"push.register", "push.unregister", "gateway.restart_serve"}

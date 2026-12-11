@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -40,19 +39,9 @@ func openReader(t *testing.T, path string) *feeddb.Reader {
 	return r
 }
 
-func openMuteWriter(t *testing.T, path string) *feeddb.MuteWriter {
-	t.Helper()
-	m, err := feeddb.OpenMuteWriter(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = m.Close() })
-	return m
-}
-
 func slackEvent(ext, thread string, at time.Time) domain.FeedEvent {
 	return domain.FeedEvent{
-		Source: "slack", ExternalID: ext, At: at, Actor: "U1", Kind: "message",
+		Source: "slack", Sub: "slack/main", Account: "main", ExternalID: ext, At: at, Actor: "U1", Kind: "message",
 		Title: "t " + ext, Body: "b " + ext, ThreadKey: thread, Class: "direct",
 	}
 }
@@ -101,7 +90,7 @@ func TestFeedAppendDedupesAndSetsCursors(t *testing.T) {
 		slackEvent("C1/2.0", "slack:C1/2.0", feedT0.Add(time.Second)),
 		slackEvent("C1/3.0", "slack:C1/3.0", feedT0.Add(2*time.Second)),
 		// Same external id from another source is a different event.
-		{Source: "github", ExternalID: "C1/2.0", At: feedT0, Actor: "ana", Kind: "mention", Title: "x", Body: "y", ThreadKey: "gh:C1/2.0", Class: "direct"},
+		{Source: "github", Sub: "github/notifications", ExternalID: "C1/2.0", At: feedT0, Actor: "ana", Kind: "mention", Title: "x", Body: "y", ThreadKey: "gh:C1/2.0", Class: "direct"},
 	}, map[feeddb.CursorKey]string{key: "3.0"})
 	if err != nil {
 		t.Fatal(err)
@@ -173,47 +162,39 @@ func TestFeedFailedAppendLeavesCursors(t *testing.T) {
 	}
 }
 
-func TestFeedPruneRespectsFloorAndNeverReusesIDs(t *testing.T) {
+func TestFeedPruneSubNeverReusesIDs(t *testing.T) {
 	path := feedPath(t)
 	w := openWriter(t, path)
-	m := openMuteWriter(t, path)
 	ctx := context.Background()
 
 	old := feedT0.Add(-40 * 24 * time.Hour)
 	stored := appendOK(t, w,
 		slackEvent("a", "k", old),
 		slackEvent("b", "k", old),
-		slackEvent("c", "k", old),
 		slackEvent("d", "k", feedT0), // newer than the cutoff
 	)
-	if err := m.SetFloor(ctx, stored[2].ID); err != nil {
-		t.Fatal(err)
-	}
-	n, err := w.Prune(ctx, feedT0.Add(-30*24*time.Hour))
+	n, err := w.PruneSub(ctx, "slack/main", feedT0.Add(-30*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {
-		t.Fatalf("pruned %d, want 2 (below the floor and old)", n)
+		t.Fatalf("pruned %d, want the 2 old events", n)
 	}
 	left, err := openReader(t, path).After(ctx, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(left); len(got) != 2 || got[0] != stored[2].ID || got[1] != stored[3].ID {
-		t.Fatalf("left %v, want %v", got, []int64{stored[2].ID, stored[3].ID})
+	if got := ids(left); len(got) != 1 || got[0] != stored[2].ID {
+		t.Fatalf("left %v, want %v", got, []int64{stored[2].ID})
 	}
 
 	// Prune the newest id too, then append: the id is not reused.
-	if err := m.SetFloor(ctx, 1<<60); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Prune(ctx, feedT0.Add(time.Hour)); err != nil {
+	if _, err := w.PruneSub(ctx, "slack/main", feedT0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	again := appendOK(t, w, slackEvent("e", "k", feedT0))
-	if len(again) != 1 || again[0].ID <= stored[3].ID {
-		t.Fatalf("new id %v after prune, want above %d", ids(again), stored[3].ID)
+	if len(again) != 1 || again[0].ID <= stored[2].ID {
+		t.Fatalf("new id %v after prune, want above %d", ids(again), stored[2].ID)
 	}
 }
 
@@ -301,105 +282,5 @@ func TestFeedHealthRoundTrip(t *testing.T) {
 	if len(got) != 1 || got[0].Source != "github" || got[0].Error != "rate limited" || got[0].Calls != 7 ||
 		!got[0].LastPoll.Equal(h.LastPoll) || !got[0].LastOK.Equal(h.LastOK) {
 		t.Fatalf("health = %+v", got)
-	}
-}
-
-func TestFeedMutesVisibleToWriterAndReader(t *testing.T) {
-	path := feedPath(t)
-	w := openWriter(t, path)
-	m := openMuteWriter(t, path)
-	r := openReader(t, path)
-	ctx := context.Background()
-	now := feedT0
-
-	for _, mute := range []domain.FeedMute{
-		{Scope: "thread", Key: "slack:C1/1.0", Until: now.Add(time.Hour), ActionID: 4},
-		{Scope: "sender", Key: "U9", Until: now.Add(-time.Minute), ActionID: 5}, // expired
-		{Scope: "channel", Key: "C7", Until: now.Add(24 * time.Hour), ActionID: 6},
-	} {
-		if err := m.Mute(ctx, mute); err != nil {
-			t.Fatal(err)
-		}
-	}
-	check := func(label string, got []domain.FeedMute, want ...string) {
-		t.Helper()
-		keys := map[string]bool{}
-		for _, mu := range got {
-			keys[string(mu.Scope)+":"+mu.Key] = true
-		}
-		if len(got) != len(want) {
-			t.Fatalf("%s mutes = %+v, want %v", label, got, want)
-		}
-		for _, k := range want {
-			if !keys[k] {
-				t.Fatalf("%s mutes = %+v, missing %s", label, got, k)
-			}
-		}
-	}
-	wm, err := w.Mutes(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("writer", wm, "thread:slack:C1/1.0", "channel:C7")
-	rm, err := r.Mutes(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("reader", rm, "thread:slack:C1/1.0", "channel:C7")
-
-	if err := m.Unmute(ctx, "channel", "C7"); err != nil {
-		t.Fatal(err)
-	}
-	wm, err = w.Mutes(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("writer after unmute", wm, "thread:slack:C1/1.0")
-	if wm[0].ActionID != 4 || !wm[0].Until.Equal(now.Add(time.Hour)) {
-		t.Fatalf("mute = %+v", wm[0])
-	}
-}
-
-func TestFeedWriterAndMuteWriterConcurrent(t *testing.T) {
-	path := feedPath(t)
-	w := openWriter(t, path)
-	m := openMuteWriter(t, path)
-	ctx := context.Background()
-	const n = 50
-
-	var wg sync.WaitGroup
-	errs := make(chan error, 3*n)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < n; i++ {
-			key := feeddb.CursorKey{Source: "slack", Key: "C1"}
-			if _, err := w.Append(ctx, []domain.FeedEvent{slackEvent(fmt.Sprintf("x%d", i), "k", feedT0)}, map[feeddb.CursorKey]string{key: fmt.Sprint(i)}); err != nil {
-				errs <- fmt.Errorf("append %d: %w", i, err)
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := 0; i < n; i++ {
-			if err := m.Mute(ctx, domain.FeedMute{Scope: "sender", Key: fmt.Sprintf("U%d", i), Until: feedT0.Add(time.Hour), ActionID: int64(i)}); err != nil {
-				errs <- fmt.Errorf("mute %d: %w", i, err)
-			}
-			if err := m.SetFloor(ctx, int64(i)); err != nil {
-				errs <- fmt.Errorf("floor %d: %w", i, err)
-			}
-		}
-	}()
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Error(err)
-	}
-	mutes, err := w.Mutes(ctx, feedT0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mutes) != n {
-		t.Fatalf("mutes = %d, want %d", len(mutes), n)
 	}
 }

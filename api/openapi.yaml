@@ -902,11 +902,20 @@ components:
             - overview.get
             - overview.list
             - feed.status
-            - feed.actions
             - feed.batches
             - feed.events
-            - feed.memory
-            - feed.act
+            - feed.search
+            - feed.event
+            - feed.insights
+            - feed.intel
+            - feed.sources
+            - feed.source_add
+            - feed.source_set
+            - feed.source_remove
+            - feed.source_test
+            - feed.source_backfill
+            - feed.source_purge
+            - feed.source_dryrun
             - harness.up
             - harness.check
             - harness.status
@@ -956,6 +965,17 @@ components:
             - local_models.add
             - local_models.set
             - local_models.remove
+            - google.status
+            - google.client_set
+            - google.auth_start
+            - google.logout
+            - google.meet_list
+            - google.meet_transcript
+            - google.calendar_list
+            - google.drive_search
+            - google.drive_read
+            - google.gmail_search
+            - google.gmail_thread
             - review.reveal
             - review.post
             - review.refresh
@@ -1119,7 +1139,9 @@ components:
           format: int64
           description: >
             session.process_output: byte offset to read from; absent reads the
-            last 256 KiB.
+            last 256 KiB. google.meet_list takes since as an RFC 3339 string
+            instead (records that ended at or after it); the schema keeps the
+            integer type for clients of older releases.
         discard:
           type: boolean
           description: >
@@ -1345,6 +1367,36 @@ components:
         code:
           type: string
           description: aws.login_code, required. The sign-in code; never logged or stored.
+        record:
+          type: string
+          description: google.meet_transcript, required. A conference record name from google.meet_list.
+        q:
+          type: string
+          description: >
+            google.drive_search and google.gmail_search, required: Google's
+            own query syntax. google.calendar_list: optional free text.
+        from:
+          type: string
+          format: date-time
+          description: google.calendar_list, the start of the window.
+        to:
+          type: string
+          format: date-time
+          description: google.calendar_list, the end of the window.
+        page:
+          type: string
+          description: google.* lists, the next token from the previous reply.
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [meet, calendar, drive, gmail]
+          description: google.auth_start, short scope names; default meet and calendar.
+        client:
+          type: string
+          description: >
+            google.client_set, required. The OAuth client JSON text as Google
+            downloads it, or {client_id, client_secret}. Operator only.
         device_id:
           type: string
         states:
@@ -1391,6 +1443,17 @@ components:
             - $ref: "#/components/schemas/AWSSetupScriptResult"
             - $ref: "#/components/schemas/AWSMintSpecResult"
             - $ref: "#/components/schemas/AWSCredentialsPutResult"
+            - $ref: "#/components/schemas/GoogleStatusResult"
+            - $ref: "#/components/schemas/GoogleClientResult"
+            - $ref: "#/components/schemas/GoogleAuthResult"
+            - $ref: "#/components/schemas/GoogleLogoutResult"
+            - $ref: "#/components/schemas/GoogleMeetRecordsResult"
+            - $ref: "#/components/schemas/GoogleMeetTranscriptResult"
+            - $ref: "#/components/schemas/GoogleCalendarEventsResult"
+            - $ref: "#/components/schemas/GoogleDriveFilesResult"
+            - $ref: "#/components/schemas/GoogleDriveFileResult"
+            - $ref: "#/components/schemas/GoogleGmailThreadsResult"
+            - $ref: "#/components/schemas/GoogleGmailThreadResult"
             - $ref: "#/components/schemas/AgentsStatusResult"
             - $ref: "#/components/schemas/OverviewRunResult"
             - $ref: "#/components/schemas/OverviewRunsResult"
@@ -1695,64 +1758,6 @@ components:
         error: {type: string}
         started_at: {type: string, format: date-time}
         ended_at: {type: string, format: date-time}
-    FeedAction:
-      type: object
-      description: >
-        One proposed action. options holds 1 to 4 choices; option numbers
-        are 0-based on the wire. trace is the timeline serve built.
-      properties:
-        id: {type: integer, format: int64}
-        batch_id: {type: integer, format: int64}
-        kind: {type: string}
-        rationale: {type: string}
-        priority: {type: string, enum: [high, normal, low]}
-        answers: {type: array, items: {type: integer, format: int64}}
-        options:
-          type: array
-          items:
-            type: object
-            properties:
-              label: {type: string}
-              kind: {type: string}
-              params: {type: object}
-              why: {type: string}
-        trace:
-          type: array
-          items:
-            type: object
-            properties:
-              kind: {type: string, enum: [event, context, memory, decision, batch]}
-              ref: {type: string}
-              at: {type: string, format: date-time}
-              role: {type: string, enum: [answers, cause, context]}
-              excerpt: {type: string}
-              url: {type: string}
-        state: {type: string, enum: [proposed, approved, running, done, failed, dismissed, expired, snoozed]}
-        chosen: {type: integer}
-        chosen_params: {type: object}
-        result: {type: string}
-        decided_by: {type: string}
-        dismissal:
-          type: object
-          properties:
-            reason: {type: string}
-            note: {type: string}
-            until: {type: string, format: date-time}
-        created_at: {type: string, format: date-time}
-        decided_at: {type: string, format: date-time}
-        expires_at: {type: string, format: date-time}
-    FeedActionsResult:
-      type: object
-      description: feed.actions {state?, id?, limit?}; high priority first, then newest.
-      required: [type, actions]
-      properties:
-        type:
-          type: string
-          const: feed_actions
-        actions:
-          type: array
-          items:
-            $ref: "#/components/schemas/FeedAction"
     FeedBatchesResult:
       type: object
       description: >
@@ -1773,24 +1778,14 @@ components:
                 properties:
                   actions:
                     type: integer
-                    description: Actions the batch produced.
+                    deprecated: true
+                    description: Always absent; actions were removed in intel-feed P8.
         next_before: {type: integer, format: int64}
-    FeedActionResult:
-      type: object
-      description: feed.act approve and dismiss (piece P8).
-      required: [type, action]
-      properties:
-        type:
-          type: string
-          const: feed_action
-        action:
-          $ref: "#/components/schemas/FeedAction"
     FeedEventsResult:
       type: object
       description: >
         feed.events {batch?, ids?, digest?, limit?}. Negative ids are channel
-        digests. With digest true: the newest batches' events no action
-        answered, and every event of a batch that failed twice; the agent's
+        digests. With digest true: the events of the newest batches, and every event of a batch that failed twice; the agent's
         digest line, when it wrote one, is the title.
       required: [type, events]
       properties:
@@ -1818,31 +1813,210 @@ components:
               own: {type: boolean}
               enrichment: {type: string}
               channel: {type: string}
-    FeedMemoryResult:
+    FeedEntity:
       type: object
-      description: feed.memory, and feed.act forget_memory and unmute.
-      required: [type, bullets, mutes]
       properties:
-        type:
+        kind: {type: string, description: "issue, pr, repo, stack, alarm, meeting, …"}
+        value: {type: string}
+    FeedEvent:
+      type: object
+      description: One feed event. title and body are untrusted text from other systems.
+      properties:
+        id: {type: integer, format: int64}
+        source: {type: string, description: The subscription kind.}
+        sub: {type: string, description: The subscription id, <kind>/<name>.}
+        account: {type: string}
+        external_id: {type: string}
+        at: {type: string, format: date-time}
+        actor: {type: string}
+        actor_name: {type: string}
+        kind: {type: string}
+        title: {type: string}
+        body: {type: string}
+        url: {type: string}
+        thread_key: {type: string}
+        class: {type: string}
+        urgent: {type: boolean}
+        entities:
+          type: array
+          items: {$ref: "#/components/schemas/FeedEntity"}
+    FeedInsight:
+      type: object
+      description: A condensed insight; text is untrusted model output, render it as plain text.
+      properties:
+        id: {type: integer, format: int64}
+        topic: {type: string, description: "<entity kind>:<value>, or daily:<group>:<YYYY-MM-DD>"}
+        kind: {type: string, enum: [topic, daily]}
+        group: {type: string}
+        version: {type: integer}
+        text: {type: string}
+        event_ids: {type: array, items: {type: integer, format: int64}}
+        at: {type: string, format: date-time}
+        batch_id: {type: integer, format: int64}
+    FeedSearchResult:
+      type: object
+      description: >
+        feed.search {q?, kinds?, subs?, accounts?, entity? ("kind:value"),
+        since?, until?, before_id?, limit?}. Newest first; limit defaults to
+        50, at most 200. Each term of q is quoted; a trailing * is a prefix.
+        Pass next_before_id as before_id for the next page while more is true.
+      required: [type, events, more]
+      properties:
+        type: {type: string, const: feed_search}
+        events:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/FeedEvent"
+              - type: object
+                properties:
+                  snippet: {type: string, description: "At most 300 bytes, matches in [ ]."}
+        more: {type: boolean}
+        next_before_id: {type: integer, format: int64}
+    FeedEventResult:
+      type: object
+      description: >
+        feed.event {id, doc_offset?}. document is a 64 KiB page of the
+        event's document (null when it has none); insights holds the newest
+        version per entity of the event; related at most 10 other events
+        that share an entity.
+      required: [type, event, insights, related]
+      properties:
+        type: {type: string, const: feed_event}
+        event: {$ref: "#/components/schemas/FeedEvent"}
+        document:
+          type: [object, "null"]
+          properties:
+            event_id: {type: integer, format: int64}
+            mime: {type: string}
+            bytes: {type: integer}
+            truncated: {type: boolean}
+            offset: {type: integer}
+            text: {type: string}
+            eof: {type: boolean}
+        insights:
+          type: array
+          items: {$ref: "#/components/schemas/FeedInsight"}
+        related:
+          type: array
+          items: {$ref: "#/components/schemas/FeedEvent"}
+    FeedInsightsResult:
+      type: object
+      description: >
+        feed.insights {topic?, topics?, kind? (topic|daily), group?, day?
+        (YYYY-MM-DD), q?, versions?, limit?}. Newest first; without versions
+        only the newest version of each topic.
+      required: [type, insights]
+      properties:
+        type: {type: string, const: feed_insights}
+        insights:
+          type: array
+          items: {$ref: "#/components/schemas/FeedInsight"}
+    FeedIntelResult:
+      type: object
+      description: >
+        feed.intel {session}: the session's .aiman_intel.md (events of the
+        last 14 days on its issue, PR and repositories, at most 20) and the
+        row count.
+      required: [type, markdown, count]
+      properties:
+        type: {type: string, const: feed_intel}
+        markdown: {type: string}
+        count: {type: integer}
+    FeedRequest:
+      type: object
+      properties:
+        id: {type: string, description: 16 hex characters.}
+        sub: {type: string}
+        op: {type: string, enum: [test, backfill, purge, dryrun]}
+        state: {type: string, enum: [queued, running, done, failed]}
+        result: {type: object, description: "test {checks}, backfill and purge {events}, dryrun {counts}."}
+        error: {type: string}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time}
+    FeedSubscription:
+      type: object
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        name: {type: string}
+        account: {type: string}
+        enabled: {type: boolean}
+        paused_until: {type: string, format: date-time}
+        interval: {type: string}
+        retention: {type: string, description: Empty is feed.retention.}
+        condense: {type: boolean}
+        push: {type: boolean}
+        scope: {type: object}
+        state:
           type: string
-          const: feed_memory
-        bullets:
+          description: off, paused, waiting (not polled yet), needs_auth, needs_permission, testing, backfilling, failing or active.
+        detail: {type: string}
+        health:
+          type: object
+          properties:
+            last_poll: {type: string, format: date-time}
+            last_ok: {type: string, format: date-time}
+            error: {type: string}
+            calls: {type: integer}
+            fails: {type: integer}
+        events_7d: {type: integer}
+        last_event: {type: string, format: date-time}
+        requests:
+          type: array
+          items: {$ref: "#/components/schemas/FeedRequest"}
+    FeedSourcesResult:
+      type: object
+      description: feed.sources {}; every subscription and the accounts it may name.
+      required: [type, subscriptions, accounts]
+      properties:
+        type: {type: string, const: feed_sources}
+        subscriptions:
+          type: array
+          items: {$ref: "#/components/schemas/FeedSubscription"}
+        accounts:
           type: array
           items:
             type: object
             properties:
-              id: {type: string}
-              text: {type: string}
-              at: {type: string, format: date-time}
-        mutes:
-          type: array
-          items:
-            type: object
-            properties:
-              scope: {type: string, enum: [thread, sender, channel]}
-              key: {type: string}
-              until: {type: string, format: date-time}
-              action_id: {type: integer, format: int64}
+              kind: {type: string, description: A subscription kind, or aws for every aws_* kind.}
+              name: {type: string}
+              subscribed: {type: boolean}
+              detail: {type: string}
+    FeedSourcesChangedResult:
+      type: object
+      description: >
+        feed.source_add {kind, name?, account, scope?} and feed.source_remove
+        {id}; operator only (a device needs allow_destructive). kind aws adds
+        aws_stacks, aws_alarms, aws_logs and aws_trail. requests are the
+        queued request ids: a test per added id, or the purge of a removed one.
+      required: [type, ids, requests]
+      properties:
+        type: {type: string, const: feed_sources_changed}
+        ids: {type: array, items: {type: string}}
+        requests: {type: array, items: {type: string}}
+    FeedSourceResult:
+      type: object
+      description: >
+        feed.source_set {id, enabled?, paused_until?, interval?, retention?,
+        condense?, push?, scope?}. A call with only id and paused_until (the
+        zero time resumes) is a plain device call; any other field needs
+        allow_destructive.
+      required: [type, subscription]
+      properties:
+        type: {type: string, const: feed_source}
+        subscription: {$ref: "#/components/schemas/FeedSubscription"}
+    FeedRequestResult:
+      type: object
+      description: >
+        feed.source_test {id, wait?}, feed.source_backfill {id, days (1..30)},
+        feed.source_purge {id, before? (RFC 3339)} and feed.source_dryrun {id,
+        hours? (1..72, default 24), wait?}; operator only. wait holds the call
+        up to 20 s for the request to end.
+      required: [type, request]
+      properties:
+        type: {type: string, const: feed_request}
+        request: {$ref: "#/components/schemas/FeedRequest"}
     OverviewRunsResult:
       type: object
       description: overview.list, the kept runs newest first (at most 20 finished).
@@ -3371,6 +3545,285 @@ components:
           type: array
           items:
             type: string
+    GoogleStatusResult:
+      type: object
+      description: >
+        google.status {} (any caller, device read). serve holds the Google
+        login on the host; tokens never appear here. login is present when a
+        google.auth_start ran in the last 10 minutes.
+      required: [type, client, logged_in]
+      properties:
+        type:
+          type: string
+          const: google_status
+        client:
+          type: boolean
+        logged_in:
+          type: boolean
+        email:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [meet, calendar, drive, gmail]
+        expires_at:
+          type: string
+          format: date-time
+        login:
+          type: object
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum: [pending, done, failed, expired]
+            error:
+              type: string
+            expires_at:
+              type: string
+              format: date-time
+    GoogleClientResult:
+      type: object
+      description: >
+        google.client_set {client}: stores the OAuth client on the host.
+        Operator only (needs_operator for a session); off the device
+        allowlist because it carries the client secret.
+      required: [type, client_id]
+      properties:
+        type:
+          type: string
+          const: google_client
+        client_id:
+          type: string
+    GoogleAuthResult:
+      type: object
+      description: >
+        google.auth_start {scopes?}: starts a login on the host and answers
+        the consent URL. A pending login answers its own URL. Operator only;
+        needs allow_destructive on a device token. No client is
+        google_unconfigured; an unknown scope is invalid_params.
+      required: [type, url, expires_at]
+      properties:
+        type:
+          type: string
+          const: google_auth
+        url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    GoogleLogoutResult:
+      type: object
+      description: >
+        google.logout {}: deletes the host's Google login and keeps the
+        client. Operator only; needs allow_destructive on a device token.
+      required: [type]
+      properties:
+        type:
+          type: string
+          const: google_logout
+    GoogleMeetRecordsResult:
+      type: object
+      description: >
+        google.meet_list {since?, page?, limit?} (limit at most 100). Device
+        read. Errors: google_unconfigured, google_scope (data.scope),
+        google_api (data.status).
+      required: [type, records]
+      properties:
+        type:
+          type: string
+          const: google_meet_records
+        records:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              space:
+                type: string
+              meeting_code:
+                type: string
+              start:
+                type: string
+                format: date-time
+              end:
+                type: string
+                format: date-time
+        next:
+          type: string
+    GoogleMeetTranscriptResult:
+      type: object
+      description: >
+        google.meet_transcript {record, page?}. Device read. Text passes
+        redaction; truncated when the answer reached 256 KiB.
+      required: [type, record, entries]
+      properties:
+        type:
+          type: string
+          const: google_meet_transcript
+        record:
+          type: string
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              start:
+                type: string
+                format: date-time
+              speaker:
+                type: string
+              text:
+                type: string
+        next:
+          type: string
+        truncated:
+          type: boolean
+    GoogleCalendarEventsResult:
+      type: object
+      description: google.calendar_list {from?, to?, q?, page?}. Device read.
+      required: [type, events]
+      properties:
+        type:
+          type: string
+          const: google_calendar_events
+        events:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              start:
+                type: string
+                format: date-time
+              end:
+                type: string
+                format: date-time
+              attendees:
+                type: array
+                items:
+                  type: string
+              meeting_code:
+                type: string
+              link:
+                type: string
+        next:
+          type: string
+    GoogleDriveFilesResult:
+      type: object
+      description: >
+        google.drive_search {q, page?}. Off the device allowlist: Drive reads
+        can expose any document.
+      required: [type, files]
+      properties:
+        type:
+          type: string
+          const: google_drive_files
+        files:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              mime:
+                type: string
+              modified:
+                type: string
+                format: date-time
+              link:
+                type: string
+        next:
+          type: string
+    GoogleDriveFileResult:
+      type: object
+      description: >
+        google.drive_read {id, offset?, limit?} (limit at most 262144): one
+        page of the file's text. Off the device allowlist.
+      required: [type, id, offset, data, eof]
+      properties:
+        type:
+          type: string
+          const: google_drive_file
+        id:
+          type: string
+        name:
+          type: string
+        mime:
+          type: string
+        offset:
+          type: integer
+          format: int64
+        data:
+          type: string
+        eof:
+          type: boolean
+    GoogleGmailThreadsResult:
+      type: object
+      description: >
+        google.gmail_search {q, page?}. Off the device allowlist: Gmail reads
+        can expose any mail.
+      required: [type, threads]
+      properties:
+        type:
+          type: string
+          const: google_gmail_threads
+        threads:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              subject:
+                type: string
+              from:
+                type: string
+              date:
+                type: string
+                format: date-time
+              snippet:
+                type: string
+        next:
+          type: string
+    GoogleGmailThreadResult:
+      type: object
+      description: >
+        google.gmail_thread {id}: the thread's messages as text; truncated
+        when the answer reached 1 MiB. Off the device allowlist.
+      required: [type, id, messages]
+      properties:
+        type:
+          type: string
+          const: google_gmail_thread
+        id:
+          type: string
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              from:
+                type: string
+              to:
+                type: string
+              date:
+                type: string
+                format: date-time
+              subject:
+                type: string
+              text:
+                type: string
+        truncated:
+          type: boolean
     ArtifactDefaultsResult:
       type: object
       description: >
@@ -5101,10 +5554,12 @@ components:
             overview is published when an overview run or one of its steps
             changes, with id the run, status its state and step the step
             that changed (a signal to read overview.get again); feed is
-            published when a feed batch or action is added or changes state,
-            with batch or action the id and state its new state (state
-            memory after a memory bullet or mute was removed), a signal to
-            read feed.actions again;             harness_share is published
+            published when a feed batch is added or changes state,
+            with batch the id and state its new state (a signal to
+            read feed.batches again), with state insights and batch when
+            a batch wrote insights (read feed.insights again), and with
+            state sources when the subscriptions change (read
+            feed.sources again); harness_share is published
             when a harness share becomes live or ends, with id the share
             and state live or ended; local_models is published when the host
             local-models store changes, with rev the new revision (the
@@ -5179,10 +5634,6 @@ components:
         subagent:
           type: string
           description: On transcript, the sub-agent whose file moved; absent for the parent.
-        action:
-          type: integer
-          format: int64
-          description: On feed, the action that was added or changed.
         batch:
           type: integer
           format: int64
@@ -5292,13 +5743,11 @@ components:
       properties:
         session:
           type: string
-          description: Empty for a feed_action, aws_expiring or local_model_found push.
+          description: Empty for an aws_expiring or local_model_found push.
         host:
           type: string
         url:
           type: string
           description: >-
-            Deep link `aimanphone://h/<host>/s/<session>`; for kind
-            feed_action, whose session is empty, `aimanphone://h/<host>/feed`
-            (the Feed tab).
+            Deep link `aimanphone://h/<host>/s/<session>`.
 

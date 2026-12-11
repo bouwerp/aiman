@@ -130,6 +130,8 @@ func (m *Model) drainPending() tea.Cmd {
 				cmd = m.fetchCIStatusCmdClass(s, fetchBackground)
 			case "usage.get":
 				cmd = m.maybeFetchUsageClass(s, true, fetchBackground)
+			case "feed.intel":
+				cmd = m.feedIntelFetch(s, fetchBackground)
 			}
 		}
 		if cmd != nil {

@@ -78,6 +78,7 @@ func EnsureOnHostWith(home string, opts Options) ([]InstallResult, error) {
 	record(ensureOptionalScript(ciGatePath(home), ciGateScript, opts.CIGate))
 	record(ensureOptionalScript(steerHookPath(home), steerHookScript, opts.SteerHooks))
 	record(ensureHookScript(slackGuardPath(home), slackGuardScript))
+	record(ensureHookScript(googleGuardPath(home), googleGuardScript))
 	record(ensureHookScript(artifactGuardPath(home), artifactGuardScript))
 	record(ensureHookScript(secretGuardPath(home), secretGuardScript))
 	record(ensureDeepcodeLauncher(home))
@@ -153,6 +154,7 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		gate := togglePreToolUseHook(root, gatePath(home), GateMarker, opts.BeforePR)
 		ciGate := togglePreToolUseHook(root, ciGatePath(home), CIGateMarker, opts.CIGate)
 		slack := upsertMatchedPreToolUseHook(root, slackGuardMatcher, slackGuardPath(home), SlackGuardMarker)
+		google := upsertMatchedPreToolUseHook(root, googleGuardMatcher, googleGuardPath(home), GoogleGuardMarker)
 		artifacts := upsertMatchedPreToolUseHook(root, artifactGuardMatcher, artifactGuardPath(home), ArtifactGuardMarker)
 		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
 		steer := toggleSteerHook(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
@@ -160,7 +162,7 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		if editStatusLine != nil {
 			status, statusErr = editStatusLine(home, root)
 		}
-		return identity || compact || turns || todos || gate || ciGate || slack || artifacts || secrets || steer || status
+		return identity || compact || turns || todos || gate || ciGate || slack || google || artifacts || secrets || steer || status
 	})
 	// On any error settings may still point at the script, so it stays.
 	if !wrapStatusLine && err == nil && statusErr == nil {

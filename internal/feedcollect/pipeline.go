@@ -1,10 +1,12 @@
 package feedcollect
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/feedsources"
 	"github.com/bouwerp/aiman/internal/redact"
 )
 
@@ -18,10 +20,12 @@ const (
 )
 
 // finish is the last pipeline step every event passes before it is stored,
-// whichever source made it: the source name is set and every free text field
-// is redacted and cut.
-func finish(ev domain.FeedEvent, source domain.FeedSource) domain.FeedEvent {
-	ev.Source = source
+// whichever source made it: the kind, subscription id and account are the
+// subscription's, and every free text field is redacted and cut.
+func finish(ev domain.FeedEvent, sub feedsources.Subscription) domain.FeedEvent {
+	ev.Source = sub.Kind
+	ev.Sub = sub.ID
+	ev.Account = sub.Account
 	ev.Title = cut(oneLine(redactText(ev.Title)), maxTitleBytes)
 	ev.Body = cut(redactText(ev.Body), MaxBodyBytes)
 	ev.Enrichment = cut(redactText(ev.Enrichment), MaxEnrichmentBytes)
@@ -54,38 +58,19 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// muted reports whether a live mute covers the event's thread or sender.
-// Channel mutes are the Slack source's, which skips those channels itself.
-func muted(ev domain.FeedEvent, mutes []domain.FeedMute) bool {
-	for _, m := range mutes {
-		switch m.Scope {
-		case "thread":
-			if m.Key == ev.ThreadKey {
-				return true
-			}
-		case "sender":
-			if ev.Actor != "" && m.Key == ev.Actor {
-				return true
-			}
-		case "channel":
-			if ev.Channel != "" && m.Key == ev.Channel {
-				return true
-			}
+// mergeEntities adds extra to the event's entities, skipping duplicates.
+func mergeEntities(ev domain.FeedEvent, extra []domain.FeedEntity) domain.FeedEvent {
+	if len(extra) == 0 {
+		return ev
+	}
+	seen := make(map[domain.FeedEntity]bool, len(ev.Entities)+len(extra))
+	out := make([]domain.FeedEntity, 0, len(ev.Entities)+len(extra))
+	for _, e := range append(slices.Clone(ev.Entities), extra...) {
+		if !seen[e] {
+			seen[e] = true
+			out = append(out, e)
 		}
 	}
-	return false
-}
-
-// unmuted drops the events a live mute covers.
-func unmuted(evs []domain.FeedEvent, mutes []domain.FeedMute) []domain.FeedEvent {
-	if len(mutes) == 0 {
-		return evs
-	}
-	out := evs[:0]
-	for _, ev := range evs {
-		if !muted(ev, mutes) {
-			out = append(out, ev)
-		}
-	}
-	return out
+	ev.Entities = out
+	return ev
 }

@@ -5,76 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/bouwerp/aiman/internal/domain"
 )
 
 // Reply is the agent's answer to one batch: the last JSON object it printed.
+// Keys of the removed actions, memory and digest lines are ignored.
 type Reply struct {
-	Actions   []ReplyAction `json:"actions"`
-	Digest    []DigestLine  `json:"digest"`
-	MemoryOps []MemoryOp    `json:"memory_ops"`
-	Summary   string        `json:"summary"`
+	Topics  []TopicUpdate `json:"topics"`
+	Daily   []DailyUpdate `json:"daily"`
+	Summary string        `json:"summary"`
 }
 
-// ReplyAction is one proposed action as the agent wrote it.
-type ReplyAction struct {
-	Kind      domain.FeedActionKind `json:"kind"`
-	Priority  domain.FeedPriority   `json:"priority"`
-	Rationale string                `json:"rationale"`
-	Answers   []int64               `json:"answers"`
-	Cites     Cites                 `json:"cites"`
-	Options   []domain.FeedOption   `json:"options"`
+// TopicUpdate is the full current state of one entity's topic; it becomes
+// that topic's next insight version.
+type TopicUpdate struct {
+	Topic  string  `json:"topic"`
+	Text   string  `json:"text"`
+	Events []int64 `json:"events"`
+	Group  string  `json:"group,omitempty"`
 }
 
-// Cites are the ids an action names beside the events it answers.
-type Cites struct {
-	Events    []int64  `json:"events"`
-	Memory    []string `json:"memory"`
-	Decisions []int64  `json:"decisions"`
-}
-
-// DigestLine is the agent's one line for an event it did not act on.
-type DigestLine struct {
-	Event int64  `json:"event"`
-	Line  string `json:"line"`
-}
-
-// MemoryOp adds or removes one memory bullet.
-type MemoryOp struct {
-	Op   string `json:"op"`
-	Text string `json:"text,omitempty"`
-	ID   string `json:"id,omitempty"`
+// DailyUpdate is today's line for one group; "" is all groups.
+type DailyUpdate struct {
+	Group  string  `json:"group"`
+	Text   string  `json:"text"`
+	Events []int64 `json:"events"`
 }
 
 // ParseReply reads the last JSON object in stdout. It fails only when stdout
-// holds no JSON object or that object does not have the reply's shape. An
-// action that does not decode, or has 0 or more than MaxOptions options, is
-// dropped and the rest of the reply stands.
+// holds no JSON object or that object does not have the reply's shape.
 func ParseReply(stdout string) (Reply, error) {
 	raw := lastObject(stdout)
 	if raw == nil {
 		return Reply{}, errors.New("the reply holds no JSON object")
 	}
-	var top struct {
-		Actions   []json.RawMessage `json:"actions"`
-		Digest    []DigestLine      `json:"digest"`
-		MemoryOps []MemoryOp        `json:"memory_ops"`
-		Summary   string            `json:"summary"`
-	}
-	if err := json.Unmarshal(raw, &top); err != nil {
+	var r Reply
+	if err := json.Unmarshal(raw, &r); err != nil {
 		return Reply{}, fmt.Errorf("the reply does not parse: %w", err)
-	}
-	r := Reply{Digest: top.Digest, MemoryOps: top.MemoryOps, Summary: top.Summary}
-	for _, a := range top.Actions {
-		var act ReplyAction
-		if err := json.Unmarshal(a, &act); err != nil {
-			continue
-		}
-		if len(act.Options) == 0 || len(act.Options) > MaxOptions {
-			continue
-		}
-		r.Actions = append(r.Actions, act)
 	}
 	return r, nil
 }

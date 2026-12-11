@@ -396,9 +396,6 @@ func stylePromptMarker(marker string) string {
 
 func (m *Model) hintLine(width int) string {
 	text := hintFor(m.focus)
-	if m.focus == focusFeed {
-		text = m.feedHint()
-	}
 	if m.focus == focusList {
 		if it, ok := m.selectedSessionItem(); ok && offerVerify(it.session, m.gitStatus, reviewerRunning(it.session.ID, m.allSessions)) {
 			text = "V verify · " + text
@@ -416,6 +413,8 @@ func hintFor(focus a1Focus) string {
 	switch focus {
 	case focusPrompt:
 		return "enter send · esc back"
+	case focusFeed:
+		return "j/k move · enter open the topic · esc back"
 	case focusTodos:
 		return "a add · e edit · space done · s start · d drop · x delete · J/K move · v expand · esc back"
 	default:

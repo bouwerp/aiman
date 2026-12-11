@@ -13,6 +13,7 @@ import (
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/feedcollect"
+	"github.com/bouwerp/aiman/internal/feedsources"
 )
 
 // Acceptance tests for the aiman and GitHub sources (P3a).
@@ -158,6 +159,9 @@ func ledgerRow(rowid int64, session, kind string) fakeLedgerRow {
 
 // newServe is a host with root session P, its child C and a hidden consult H,
 // and history that predates the collector.
+// aimanSub is the subscription the aiman source tests poll for.
+var aimanSub = feedsources.Subscription{ID: "aiman/local", Kind: domain.FeedKindAiman, Name: "local", Account: "local", Enabled: true}
+
 func newServe() *fakeServe {
 	return &fakeServe{
 		sessions: []fakeSession{{ID: "P", Name: "parent"}, {ID: "C", Name: "child", ParentID: "P"}, {ID: "H", Name: "consult-1", Role: "consult"}},
@@ -166,9 +170,9 @@ func newServe() *fakeServe {
 	}
 }
 
-func aimanPoll(t *testing.T, src feedcollect.Source, cursors map[string]string, mutes []domain.FeedMute) ([]domain.FeedEvent, map[string]string) {
+func aimanPoll(t *testing.T, src feedcollect.Source, cursors map[string]string) ([]domain.FeedEvent, map[string]string) {
 	t.Helper()
-	evs, next, err := src.Poll(context.Background(), cursors, mutes)
+	evs, next, err := src.Poll(context.Background(), cursors)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,11 +190,11 @@ func externalIDs(evs []domain.FeedEvent) []string {
 
 func TestAimanSourceFirstStartReadsFromTail(t *testing.T) {
 	serve := newServe()
-	src := feedcollect.NewAimanSource(serve.rpc, true)
-	if src.Name() != "aiman" {
-		t.Fatalf("name = %q", src.Name())
+	src := feedcollect.NewAimanSource(aimanSub, serve.rpc, true)
+	if src.Sub().Kind != domain.FeedKindAiman {
+		t.Fatalf("kind = %q", src.Sub().Kind)
 	}
-	evs, cur := aimanPoll(t, src, map[string]string{}, nil)
+	evs, cur := aimanPoll(t, src, map[string]string{})
 	if len(evs) != 0 {
 		t.Fatalf("first start replayed history: %+v", evs)
 	}
@@ -198,7 +202,7 @@ func TestAimanSourceFirstStartReadsFromTail(t *testing.T) {
 		t.Fatal("first start set no cursors")
 	}
 	// Nothing new: the next poll asks after the tail and finds nothing.
-	evs, _ = aimanPoll(t, src, cur, nil)
+	evs, _ = aimanPoll(t, src, cur)
 	if len(evs) != 0 {
 		t.Fatalf("second poll replayed history: %+v", evs)
 	}
@@ -216,8 +220,8 @@ func TestAimanSourceFirstStartReadsFromTail(t *testing.T) {
 
 func TestAimanSourceKindsRootsAndCursors(t *testing.T) {
 	serve := newServe()
-	src := feedcollect.NewAimanSource(serve.rpc, true)
-	_, cur := aimanPoll(t, src, map[string]string{}, nil)
+	src := feedcollect.NewAimanSource(aimanSub, serve.rpc, true)
+	_, cur := aimanPoll(t, src, map[string]string{})
 
 	serve.notifs = append(serve.notifs,
 		notif(11, "C", "waiting_input"), // child: dropped
@@ -239,7 +243,7 @@ func TestAimanSourceKindsRootsAndCursors(t *testing.T) {
 		ledgerRow(107, "P", "review.posted"),
 		ledgerRow(108, "P", "harness.verdict"),
 	)
-	evs, cur2 := aimanPoll(t, src, cur, nil)
+	evs, cur2 := aimanPoll(t, src, cur)
 	want := []string{"ledger:101", "ledger:104", "ledger:105", "ledger:106", "ledger:107", "ledger:108",
 		"notify:12", "notify:14", "notify:16", "notify:17", "notify:18"}
 	if got := externalIDs(evs); !slices.Equal(got, want) {
@@ -255,7 +259,7 @@ func TestAimanSourceKindsRootsAndCursors(t *testing.T) {
 	}
 
 	// The cursors moved to notify seq 18 and ledger rowid 108.
-	aimanPoll(t, src, cur2, nil)
+	aimanPoll(t, src, cur2)
 	ns := serve.paramsOf("notify.since")
 	ls := serve.paramsOf("session.events_since")
 	if num(ns[len(ns)-1]["after"]) != 18 || num(ls[len(ls)-1]["after_rowid"]) != 108 {
@@ -265,10 +269,10 @@ func TestAimanSourceKindsRootsAndCursors(t *testing.T) {
 
 func TestAimanSourceAllSessionsWhenNotRootOnly(t *testing.T) {
 	serve := newServe()
-	src := feedcollect.NewAimanSource(serve.rpc, false)
-	_, cur := aimanPoll(t, src, map[string]string{}, nil)
+	src := feedcollect.NewAimanSource(aimanSub, serve.rpc, false)
+	_, cur := aimanPoll(t, src, map[string]string{})
 	serve.notifs = append(serve.notifs, notif(11, "C", "waiting_input"))
-	evs, _ := aimanPoll(t, src, cur, nil)
+	evs, _ := aimanPoll(t, src, cur)
 	if got := externalIDs(evs); !slices.Equal(got, []string{"notify:11"}) {
 		t.Fatalf("events = %v, want the child's notification", got)
 	}
@@ -276,24 +280,11 @@ func TestAimanSourceAllSessionsWhenNotRootOnly(t *testing.T) {
 
 func TestAimanSourceServeDownFails(t *testing.T) {
 	serve := newServe()
-	src := feedcollect.NewAimanSource(serve.rpc, true)
-	_, cur := aimanPoll(t, src, map[string]string{}, nil)
+	src := feedcollect.NewAimanSource(aimanSub, serve.rpc, true)
+	_, cur := aimanPoll(t, src, map[string]string{})
 	serve.down = true
-	if _, _, err := src.Poll(context.Background(), cur, nil); err == nil {
+	if _, _, err := src.Poll(context.Background(), cur); err == nil {
 		t.Fatal("Poll with serve down succeeded, so the collector would move the cursors")
-	}
-}
-
-func TestAimanSourceRespectsThreadMute(t *testing.T) {
-	serve := newServe()
-	serve.sessions = append(serve.sessions, fakeSession{ID: "Q", Name: "other"})
-	src := feedcollect.NewAimanSource(serve.rpc, true)
-	_, cur := aimanPoll(t, src, map[string]string{}, nil)
-	serve.notifs = append(serve.notifs, notif(11, "P", "ended"), notif(12, "Q", "ended"))
-	mutes := []domain.FeedMute{{Scope: "thread", Key: "aiman:P", Until: collectT0.Add(time.Hour)}}
-	evs, _ := aimanPoll(t, src, cur, mutes)
-	if got := externalIDs(evs); !slices.Equal(got, []string{"notify:12"}) {
-		t.Fatalf("events = %v, want only Q's", got)
 	}
 }
 
@@ -370,11 +361,11 @@ func TestGitHubSourceThreadsAndUrgency(t *testing.T) {
 		ghNotification("903", "comment", "PullRequest", "https://api.github.com/repos/acme/widgets/pulls/43", "2026-11-20T09:02:00Z"),
 		ghNotification("904", "assign", "Release", "", "2026-11-20T09:03:00Z"),
 	)}
-	src := feedcollect.NewGitHubSource(gh.run)
-	if src.Name() != "github" {
-		t.Fatalf("name = %q", src.Name())
+	src := feedcollect.NewGitHubSource(ghSub, gh.run)
+	if src.Sub().Kind != domain.FeedKindGitHub {
+		t.Fatalf("kind = %q", src.Sub().Kind)
 	}
-	evs, cur, err := src.Poll(context.Background(), map[string]string{}, nil)
+	evs, cur, err := src.Poll(context.Background(), map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,16 +409,16 @@ func TestGitHubSourceThreadsAndUrgency(t *testing.T) {
 func TestGitHubSourceSinceAndETag(t *testing.T) {
 	gh := &fakeGH{etag: `W/"e1"`, body: ghBody(t,
 		ghNotification("901", "mention", "Issue", "https://api.github.com/repos/acme/widgets/issues/7", "2026-11-20T09:00:00Z"))}
-	src := feedcollect.NewGitHubSource(gh.run)
+	src := feedcollect.NewGitHubSource(ghSub, gh.run)
 	ctx := context.Background()
-	_, cur, err := src.Poll(ctx, map[string]string{}, nil)
+	_, cur, err := src.Poll(ctx, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Unchanged: the poll sends the ETag and since, gets 304, and returns
 	// nothing with the cursors it was given.
-	evs, cur2, err := src.Poll(ctx, cur, nil)
+	evs, cur2, err := src.Poll(ctx, cur)
 	if err != nil {
 		t.Fatalf("a 304 answer is not an error: %v", err)
 	}
@@ -450,14 +441,14 @@ func TestGitHubSourceSinceAndETag(t *testing.T) {
 	// Changed: a new ETag is answered and kept.
 	gh.etag = `W/"e2"`
 	gh.body = ghBody(t, ghNotification("905", "review_requested", "PullRequest", "https://api.github.com/repos/acme/widgets/pulls/50", "2026-11-20T10:00:00Z"))
-	evs, cur3, err := src.Poll(ctx, cur2, nil)
+	evs, cur3, err := src.Poll(ctx, cur2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := externalIDs(evs); !slices.Equal(got, []string{"905@2026-11-20T10:00:00Z"}) {
 		t.Fatalf("events = %v", got)
 	}
-	if _, _, err := src.Poll(ctx, cur3, nil); err != nil {
+	if _, _, err := src.Poll(ctx, cur3); err != nil {
 		t.Fatal(err)
 	}
 	if args := gh.lastArgs(); !strings.Contains(args, `If-None-Match: W/"e2"`) {
@@ -465,27 +456,11 @@ func TestGitHubSourceSinceAndETag(t *testing.T) {
 	}
 }
 
-func TestGitHubSourceRespectsThreadMute(t *testing.T) {
-	gh := &fakeGH{etag: `W/"e1"`, body: ghBody(t,
-		ghNotification("901", "mention", "PullRequest", "https://api.github.com/repos/acme/widgets/pulls/42", "2026-11-20T09:00:00Z"),
-		ghNotification("902", "mention", "PullRequest", "https://api.github.com/repos/acme/widgets/pulls/43", "2026-11-20T09:00:00Z"),
-	)}
-	src := feedcollect.NewGitHubSource(gh.run)
-	mutes := []domain.FeedMute{{Scope: "thread", Key: "gh:acme/widgets#42", Until: collectT0.Add(time.Hour)}}
-	evs, _, err := src.Poll(context.Background(), map[string]string{}, mutes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := externalIDs(evs); !slices.Equal(got, []string{"902@2026-11-20T09:00:00Z"}) {
-		t.Fatalf("events = %v, want the muted thread left out", got)
-	}
-}
-
 func TestGitHubSourceFailureIsAnError(t *testing.T) {
-	src := feedcollect.NewGitHubSource(func(context.Context, ...string) ([]byte, error) {
+	src := feedcollect.NewGitHubSource(ghSub, func(context.Context, ...string) ([]byte, error) {
 		return nil, errors.New("gh: HTTP 401: Bad credentials")
 	})
-	if _, _, err := src.Poll(context.Background(), map[string]string{}, nil); err == nil {
+	if _, _, err := src.Poll(context.Background(), map[string]string{}); err == nil {
 		t.Fatal("a failed gh call was not an error")
 	}
 }

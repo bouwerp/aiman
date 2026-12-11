@@ -16,6 +16,25 @@ const repoRoot = "../.."
 // serve updates.
 var holderContractTypes = []string{"Spec", "Meta", "Activity"}
 
+// p8Removed lists, by exact problem text, what intel-feed P8 removes on
+// purpose (docs/specs/intel-feed.md §8): the feed.act, feed.actions and
+// feed.memory methods, their schemas, the SessionEvent action field and
+// their allowlist rows. aiman-phone P10 ships before the release that
+// removes them. Each entry is matched whole; any other shrink still fails.
+var p8Removed = map[string]bool{
+	"schema FeedAction removed":                                   true,
+	"schema FeedActionResult removed":                             true,
+	"schema FeedActionsResult removed":                            true,
+	"schema FeedMemoryResult removed":                             true,
+	`method "feed.actions" removed (RpcRequest.method)`:           true,
+	`method "feed.memory" removed (RpcRequest.method)`:            true,
+	`method "feed.act" removed (RpcRequest.method)`:               true,
+	"SessionEvent: property action removed":                       true,
+	`allowlist: deviceReadMethods no longer holds "feed.actions"`: true,
+	`allowlist: deviceReadMethods no longer holds "feed.memory"`:  true,
+	`allowlist: deviceWriteMethods no longer holds "feed.act"`:    true,
+}
+
 // TestOpenAPICompatibleWithPreviousRelease holds serve to protocol 1's rule:
 // against the previous release tag, the OpenAPI contract, the gateway's
 // device allowlist and the holder file JSON names only gain.
@@ -49,7 +68,13 @@ func TestOpenAPICompatibleWithPreviousRelease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if problems := c.compare(old, cur); len(problems) > 0 {
+			var problems []string
+			for _, p := range c.compare(old, cur) {
+				if !p8Removed[p] {
+					problems = append(problems, p)
+				}
+			}
+			if len(problems) > 0 {
 				t.Fatalf("%s breaks clients of %s:\n%s", c.path, tag, strings.Join(problems, "\n"))
 			}
 		})

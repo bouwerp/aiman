@@ -494,6 +494,7 @@ func writeTaskFile(ctx context.Context, remote domain.RemoteExecutor, worktreePa
 		sb.WriteString(graphify.TaskFileLine)
 	}
 	sb.WriteString(SlackFirstLine)
+	sb.WriteString(GoogleFirstLine)
 	sb.WriteString(ArtifactsFirstLine)
 	sb.WriteString("- **No secrets or credentials in code.** Do not hardcode tokens, passwords, API keys, or other secrets.\n")
 	sb.WriteString("- **Preserve existing tests.** Do not delete, skip, or weaken existing tests to make your changes pass. If an existing test conflicts with the new behaviour, update it to reflect the correct new expectation and explain why.\n")
@@ -826,6 +827,10 @@ const ArtifactsFirstLine = "- **Web pages.** Publish every report, dashboard, di
 // failure goes to the operator. Claude's Slack MCP tools are also refused by
 // the slack-guard hook (agenthook).
 const SlackFirstLine = "- **Slack.** Use `aiman slack` (the aiman skill's Slack section) for every Slack read or write. Do not use any other Slack integration (a Slack MCP server, plugin or connector), even when your tools list one. If `aiman slack` is missing, not signed in, or fails, or answers `slack_writes_off`, stop and tell the operator the command and the error.\n"
+
+// GoogleFirstLine is the task file guardrail that routes every Google read
+// through aiman google instead of a Google or Gmail MCP integration.
+const GoogleFirstLine = "- **Google.** Use `aiman google` (the aiman skill's Google section) for every Google Meet, Calendar, Drive or Gmail read. Do not use any other Google integration (a Google or Gmail MCP server, plugin or connector), even when your tools list one. If `aiman google` is missing, not signed in, or fails, stop and tell the operator the command and the error.\n"
 
 // STE100Line is the task file rule that puts every human-facing text an agent
 // writes in ASD-STE100 Simplified Technical English. The skill's Writing style

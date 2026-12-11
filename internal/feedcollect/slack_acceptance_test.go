@@ -184,18 +184,18 @@ func newSlackEnvWith(t *testing.T, api *fakeSlack, src feedcollect.SlackAPI, per
 			return nil
 		},
 	})
-	if env.src.Name() != "slack" {
-		t.Fatalf("name = %q", env.src.Name())
+	if env.src.Sub().ID != "slack/main" {
+		t.Fatalf("subscription = %q", env.src.Sub().ID)
 	}
 	// The first poll lists every conversation; each starts at that time.
-	env.poll(t, nil)
+	env.poll(t)
 	api.takeCalls()
 	return env
 }
 
-func (e *slackEnv) poll(t *testing.T, mutes []domain.FeedMute) []domain.FeedEvent {
+func (e *slackEnv) poll(t *testing.T) []domain.FeedEvent {
 	t.Helper()
-	evs, next, err := e.src.Poll(context.Background(), maps.Clone(e.cursors), mutes)
+	evs, next, err := e.src.Poll(context.Background(), maps.Clone(e.cursors))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,9 +245,9 @@ func TestSlackClassifiesFiltersAndRedacts(t *testing.T) {
 	// Every conversation is due 16 minutes on; the next minute reads the
 	// replies the channel history announced.
 	env.at(16 * time.Minute)
-	evs := env.poll(t, nil)
+	evs := env.poll(t)
 	env.at(17 * time.Minute)
-	evs = append(evs, env.poll(t, nil)...)
+	evs = append(evs, env.poll(t)...)
 
 	cases := []struct {
 		ext, thread, class string
@@ -319,7 +319,7 @@ func TestSlackOrderInsideAMinute(t *testing.T) {
 	api.post("C2", msg("U3", slackTS(at, 4), "more news"))
 
 	env.at(16 * time.Minute)
-	env.poll(t, nil)
+	env.poll(t)
 	calls := api.takeCalls()
 	seen := map[int]int{}
 	for i, c := range calls {
@@ -342,7 +342,7 @@ func TestSlackDMListingEveryMinuteFullListingEveryTenMinutes(t *testing.T) {
 	full := func(c slackCall) bool { return slices.Contains(c.types, "public_channel") }
 	for minute := 1; minute <= 11; minute++ {
 		env.at(time.Duration(minute) * time.Minute)
-		env.poll(t, nil)
+		env.poll(t)
 		var lists []slackCall
 		for _, c := range api.takeCalls() {
 			if c.method == "list" {
@@ -373,10 +373,10 @@ func TestSlackNewConversationStartsWhenFirstListed(t *testing.T) {
 	api.mu.Unlock()
 	api.post("D2", msg("U2", slackTS(collectT0.Add(-time.Hour), 1), "old"))
 	env.at(time.Minute)
-	evs := env.poll(t, nil)
+	evs := env.poll(t)
 	api.post("D2", msg("U2", slackTS(collectT0.Add(90*time.Second), 1), "new"))
 	env.at(2 * time.Minute)
-	evs = append(evs, env.poll(t, nil)...)
+	evs = append(evs, env.poll(t)...)
 	if len(eventsFor(evs, "D2/"+slackTS(collectT0.Add(-time.Hour), 1))) != 0 {
 		t.Fatal("a new conversation replayed history from before it was listed")
 	}
@@ -405,7 +405,7 @@ func TestSlackRepliesOnlyForThreadsAndAtMostTenAMinute(t *testing.T) {
 		return out
 	}
 	env.at(time.Minute)
-	env.poll(t, nil)
+	env.poll(t)
 	first := replies()
 	if n := len(first); n == 0 || n > 10 {
 		t.Fatalf("replies in one minute = %d, want 1 to 10", n)
@@ -414,7 +414,7 @@ func TestSlackRepliesOnlyForThreadsAndAtMostTenAMinute(t *testing.T) {
 		t.Fatal("replies read for a message with no replies")
 	}
 	env.at(2 * time.Minute)
-	env.poll(t, nil)
+	env.poll(t)
 	second := replies()
 	for ts := range first {
 		if second[ts] != 0 {
@@ -447,7 +447,7 @@ func TestSlackBudgetCountsEveryCallIncluding429(t *testing.T) {
 	api.retry = 7 * time.Second
 
 	env.at(90 * time.Second)
-	env.poll(t, nil)
+	env.poll(t)
 	if n := len(historyCalls(api.takeCalls())); n == 0 || n > 3 {
 		t.Fatalf("history calls in the minute = %d, want 1 to 3 counting the 429", n)
 	}
@@ -457,12 +457,12 @@ func TestSlackBudgetCountsEveryCallIncluding429(t *testing.T) {
 
 	// The budget is per minute, not per poll.
 	env.at(110 * time.Second)
-	env.poll(t, nil)
+	env.poll(t)
 	if n := len(historyCalls(api.takeCalls())); n != 0 {
 		t.Fatalf("history calls later in the same minute = %d, want 0", n)
 	}
 	env.at(3 * time.Minute)
-	env.poll(t, nil)
+	env.poll(t)
 	if n := len(historyCalls(api.takeCalls())); n == 0 || n > 3 {
 		t.Fatalf("history calls in the next minute = %d, want 1 to 3", n)
 	}
@@ -478,7 +478,7 @@ func TestSlackDMsNeverWaitForChannels(t *testing.T) {
 	api.post("D1", msg("U2", slackTS(at, 2), "ping"))
 
 	env.at(16 * time.Minute)
-	evs := env.poll(t, nil)
+	evs := env.poll(t)
 	if got := historyCalls(api.takeCalls()); !slices.Equal(got, []string{"D1"}) {
 		t.Fatalf("history calls with a budget of 1 = %v, want only D1", got)
 	}
@@ -487,36 +487,27 @@ func TestSlackDMsNeverWaitForChannels(t *testing.T) {
 	}
 }
 
-func TestSlackMutesAndExclusions(t *testing.T) {
+func TestSlackExclusions(t *testing.T) {
 	api := newFakeSlack(channel("C1"), channel("C2"), channel("C3"))
-	env := newSlackEnv(t, api, 40, []string{"C2"}, nil)
+	env := newSlackEnv(t, api, 40, []string{"C2", "c3"}, nil)
 	at := collectT0.Add(time.Minute)
-	muted, open := slackTS(at, 1), slackTS(at, 2)
-	api.post("C1", slack.Message{Type: "message", User: "U3", TS: muted, Text: "muted thread", ReplyCount: 1})
-	api.reply("C1", muted, msg("U4", slackTS(at, 3), "muted reply"))
+	open := slackTS(at, 2)
 	api.post("C1", slack.Message{Type: "message", User: "U3", TS: open, Text: "open thread", ReplyCount: 1})
 	api.reply("C1", open, msg("U4", slackTS(at, 4), "open reply"))
 	api.post("C2", msg("U3", slackTS(at, 5), "excluded"))
-	api.post("C3", msg("U3", slackTS(at, 6), "muted channel"))
+	api.post("C3", msg("U3", slackTS(at, 6), "excluded by id in another case"))
 	api.mentions = []slack.SearchHit{{Kind: "message", Channel: "C2", TS: slackTS(at, 7), User: "U3", Text: "<@" + self + "> in an excluded channel"}}
-	mutes := []domain.FeedMute{
-		{Scope: "channel", Key: "C3", Until: collectT0.Add(time.Hour)},
-		{Scope: "thread", Key: "slack:C1/" + muted, Until: collectT0.Add(time.Hour)},
-	}
 
 	var evs []domain.FeedEvent
 	var calls []slackCall
 	for _, m := range []time.Duration{16, 17, 18} {
 		env.at(m * time.Minute)
-		evs = append(evs, env.poll(t, mutes)...)
+		evs = append(evs, env.poll(t)...)
 		calls = append(calls, api.takeCalls()...)
 	}
 	for _, c := range calls {
 		if (c.method == "history" || c.method == "replies") && (c.channel == "C2" || c.channel == "C3") {
 			t.Errorf("read %s of %s", c.method, c.channel)
-		}
-		if c.method == "replies" && c.ts == muted {
-			t.Errorf("read replies of the muted thread")
 		}
 	}
 	if !slices.ContainsFunc(calls, func(c slackCall) bool { return c.method == "replies" && c.ts == open }) {
@@ -524,10 +515,7 @@ func TestSlackMutesAndExclusions(t *testing.T) {
 	}
 	for _, ev := range evs {
 		if ev.Channel == "C2" || ev.Channel == "C3" || strings.HasPrefix(ev.ExternalID, "C2/") || strings.HasPrefix(ev.ExternalID, "C3/") {
-			t.Errorf("event from an excluded or muted channel: %+v", ev)
-		}
-		if ev.ThreadKey == "slack:C1/"+muted {
-			t.Errorf("event from the muted thread: %+v", ev)
+			t.Errorf("event from an excluded channel: %+v", ev)
 		}
 	}
 	if len(eventsFor(evs, "C1/"+slackTS(at, 4))) == 0 {
