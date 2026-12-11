@@ -1,4 +1,4 @@
-package eval
+package noteeval
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 func TestHostSourceListsEndedSessionsFromLedger(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	wd := filepath.Join(root, "app@feat-x")
-	fixture, err := os.ReadFile("../../transcript/testdata/claude/session.jsonl")
+	fixture, err := os.ReadFile("../transcript/testdata/claude/session.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

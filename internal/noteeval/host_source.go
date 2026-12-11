@@ -1,4 +1,4 @@
-package eval
+package noteeval
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -102,7 +103,7 @@ func (h hostSource) Sessions(ctx context.Context, since time.Time, repos []strin
 		if err != nil {
 			return nil, fmt.Errorf("memory eval: session %s: %w", r.s.ID, err)
 		}
-		r.s.Turns = turns
+		r.s.Turns, r.s.Gets = turns, GetsFrom(turns)
 		r.s.Task = readTask(r.wd)
 		out = append(out, r.s)
 	}
@@ -227,4 +228,20 @@ func taskSection(doc string) string {
 		return strings.TrimSpace(strings.Join(body, "\n"))
 	}
 	return ""
+}
+
+var contextGet = regexp.MustCompile(`aiman context get ([0-9a-f][0-9a-f-]{6,})`)
+
+// GetsFrom lists the note ids a session fetched with `aiman context get`, in order.
+func GetsFrom(turns []Turn) []string {
+	var out []string
+	for _, t := range turns {
+		if t.ToolCall == nil {
+			continue
+		}
+		for _, m := range contextGet.FindAllStringSubmatch(t.ToolCall.Input, -1) {
+			out = append(out, m[1])
+		}
+	}
+	return out
 }

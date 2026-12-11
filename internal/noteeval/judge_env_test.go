@@ -1,4 +1,4 @@
-package eval_test
+package noteeval_test
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bouwerp/aiman/internal/memory/eval"
+	"github.com/bouwerp/aiman/internal/noteeval"
 )
 
 func TestJudgeEnvDropsSessionVars(t *testing.T) {
@@ -21,7 +21,7 @@ func TestJudgeEnvDropsSessionVars(t *testing.T) {
 	}
 	want := []string{"HOME=/home/x", "PATH=/bin", "ANTHROPIC_API_KEY=k", "CLAUDE_CODE_OAUTH_TOKEN=o",
 		"CLAUDE_CODE_TMPDIR=/t", "NOT_AIMAN_ID=keep"}
-	if got := eval.JudgeEnv(in); !slices.Equal(got, want) {
+	if got := noteeval.JudgeEnv(in); !slices.Equal(got, want) {
 		t.Fatalf("JudgeEnv = %q, want %q", got, want)
 	}
 }
@@ -39,8 +39,8 @@ func TestAgentJudgeCommandHasNoAimanEnv(t *testing.T) {
 	t.Setenv("AIMAN_ID", "sess-1")
 	t.Setenv("AIMAN_ENV", "1")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "cc-1")
-	j := eval.NewAgentJudge(eval.AgentJudgeOptions{Command: script})
-	scores, err := j.Score(context.Background(), eval.Session{Repo: "o/r", Task: "q"}, []eval.Recalled{{ID: "1", Text: "x"}})
+	j := noteeval.NewAgentJudge(noteeval.AgentJudgeOptions{Command: script})
+	scores, err := j.Score(context.Background(), noteeval.Session{Repo: "o/r", Task: "q"}, []noteeval.Recalled{{ID: "1", Text: "x"}})
 	if err != nil || !slices.Equal(scores, []int{1}) {
 		t.Fatalf("scores %v err %v", scores, err)
 	}
