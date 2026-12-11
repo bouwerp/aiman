@@ -1097,7 +1097,7 @@ func TestBrokerQueueBackoffBetweenFailures(t *testing.T) {
 	}
 }
 
-func TestBrokerQueueDailyCapHoldsLLMWorkNotNotes(t *testing.T) {
+func TestBrokerQueueDailyCapHoldsFactsAndNotes(t *testing.T) {
 	r := accRig(t, Config{DailyRetainTokens: 1000})
 	ctx := context.Background()
 	r.h.AddBank(accBankApp)
@@ -1116,11 +1116,11 @@ func TestBrokerQueueDailyCapHoldsLLMWorkNotNotes(t *testing.T) {
 	if row := accStateOf(t, r, fact.Op); row.State != "held" {
 		t.Fatalf("fact %+v, want held by the cap", row)
 	}
-	if row := accStateOf(t, r, note.Op); row.State != "done" {
-		t.Fatalf("note %+v, want done: notes do not count against the cap", row)
+	if row := accStateOf(t, r, note.Op); row.State != "held" {
+		t.Fatalf("note %+v, want held by the cap: a note still spends consolidation tokens", row)
 	}
 	st, err := r.b.Status(ctx)
-	if err != nil || st.Today.Tokens != 1500 || st.Today.Cap != 1000 || st.Queue.Held != 1 {
+	if err != nil || st.Today.Tokens != 1500 || st.Today.Cap != 1000 || st.Queue.Held != 2 {
 		t.Fatalf("status %+v %v", st, err)
 	}
 	if _, err := r.b.Reflect(ctx, accAs(accSessA()), "why?", ""); !errors.Is(err, ErrBudget) {
@@ -1148,7 +1148,7 @@ func TestBrokerQueueHeldWithoutLLMKey(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		_ = r.b.Drain(ctx)
 	}
-	if accStateOf(t, r, fact.Op).State != "held" || accStateOf(t, r, note.Op).State != "done" {
+	if accStateOf(t, r, fact.Op).State != "held" || accStateOf(t, r, note.Op).State != "held" {
 		t.Fatalf("fact %+v note %+v", accStateOf(t, r, fact.Op), accStateOf(t, r, note.Op))
 	}
 	if st, _ := r.b.Status(ctx); st.LLM != "missing_key" {
@@ -1156,8 +1156,8 @@ func TestBrokerQueueHeldWithoutLLMKey(t *testing.T) {
 	}
 	*r.llm = "ok"
 	r.drainUntil(t, 10, "done")
-	if accStateOf(t, r, fact.Op).State != "done" {
-		t.Fatal("fact not drained once the key exists")
+	if accStateOf(t, r, fact.Op).State != "done" || accStateOf(t, r, note.Op).State != "done" {
+		t.Fatal("rows not drained once the key exists")
 	}
 }
 

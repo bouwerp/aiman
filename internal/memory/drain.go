@@ -71,9 +71,9 @@ func (b *Broker) requeueFailed(ctx context.Context) error {
 	return err
 }
 
-// gate moves each queued or held row to the state its gate says. Notes need
-// only a healthy engine; other rows spend LLM tokens and also need the key
-// and room under the daily cap.
+// gate moves each queued or held row to the state its gate says. Every row
+// spends LLM tokens (a note still starts consolidation), so each needs a
+// healthy engine, the key and room under the daily cap.
 func (b *Broker) gate(ctx context.Context) error {
 	rows, err := b.q.rowsIn(ctx, stateQueued, stateHeld)
 	if err != nil || len(rows) == 0 {
@@ -83,7 +83,7 @@ func (b *Broker) gate(ctx context.Context) error {
 	llmOpen := -1 // unknown until a row that spends tokens asks
 	for _, r := range rows {
 		open := healthy
-		if open && r.strategy != strategyNotes {
+		if open {
 			if llmOpen < 0 {
 				llmOpen = 0
 				if b.llm() == "ok" && !b.overBudget(ctx) {

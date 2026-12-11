@@ -360,7 +360,7 @@ States:
 | `failed` | `queued` | `next_at` has passed: 1m after the first failure, 5m after the second |
 | `failed` | `dropped` | at once on the third failure |
 
-- Gate: the engine answers `GET /health` with 200. For a row whose strategy is not `notes` (it spends LLM tokens) also: `LLM()` is `ok`, and today's spend is below the cap. Notes need neither.
+- Gate: the engine answers `GET /health` with 200. Every row, notes included (each still starts consolidation, dedup and a page refresh, which spend LLM tokens), also needs `LLM()` `ok` and today's spend below the cap.
 - `Drain(ctx)` is one pass, run by serve every 10s: (1) poll each `sent` row with `GET /v1/default/banks/{bank}/operations/{op}`; (2) requeue `failed` rows whose `next_at` passed; (3) evaluate the gates and move rows between `queued` and `held`; (4) for each bank with no `sent` row, create the bank if needed (4.1) and send its oldest `queued` row. At most one `sent` row per bank at a time.
 - Send: `POST /v1/default/banks/{bank}/memories` with `{"items": [item], "async": true, "operation_id": <uuid>}`. The broker makes the UUID, stores it in `op` before the POST, and polls that id. The item holds `content`, `document_id`, `tags`, `entities`, `observation_scopes` (4.2), `update_mode: "append"` for turns, `strategy: "notes"` for notes, and `metadata` (`{"cut": "true"}` for a cut delta).
 - The health result is cached for 5s by the broker's clock.
@@ -864,7 +864,7 @@ memory:
 6. The mission is set as `retain_mission` and `reflect_mission`, not `observations_mission`, which replaces Hindsight's built-in consolidation rules (4.1).
 7. `issue:` and `session:` rank hints are applied by the broker to `scores.final` (× 1.2 and × 1.1); Hindsight's recall has no boost parameter (4.2).
 8. `memory.retain` and `memory.retain_turns` never answer `unavailable` with reason `down`; they queue and wait `held`, as the design's state diagram says (5).
-9. Rows with the `notes` strategy pass the LLM-key and budget gates, since chunks mode spends no LLM token (4.6).
+9. (Superseded by 21.) Rows with the `notes` strategy passed the LLM-key and budget gates.
 10. `context.pack` cuts the text greedily on whole lines (`memoryPackText`). A long overview page can use the whole `recall_budget * 4` runes and leave no `## Recalled` lines. The budget is not split between the page and the recall (8.4).
 11. The TUI accepts a handover memory candidate with `context.put` as the operator. With memory on, the note retains with tag `kind:note`, not `kind:handover` (4.3, 8.3).
 12. The memory hook writes no file. Create and restart write `.aiman_memory.md` (8.5); the design's flow shows the hook writing it.
@@ -881,6 +881,7 @@ memory:
 18. B4: the spend read counts a bucket that overlaps `since` (4.8). It compared the bucket's start with `since`, and Hindsight truncates the start to the hour, so the current hour's spend never counted after a mid-hour `since`: the eval, which reads from its run start, always saw 0. The broker, reading from local midnight, lost only the hour that holds midnight in a zone whose midnight is not on a UTC hour. Thoughts tokens now count.
 19. B4: recall is tuned for the 3 s hook budget (4.8). With Hindsight's default of 300 rerank candidates on 1 CPU, a bank of 300 notes recalled in 31.4 s p50 and 34.7 s p95; 30 candidates cut at 128 tokens, bucket batching and 2 api CPUs measured 1.42 s p50 and 1.70 s p95 warm. The first recall after the api starts loads the reranker and took 3.3 s; Hindsight 1.3.2 has no preload setting. The cap also limits a recall to 30 results.
 20. B4 measured that deviation 9 does not hold: a `notes` retain spends no extraction tokens, but each one still starts consolidation (`consolidation`, `consolidation_dedup`) and a page refresh, which do. 300 notes cost about 1.7M Haiku tokens of consolidation, while the queue lets notes past the cap.
+21. B5 closes 20: notes pass the same key and daily-cap gate as turns, so `aiman memory import` spends tokens and is held by the cap. `Broker.Recall` asks the host and repo banks in parallel and merges in bank order. The reconciler sends one warm-up recall (host bank, fixed query, result ignored) the first time a health check passes after each start, because the api loads its reranker lazily (3.3s). `aiman memory eval --max-retain-tokens N` (default 2,000,000, 0 no limit) stops retaining into an engine once `LLMTokensSince(run start)` passes N; the rest count as `SKIPPED`, not failed.
 
 ## 12. Open items
 
