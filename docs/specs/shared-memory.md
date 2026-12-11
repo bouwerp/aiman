@@ -14,7 +14,7 @@ Style: short sentences, imperative for rules. "Must" is a hard rule. A rule with
 
 1. Hindsight runs on the host as a Docker compose project, `aiman-memory`, under the user unit `aiman-memory.service`.
 2. serve is the only Hindsight client. Agents never get the API key, the port or an MCP server.
-3. One bank per repository (`repo:<owner/name>`) and one bank `host`. Groups and issues are tags. The broker sets every filter.
+3. One bank per repository (`repo:<owner>__<name>`) and one bank `host`. Groups and issues are tags. The broker sets every filter.
 4. A visible session retains its normalised, redacted transcript delta at turn end, at most once per `memory.retain_every`, plus at each PreCompact, handover and end. A daily token cap holds the queue.
 5. A session gets recalled memory at SessionStart and after each compact, never on each prompt.
 6. Agents keep `aiman context find|put|pack`. serve answers from Hindsight when the engine is up, else from the contextstore files.
@@ -25,7 +25,7 @@ Style: short sentences, imperative for rules. "Must" is a hard rule. A rule with
 |---|---|
 | engine | the Hindsight API, its worker and Postgres, in the compose project |
 | broker | `internal/memory` in serve (M2): scope, normalisation, queue, budget, ledger |
-| bank | a Hindsight memory bank. Ids: `repo:<owner/name>` (slug lower case) and `host` |
+| bank | a Hindsight memory bank. Ids: `repo:<owner>__<name>` (slug lower case, 4.1) and `host` |
 | visible session | a session whose role is not hidden (`domain.SessionRole.Hidden()` is false) and is not a fixer |
 | hidden helper | a session with role consult, handover, reviewer, overview or fixer |
 | key | the engine's tenant API key. Only serve and `aiman memory engine run` read it |
@@ -283,108 +283,267 @@ The Docker test pulls about 2.5 GB on first run, uses a project name and port of
 
 ## 4. Banks, tags and scope (M2)
 
+M2 owns `internal/memory/` (not `engine/`), `internal/server/handlers_memory_v2.go`, the sqlite tables `memory_retain_queue`, `memory_cursors` and `memory_banks`, and the additions to `internal/domain/events.go`, `internal/gateway/allowlist.go`, `cmd/aiman/rpc_cmd.go` and `api/openapi.yaml` that section 5 names. `internal/memory/memorytest/` is the fake engine the acceptance tests use; M2 does not edit it.
+
 ### 4.1 Banks
 
 | Bank id | Holds | Read | Write |
 |---|---|---|---|
-| `repo:<owner/name>` | facts, observations and pages of one repository; all worktrees share it | sessions in that repository (scoped by 4.2), the operator | visible sessions in that repository, the operator |
+| `repo:<owner>__<name>` | facts, observations and pages of one repository; all worktrees share it | sessions in that repository (scoped by 4.2), the operator | visible sessions in that repository, the operator |
 | `host` | cross-repo conventions, operator preferences, tooling facts | every session | the operator only |
 
-- The slug is lower case. A session with no `RepoName` and no members has no repo bank. It reads `host` only and retains nothing.
-- The broker creates a bank on first write with Memory Defense on (`memory_defense: {enabled: true, rules: [{on: sensitive_data, action: redact}]}`), extraction mode `concise`, and the mission in 4.5.
-- A workspace session (`IsWorkspace()`) reads and writes each member's repo bank. A retain of a turn goes to every member bank whose worktree the turn's tool paths touched; a turn with no tool path goes to every member bank.
+- A Hindsight bank id is at most 192 bytes of UTF-8 with no `/` and no control character. So the repository's `owner/name` is written `owner__name` (the `cigate.RepoKey` rule; a GitHub owner has no `_`, so the first `__` splits it back). Both parts are lower case. `RepoBank("Owner/App")` is `repo:owner__app`. A slug that is not exactly `owner/name` (one `/`, both parts non-empty, characters `[A-Za-z0-9._-]`) is an error. The client escapes the id with `url.PathEscape` in every path.
+- A session with no `RepoName` and no members has no repo bank. It reads `host` only and retains nothing: `memory.retain` answers `invalid_params`, `memory.retain_turns` answers `skipped: "no_bank"`.
+- The broker creates a bank before its first write and records it in sqlite `memory_banks (id, created_at)`, so it creates each bank once per database. Creation is, in order:
+  1. `PUT /v1/default/banks/{id}` with `retain_mission` and `reflect_mission` set to the mission (4.5) and `retain_extraction_mode: "concise"`. It never sets `observations_mission`: in Hindsight 1.3.2 that field replaces the built-in consolidation rules.
+  2. One `PATCH /v1/default/banks/{id}/config` with `{"updates": {"memory_defense": {"enabled": true, "rules": [{"on": "sensitive_data", "action": "redact"}]}, "retain_strategies": {"notes": {"retain_extraction_mode": "chunks"}}}}`.
+  3. For a repo bank only: `POST /v1/default/banks/{id}/pages` with `name: "overview"` and `source_query: "What does this repository do, how is it built and tested, and which conventions and pitfalls should a new contributor know?"`. `host` gets no page.
+- A workspace session (`IsWorkspace()`) reads and writes each member's repo bank. A retain of a turn goes to every member bank whose `WorktreePath` contains one of the turn's tool paths; a turn with no tool path goes to every member bank. `memory.retain` from a workspace session goes to every member bank.
 
 ### 4.2 Tags
 
-The broker sets every tag and filter. A caller never passes a tag, a bank id or a filter.
+The broker sets every tag and filter. A caller never passes a tag, a bank id or a filter: the RPC handlers decode only the parameters section 5 lists and ignore any other key (`tags`, `tags_match`, `bank`, `banks`).
 
-| Tag | Set on retain | Used on recall |
+| Tag | Set on retain | Used on recall and reflect |
 |---|---|---|
-| `group:<g>` | when the session's group is not empty and not `ungrouped` | filter: `tags_match=all` on `group:<g>` inside repo banks. A session with no group adds no group filter |
-| `issue:<key>` | when the session has an issue key | rank only (query boost), never a filter |
-| `session:<id>` | always | rank only, never a filter |
+| `group:<g>` | when the session's group is not empty and not `ungrouped` | filter on repo banks: `tags: ["group:<g>"]`, `tags_match: "all"` (Hindsight's `all` includes untagged memories). A session with no group sends no `tags` |
+| `issue:<key>` | when the session has an issue key | rank only: the broker multiplies the result's `scores.final` by 1.2. Never sent as a filter |
+| `session:<id>` | always, for a session's retain | rank only: × 1.1. Never sent as a filter |
 | `kind:<k>` | `turns`, `note`, `handover` or `import` | not used |
 
-- The `host` bank has no group filter.
-- Each retain passes `entities` for the repo slug and the issue key, and `observation_scope` `issue:<key>` when the session has an issue key, else `repo`. Consolidation then never folds one issue's observations into another's.
-- The operator may pass `repo` on recall, reflect and pages. The operator's recall has no group filter.
+- The `host` bank has no filter.
+- Each retain item carries `entities: [{"text": "<owner/name>"}, {"text": "<issue key>"}]` (the issue entry only with an issue key) and, with an issue key, `observation_scopes: [["issue:<key>"]]` (one consolidation pass over the memories tagged with that issue). With no issue key it sends no `observation_scopes` (Hindsight's default, `combined`).
+- The operator may pass `repo` on recall, reflect and pages. The operator's recall and reflect have no filter. An operator retain carries `kind:<k>` only.
 
 ### 4.3 Hidden-role policy
 
-- Hidden helpers (consult, handover, reviewer, overview) and fixers never retain. `memory.retain` and `memory.retain_turns` from one answer `session_scope` with the message `hidden sessions do not retain`.
-- A hidden helper's recall uses its parent's scope (repo, group, members), read-only. A helper with no parent reads `host` only.
+- Hidden helpers (consult, handover, reviewer, overview) and fixers never retain. `memory.retain` and `memory.retain_turns` from one answer `session_scope` with the message `hidden sessions do not retain`. The broker never reads a hidden helper's transcript.
+- A hidden helper's recall, reflect and pages use its parent's scope (repo, group, members), read-only, whatever repository its own row names. A helper with no parent reads `host` only.
 - Hooks are installed per agent, not per role, so a hidden helper's agent runs the memory hook too. serve decides from the caller's row: `memory.retain_turns` from a hidden helper answers `session_scope`, and the hook prints nothing on any error.
 - A handover child's `memories.json` candidates go to the TUI gate (Memory candidates page, unchanged). An accepted candidate is retained into the session's repo bank with tag `kind:handover`. This is the only path with a person in the loop (Q3).
 
 ### 4.4 Normalisation of a turn delta
 
-The broker reads the session transcript through `internal/transcript` from the cursor stored in sqlite `memory_cursors (session_id, path, offset, updated_at)`. An agent with no transcript reader retains only notes and handovers. Normalise in this order:
+The broker reads the session transcript through its `TurnReader` (serve's wraps `internal/transcript`) from the cursor stored in sqlite `memory_cursors (session_id, path, offset, updated_at)`. A reader answering `ErrNoReader` gives `skipped: "no_reader"`; such an agent retains only notes and handovers. `NormaliseTurns(items, redactions)` is a pure function:
 
-1. Keep user and agent prose items. Drop thinking.
-2. For each tool call, emit one line `Tool <name> <path>` when the call names a path, else `Tool <name>`. Keep the tool's result text, cut at 2000 characters (runes), with `[cut <n> chars]` appended.
-3. Remove every block that starts with a line `[aiman] memory:` up to the next blank line or the end of the item. Remove `[aiman] notes queued for you while you worked:` blocks and every hook wrapper (`<system-reminder>…</system-reminder>`, `hookSpecificOutput` JSON, `additionalContext` bodies).
-4. Run `redact.Lines` with the server's exact redactions (`Server.exactRedactions`, which holds every stored secret value of 8 bytes or more and the gateway token).
-5. Drop the delta when fewer than 200 characters remain.
-6. Cut the delta at 64 KiB (oldest items go first) and note the cut in the retain metadata.
+1. Keep `user` and `assistant` items. Drop `thinking`, `system`, `subagent`, `process` and `pane` items, and every item with `Hidden` set.
+2. A `tool_call` item becomes `Tool <name> <path>` when its `Input` JSON has a string `file_path`, `path` or `notebook_path` (first found, in that order), else `Tool <name>`. When its `Result` is not empty, a newline and the result follow, cut at 2000 runes with a line `[cut <n> chars]` (n in runes) after it. The paths go to `Delta.Paths` in order.
+3. From user, assistant and tool result text remove: each block that starts with a line `[aiman] memory:` or `[aiman] notes queued for you while you worked:`, up to the next blank line or the end of the text; every `<system-reminder>…</system-reminder>` span (across lines); every line containing `"hookSpecificOutput"`. Trim the text; an item left empty is dropped.
+4. Run `redact.Lines` with the redactions (serve passes `Server.exactRedactions`: every stored secret value and the gateway token).
+5. Render each item as one block: `User: <text>`, `Agent: <text>` or the tool block. Join blocks with one blank line (`\n\n`).
+6. When fewer than 200 characters remain, the delta is empty (`Delta.Text == ""`).
+7. Over 64 KiB, drop whole blocks from the oldest until it fits, set `Delta.Cut` and note the cut in the retain `metadata` (`{"cut": "true"}`).
 
-The delta goes to one Hindsight document per session, id `session:<id>`, with `update_mode=append`. The cursor moves only after the queue row is stored.
+`memory.retain_turns` then queues one row per target bank with document `session:<id>`, `update_mode: "append"` and tag `kind:turns`. The cursor moves to the reader's new cursor only after the queue rows are stored. An empty delta queues nothing, answers `skipped: "empty"` and leaves the cursor, so the next call reads the same items plus any new ones.
+
+`memory.retain` text goes through steps 3 and 4 only. The queue file always holds redacted text, and the stored text is sent as the item's `content` unchanged.
 
 ### 4.5 Mission
 
-Every bank gets this mission (extraction, consolidation and pages): "Keep decisions and their reasons, pitfalls and how they were fixed, repository conventions, commands that work, and operator preferences. Drop chatter, transient status, file listings and anything that looks like a secret."
+Every bank gets this mission (`memory.Mission`; extraction and reflect, see 4.1): "Keep decisions and their reasons, pitfalls and how they were fixed, repository conventions, commands that work, and operator preferences. Drop chatter, transient status, file listings and anything that looks like a secret."
 
 ### 4.6 Retain queue and budget
 
-sqlite `memory_retain_queue (id, bank, document, kind, session_id, bytes, sha256, state, attempts, next_at, op, error, created_at, updated_at)`. The text lives in `~/.aiman/memory/queue/<id>.txt` (0600), removed when the row ends. States:
+sqlite `memory_retain_queue (id, bank, document, kind, strategy, session_id, bytes, sha256, state, attempts, next_at, op, error, created_at, updated_at)`. `id` is the integer the RPC answers as `op`. The text lives in `<dir>/queue/<id>.txt` (0600, dir 0700; serve's dir is `~/.aiman/memory`), removed when the row reaches `done` or `dropped`. A queue row's document is `session:<id>` for turns and `note:<first 16 hex of sha256(text)>` for `memory.retain` (so the same note retained twice replaces itself). Strategy is `notes` for `memory.retain` with type `note` (the default) and empty for type `fact` and for turns.
+
+States:
 
 | From | To | When |
 |---|---|---|
 | (new) | `queued` | retain, write-through, retain_turns |
-| `queued` | `sent` | engine healthy, budget left, LLM key present |
-| `queued` | `held` | engine down, budget spent, or no LLM key |
-| `held` | `queued` | engine healthy again, or local midnight |
-| `sent` | `done` | the Hindsight operation completed |
-| `sent` | `failed` | the operation failed |
-| `failed` | `queued` | retry, 3 attempts, backoff 1m, 5m, 30m |
-| `failed` | `dropped` | the third failure |
+| `queued` | `sent` | the row's gate is open and its bank has no `sent` row |
+| `queued` | `held` | the row's gate is closed |
+| `held` | `queued` | the row's gate is open again (engine healthy, key present, or local midnight reset the count) |
+| `sent` | `done` | the Hindsight operation reports `completed` |
+| `sent` | `failed` | the POST fails (any non-2xx or transport error), or the operation reports `failed`, `cancelled` or `not_found` |
+| `failed` | `queued` | `next_at` has passed: 1m after the first failure, 5m after the second |
+| `failed` | `dropped` | at once on the third failure |
 
-- At most one `sent` row per bank at a time.
-- Rate: `retain_turns` for a session runs at most once per `memory.retain_every` (default 10m). PreCompact, handover and SessionEnd skip the interval.
-- Budget: `memory.daily_retain_tokens` (default 2,000,000; 0 is no cap) counts every LLM token the engine spends on extraction, consolidation and page refresh since local midnight, read from the engine's LLM request tracing (`/llm-requests/stats`, `call_type=llm`). A queue held by the budget drains after midnight at one row per bank per minute.
+- Gate: the engine answers `GET /health` with 200. For a row whose strategy is not `notes` (it spends LLM tokens) also: `LLM()` is `ok`, and today's spend is below the cap. Notes need neither.
+- `Drain(ctx)` is one pass, run by serve every 10s: (1) poll each `sent` row with `GET /v1/default/banks/{bank}/operations/{op}`; (2) requeue `failed` rows whose `next_at` passed; (3) evaluate the gates and move rows between `queued` and `held`; (4) for each bank with no `sent` row, create the bank if needed (4.1) and send its oldest `queued` row. At most one `sent` row per bank at a time.
+- Send: `POST /v1/default/banks/{bank}/memories` with `{"items": [item], "async": true, "operation_id": <uuid>}`. The broker makes the UUID, stores it in `op` before the POST, and polls that id. The item holds `content`, `document_id`, `tags`, `entities`, `observation_scopes` (4.2), `update_mode: "append"` for turns, `strategy: "notes"` for notes, and `metadata` (`{"cut": "true"}` for a cut delta).
+- The health result is cached for 5s by the broker's clock.
+- Rate: `retain_turns` for a session queues at most once per `memory.retain_every` (default 10m), measured from the last call that queued; a call inside the interval answers `skipped: "interval"` without reading the transcript. The events `pre_compact`, `handover` and `session_end` skip the interval; `stop` and an empty event do not; any other event is `invalid_params`.
+- Budget: `memory.daily_retain_tokens` (default 2,000,000; 0 is no cap) counts every LLM token the engine spends on extraction, consolidation and page refresh since local midnight: for every bank `GET /v1/default/banks` lists, `GET /v1/default/banks/{bank}/llm-requests/stats?call_type=llm&period=1d`, summing `tokens.total` of the buckets whose `time` is at or after local midnight. A queue held by the budget drains after midnight; step (4) still sends one row per bank per pass.
+- Each row that ends records `memory.retained` (5) with state `done` or `dropped`.
 - `put` through `context.put` uses the `notes` strategy (chunks, no LLM) and does not count against the budget.
 
 ### 4.7 Recall
 
-- `memory.recall` returns ranked facts and observations from the scoped banks, then cuts the text at `budget_tokens` (default `memory.recall_budget`, 1500; tokens are counted as runes / 4).
-- The hook path (SessionStart and after PreCompact) also reads the repo bank's `overview` page and puts it first.
-- The output text starts with `[aiman] memory:` so a later retain strips it (4.4 step 3).
-- Recall costs no LLM tokens. Reflect does, and is refused with `memory_budget` when the budget is spent.
+- `memory.recall` sends one `POST /v1/default/banks/{bank}/memories/recall` per scoped bank with `query`, `max_tokens` (`budget_tokens`, default `memory.recall_budget`, 1500), `types` and the filter of 4.2. Types map: `fact` is `world` and `experience`, `observation` is `observation`; no `types` is all three. `page` adds no recall type: it reads each repo bank's `overview` page (`GET .../pages/tree`, then `GET .../pages/{page_id}`, text is the page's `body`) and puts it first as an item of type `page`. Any other type is `invalid_params`.
+- The broker merges the results of every bank, multiplies `scores.final` by the rank hints of 4.2, sorts by the result (stable), and builds `text`: the line `[aiman] memory:`, then pages, then one `- <text>` line per item, cut so the whole text is at most `budget_tokens * 4` runes (`truncated` true when anything was cut).
+- The hook path (SessionStart and after PreCompact, M4) asks with `types: [page, fact, observation]`.
+- Recall costs no LLM tokens. Reflect does: `POST /v1/default/banks/{bank}/reflect` with `query`, `budget: "low"`, `include: {"facts": {}}` and the filter of 4.2, on the caller's first repo bank (a workspace's first member, a session with no repo the `host` bank). `answer` is the response `text`, `cited` its `based_on.memories[].id`. It is refused with `memory_budget` when the budget is spent.
+- Pages: list is `GET .../pages/tree` (every node of kind `page`, flattened) of the caller's first repo bank, else `host`; read takes a page id or name and answers `not_found` for neither.
+- Forget: `PATCH /v1/default/banks/{bank}/memories/{id}` with `{"state": "invalidated", "reason": "aiman memory forget"}`. Hindsight 1.3.2 has no delete for one memory; invalidation removes it from recall and consolidation and stays reversible. A 404 is `not_found`.
+- A recall that fails (engine down, timeout, any error) records `memory.recall_failed` and counts in `memory.status`'s `recall_failed_24h` (kept in memory for the process).
+
+### 4.8 Hindsight HTTP contract (1.3.2)
+
+Read from `hindsight-docs/static/openapi.json` (API version 1.3.2). Every request carries `Authorization: Bearer <key>`. serve's base URL is `engine.BaseURL(memory.port)`.
+
+| Use | Method and path | Request fields used | Response fields read |
+|---|---|---|---|
+| health | `GET /health` | | status 200 |
+| version | `GET /version` | | `api_version` |
+| list banks (budget) | `GET /v1/default/banks` | | `banks[].bank_id` |
+| create bank | `PUT /v1/default/banks/{id}` | `retain_mission`, `reflect_mission`, `retain_extraction_mode` | |
+| bank config | `PATCH /v1/default/banks/{id}/config` | `updates.memory_defense`, `updates.retain_strategies` | |
+| overview page | `POST /v1/default/banks/{id}/pages` | `name`, `source_query` | |
+| retain | `POST /v1/default/banks/{id}/memories` | `items[]` (`content`, `document_id`, `update_mode`, `strategy`, `tags`, `entities[].text`, `observation_scopes`, `metadata`), `async`, `operation_id` | `operation_id` |
+| operation | `GET /v1/default/banks/{id}/operations/{op}` | | `status`: pending, processing, completed, failed, cancelled, not_found |
+| recall | `POST /v1/default/banks/{id}/memories/recall` | `query`, `types`, `max_tokens`, `tags`, `tags_match` | `results[]` (`id`, `text`, `type`, `tags`, `mentioned_at`, `scores.final`) |
+| reflect | `POST /v1/default/banks/{id}/reflect` | `query`, `budget`, `include.facts`, `tags`, `tags_match` | `text`, `based_on.memories[].id` |
+| page tree | `GET /v1/default/banks/{id}/pages/tree` | | `roots[]` (`id`, `kind`, `name`, `timestamp`, `children`) |
+| page | `GET /v1/default/banks/{id}/pages/{page_id}` | | `id`, `name`, `body`, `timestamp` |
+| forget | `PATCH /v1/default/banks/{id}/memories/{memory_id}` | `state: "invalidated"`, `reason` | 404 is not found |
+| bank stats | `GET /v1/default/banks/{id}/stats` | | `total_documents`, `total_nodes` |
+| LLM spend | `GET /v1/default/banks/{id}/llm-requests/stats?call_type=llm&period=1d` | | `buckets[].time`, `buckets[].tokens.total` |
+
+Enums: recall `types` is `world`, `experience`, `observation`; `tags_match` is `any`, `all`, `any_strict`, `all_strict`, `exact`; `budget` is `low`, `mid`, `high`; `update_mode` is `replace` or `append` (append needs `document_id`). The fake in `internal/memory/memorytest` refuses anything outside this table.
+
+### 4.9 Package `internal/memory`
+
+```go
+package memory
+
+const HostBank = "host"
+const Mission = "Keep decisions and their reasons, ..." // 4.5, verbatim
+
+func RepoBank(slug string) (string, error)     // 4.1
+func RepoOfBank(bank string) (slug string, ok bool)
+
+type Client struct{ /* base URL, key, *http.Client */ }
+func NewClient(baseURL, key string, hc *http.Client) *Client // nil hc: a default client
+
+// Caller is who asks. The server builds it: the operator, or the caller's
+// stored row plus, for a hidden helper, its parent's row.
+type Caller struct {
+    Operator bool
+    Session  domain.Session
+    Parent   *domain.Session
+}
+
+type Config struct {
+    RetainEvery       time.Duration // 0 is 10m
+    DailyRetainTokens int           // 0 is no cap
+    RecallBudget      int           // 0 is 1500
+}
+
+type Cursor struct {
+    Path   string
+    Offset int64
+}
+type TurnReader interface {
+    Turns(ctx context.Context, s domain.Session, after Cursor) ([]transcript.Item, Cursor, error)
+}
+var ErrNoReader error
+
+type Options struct {
+    Client *Client
+    DB     *sql.DB // creates memory_retain_queue, memory_cursors, memory_banks
+    Dir    string  // queue text in Dir/queue
+    Config Config
+    Now    func() time.Time // nil is time.Now
+    LLM    func() string    // "ok", "missing_key" or "none"; nil is "ok"
+    Turns  TurnReader       // nil: every session is no_reader
+}
+
+type LedgerFunc func(ctx context.Context, ledger string, kind domain.EventKind, payload any)
+
+func NewBroker(o Options) (*Broker, error)
+func (b *Broker) SetRedactions(fn func() []string)
+func (b *Broker) SetLedger(fn LedgerFunc)
+
+func (b *Broker) Recall(ctx context.Context, c Caller, r RecallRequest) (RecallResult, error)
+func (b *Broker) Retain(ctx context.Context, c Caller, r RetainRequest) (RetainResult, error)
+func (b *Broker) RetainTurns(ctx context.Context, c Caller, event string) (RetainResult, error)
+func (b *Broker) Reflect(ctx context.Context, c Caller, question, repo string) (ReflectResult, error)
+func (b *Broker) Pages(ctx context.Context, c Caller, repo, page string) (PagesResult, error)
+func (b *Broker) Forget(ctx context.Context, c Caller, bank, id string) error
+func (b *Broker) Status(ctx context.Context) (Status, error)
+func (b *Broker) Drain(ctx context.Context) error
+func (b *Broker) QueueRows(ctx context.Context) ([]QueueRow, error)
+func NormaliseTurns(items []transcript.Item, redactions []string) Delta
+
+type RecallRequest struct { Query string; BudgetTokens int; Types []string; Repo string }
+type RecallResult  struct { Banks []string; Items []RecallItem; Text string; Truncated bool }
+type RecallItem    struct { ID, Bank, Type, Text string; Score float64; At time.Time }
+type RetainRequest struct { Text, Type, Repo string; Host bool }
+type RetainResult  struct { Queued bool; Op int64; Ops []int64; Banks []string; Skipped string }
+type ReflectResult struct { Answer string; Cited []string }
+type PagesResult   struct { Pages []Page; Page *Page }
+type Page          struct { ID, Bank, Name, Text string; UpdatedAt time.Time }
+type QueueRow      struct { ID int64; Bank, Document, Kind, SessionID, State string; Attempts int; Error string }
+type Delta         struct { Text string; Paths []string; Cut bool }
+type Status        struct { Enabled bool; Engine EngineStatus; LLM string; Queue QueueCounts; Today Today; Banks []BankStatus; RecallFailed24h int }
+type EngineStatus  struct { Healthy bool; Version, ImageDigest string; DigestOK bool }
+type QueueCounts   struct { Queued, Held, Sent, Failed int }
+type Today         struct { Tokens, Cap int }
+type BankStatus    struct { ID string; Documents, Facts int }
+
+// Errors the server maps to codes (errors.Is).
+var (
+    ErrOff           error // unavailable, data.reason "off"
+    ErrDown          error // unavailable, data.reason "down"
+    ErrNeedsOperator error // needs_operator
+    ErrScope         error // session_scope
+    ErrInvalid       error // invalid_params
+    ErrBudget        error // memory_budget
+    ErrNotFound      error // not_found
+)
+```
+
+- `Op` is the first queue row's id and `Ops` every row's id (one per bank).
+- The broker records the ledger rows of section 5 through `SetLedger`'s function: on the caller's session id, on `domain.MemoryLedger` for the operator.
+- serve: `func (s *Server) SetMemory(b *memory.Broker)`. nil means memory is off. It calls `b.SetLedger` (through `appendEvent`, actor `aiman` for queue outcomes) and `b.SetRedactions(s.exactRedactions)`. `cmd/aiman/serve.go` builds the broker only when `memory.enabled` is true, with the key from `engine.EnsureKey`, the base URL from the port, `Dir` `~/.aiman/memory`, `LLM` from the Pi key check (3.5), and runs `Drain` every 10s.
 
 ## 5. RPCs (M2)
 
-All methods answer `unavailable` with `data.reason` `off` (memory.enabled false) or `down` (engine not healthy), except `memory.status`, which always answers. `context.*` never answers `unavailable` for this reason: it falls back to the files (8.2).
+Every method but `memory.status` answers `unavailable` with `data.reason: "off"` while no broker is set (`memory.enabled` false or the engine not configured); that check comes before any other. `memory.recall`, `memory.reflect`, `memory.pages` and `memory.forget` answer `unavailable` with `data.reason: "down"` when the engine is not healthy. `memory.retain` and `memory.retain_turns` never answer `down`: they queue, and the row waits `held`. `context.*` never answers `unavailable` for these reasons: it falls back to the files (8.2).
+
+Who is calling: `sessionScopeOf` decides. An operator call is `Caller{Operator: true}`. A session call with no identity is `session_scope`. Otherwise the caller's row, and for a hidden helper its parent's row.
 
 | Method | Params | Result | Callers |
 |---|---|---|---|
-| `memory.recall` | `{query, budget_tokens?, types?: [fact, observation, page], repo?}` | `{"type":"memory_recall","banks":[…],"items":[{id,bank,type,text,score,at}],"text","truncated"}` | any in-scope caller; `repo` operator only, else `needs_operator`. Device read method |
-| `memory.retain` | `{text, type?: note\|fact, repo?, host?}` | `{"type":"memory_retain","queued":true,"op":<queue id>,"banks":[…]}` | a visible session writes its own repo bank(s); `repo` and `host: true` operator only (`needs_operator`); a hidden helper `session_scope`; text 1 byte to 16 KiB else `invalid_params` |
-| `memory.retain_turns` | `{session?}` | `{"type":"memory_retain","queued":bool,"op","skipped"?: "interval"\|"empty"\|"no_reader"}` | the session itself only (peer PID rule of `steer.claim`); anyone else `session_scope` |
-| `memory.reflect` | `{question, repo?}` | `{"type":"memory_reflect","answer","cited":[ids]}` | operator, or a visible session on its own banks; `memory_budget` when spent. Not on the gateway device list |
-| `memory.pages` | `{repo?, page?}` | list `{"type":"memory_pages","pages":[{id,name,updated_at}]}`; read `{"type":"memory_page","page":{id,name,text,updated_at}}` | any in-scope caller; `repo` operator only. Device read method |
-| `memory.forget` | `{id}` | `{"type":"memory_forgotten","id"}` | operator only (`needs_operator`); gateway destructive; unknown id `not_found` |
-| `memory.status` | `{}` | `{"type":"memory_status","enabled","engine":{"healthy","version","image_digest","digest_ok"},"llm":"ok"\|"missing_key"\|"none","queue":{"queued","held","sent","failed"},"today":{"tokens","cap"},"banks":[{id,documents,facts}],"recall_failed_24h"}` | any caller. Device read method |
+| `memory.recall` | `{query, budget_tokens?, types?: [fact, observation, page], repo?}` | `{"type":"memory_recall","banks":[…],"items":[{id,bank,type,text,score,at}],"text","truncated"}` | any in-scope caller; `repo` operator only, else `needs_operator`; empty `query` `invalid_params`. Device read method |
+| `memory.retain` | `{text, type?: note\|fact, repo?, host?}` | `{"type":"memory_retain","queued":true,"op":<queue id>,"ops":[…],"banks":[…]}` | a visible session writes its own repo bank(s); `repo` and `host: true` operator only (`needs_operator`); a hidden helper `session_scope`; text 1 byte to 16 KiB, else `invalid_params`; a session with no repo `invalid_params`; the operator must name `repo` or `host`, else `invalid_params` |
+| `memory.retain_turns` | `{session?, event?: stop\|pre_compact\|handover\|session_end}` | `{"type":"memory_retain","queued":bool,"op"?,"banks"?,"skipped"?: "interval"\|"empty"\|"no_reader"\|"no_bank"}` | the session itself only, by the peer PID rule of `steer.claim` (`steerClaimant`: the session whose running holder owns the connection's PID; a named caller or `session` must be that session); anyone else, the operator included, `session_scope`; a hidden helper `session_scope` |
+| `memory.reflect` | `{question, repo?}` | `{"type":"memory_reflect","answer","cited":[ids]}` | operator, or a visible session (or hidden helper, read-only) on its own banks; `memory_budget` when spent. Not on the gateway device list |
+| `memory.pages` | `{repo?, page?}` | list `{"type":"memory_pages","pages":[{id,bank,name,updated_at}]}`; read `{"type":"memory_page","page":{id,bank,name,text,updated_at}}` | any in-scope caller; `repo` operator only. Device read method |
+| `memory.forget` | `{bank, id}` | `{"type":"memory_forgotten","bank","id"}` | operator only (`needs_operator`, also for a holder process that names no caller); gateway destructive; a bank that is not `host` or `repo:…` `invalid_params`; unknown id `not_found` |
+| `memory.status` | `{}` | `{"type":"memory_status","enabled","engine":{"healthy","version","image_digest","digest_ok"},"llm":"ok"\|"missing_key"\|"none","queue":{"queued","held","sent","failed"},"today":{"tokens","cap"},"banks":[{id,documents,facts}],"recall_failed_24h"}` | any caller; answers `enabled: false` with no broker. Device read method |
 
-Error codes: `unavailable` (with `data.reason`), `memory_budget` (new, `CodeMemoryBudget`), `invalid_params`, `needs_operator`, `session_scope`, `not_found`. Every method is on `aiman rpc`'s allowlist and in `api/openapi.yaml`.
+Error codes: `unavailable` (with `data.reason`), `memory_budget` (new, `CodeMemoryBudget = "memory_budget"`), `invalid_params`, `needs_operator`, `session_scope`, `not_found`. Every method is on `aiman rpc`'s allowlist (`rpcMethods`) and in `api/openapi.yaml`.
 
-Ledger kinds (`internal/domain/events.go`), on the session's ledger, or `domain.MemoryLedger` (`memory`) for operator calls:
+Ledger kinds (`internal/domain/events.go`: `EventMemoryRetained`, `EventMemoryForgotten`, `EventMemoryRecallFailed`), on the session's ledger, or `domain.MemoryLedger` (`"memory"`) for operator calls:
 
 | Kind | Payload |
 |---|---|
-| `memory.retained` | `op`, `bank`, `kind`, `bytes`, `sha256`, `state` (done, dropped) |
+| `memory.retained` | `op`, `bank`, `kind`, `bytes`, `sha256` (of the content sent), `state` (done, dropped) |
 | `memory.forgotten` | `id`, `bank` |
 | `memory.recall_failed` | `bank` or `banks`, `reason` (`timeout`, `down`, `error`), `ms` |
 
 A ledger row never holds memory text, a query or a key.
+
+### 5.1 M2 acceptance tests
+
+Files (do not edit; they fail to compile until M2 exists, and `internal/server`'s tests do not build until then):
+
+- `internal/memory/broker_acceptance_test.go`
+- `internal/memory/memorytest/hindsight.go` (the fake engine; it compiles on its own)
+- `internal/server/memory_acceptance_test.go`
+- `internal/gateway/memory_allowlist_acceptance_test.go`
+- `cmd/aiman/memory_rpc_acceptance_test.go`
+
+Commands:
+
+```bash
+go test ./internal/memory -run TestBroker
+go test ./internal/server -run 'TestMemory'
+go test ./internal/gateway -run TestMemory
+go test ./cmd/aiman -run TestMemoryMethodsOnRPCAllowlist
+```
 
 ## 6. M3: operator CLI, skill section, guard
 
@@ -445,7 +604,13 @@ memory:
 1. No custom image. The tenant extension is built in to Hindsight 1.3.2 (3.1).
 2. `MemoryMax=3G` and `CPUQuota=200%` stay on the unit as the design says, but they bound only the compose client. The compose `mem_limit` and `cpus` values bound the engine (3.6).
 3. `daily_retain_tokens` defaults to 2,000,000. The design names the key with no value.
+4. Bank ids are `repo:<owner>__<name>`, not `repo:<owner/name>`: a Hindsight bank id may not hold `/` (4.1).
+5. `memory.forget` takes `{bank, id}` and invalidates the memory (`PATCH ... state: invalidated`); Hindsight 1.3.2 has no delete for one memory, and a memory id is only unique inside its bank (4.7).
+6. The mission is set as `retain_mission` and `reflect_mission`, not `observations_mission`, which replaces Hindsight's built-in consolidation rules (4.1).
+7. `issue:` and `session:` rank hints are applied by the broker to `scores.final` (× 1.2 and × 1.1); Hindsight's recall has no boost parameter (4.2).
+8. `memory.retain` and `memory.retain_turns` never answer `unavailable` with reason `down`; they queue and wait `held`, as the design's state diagram says (5).
+9. Rows with the `notes` strategy pass the LLM-key and budget gates, since chunks mode spends no LLM token (4.6).
 
 ## 12. Open items
 
-- The Hindsight request and response field names in M2 (`update_mode`, `observation_scope`, `entities`, `tags_match`, page and LLM request endpoints) are as the Hindsight docs name them for 1.3.2. M2 confirms each against `hindsight-docs/docs/developer/api/` before it builds.
+- Resolved by M2's tests: the Hindsight paths and field names are confirmed against the 1.3.2 OpenAPI document and pinned in 4.8.
