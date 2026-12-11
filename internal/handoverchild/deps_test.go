@@ -2,7 +2,6 @@ package handoverchild
 
 import (
 	"github.com/bouwerp/aiman/internal/domain"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/verify"
 )
 
@@ -10,6 +9,5 @@ import (
 var (
 	_ Sessions      = verify.Sessions(nil)
 	_ Terminal      = verify.Terminal(nil)
-	_ Jobs          = (*memoryjob.Queue)(nil)
 	_ ContextWriter = domain.ContextStore(nil)
 )

@@ -186,6 +186,8 @@ type Server struct {
 
 	// memoryJobs queues handover-derived memory candidates for the laptop.
 	memoryJobs *memoryjob.Queue
+	// handoverNotePut stores handover candidates as notes (SetHandoverNotePutter).
+	handoverNotePut HandoverNotePutter
 	// memBroker answers memory.recall and the other shared-memory methods;
 	// nil while memory is off (SetMemory).
 	memBroker atomic.Pointer[memory.Broker]
