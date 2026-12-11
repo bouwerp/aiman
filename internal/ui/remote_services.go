@@ -364,6 +364,8 @@ func (m *Model) routeRemoteServiceMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.routeAgentUpdatesMsg(msg)
 	case resPageReadMsg, resPageActMsg:
 		return m.routeResourcesPageMsg(msg)
+	case memPageStatusMsg, memPageRecallMsg, memPageForgetMsg:
+		return m.routeMemoryPageMsg(msg)
 	case localModelsMsg:
 		return m.routeLocalModelsMsg(msg)
 	case artifactDefaultsMsg:
