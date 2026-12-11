@@ -344,26 +344,48 @@ func (c *Client) BankStats(ctx context.Context, bank string) (BankStatus, error)
 	return BankStatus{ID: bank, Documents: out.TotalDocuments, Facts: out.TotalNodes}, err
 }
 
-// LLMTokensSince sums tokens.total of bank's last-day buckets at or after since.
+// LLMTokensSince is bank's LLM spend (tokens.total plus thoughts) in the
+// buckets of llm-requests/stats?call_type=llm&period=1d that end after since.
+//
+// Read rule (spec 4.8): Hindsight 1.3.2 truncates each bucket's time to the
+// hour (trunc "hour" for period 1d), so a bucket is counted when it overlaps
+// [since, now], never by its start alone: a bucket that starts before since
+// holds the calls made after it too. The count can therefore include up to an
+// hour before since, which errs toward the cap. Trace rows are flushed within
+// half a second and kept one day (retention_days 1), so there is no lag worth
+// waiting for and since must be under a day old.
 func (c *Client) LLMTokensSince(ctx context.Context, bank string, since time.Time) (int, error) {
-	var out struct {
-		Buckets []struct {
-			Time   string `json:"time"`
-			Tokens struct {
-				Total int `json:"total"`
-			} `json:"tokens"`
-		} `json:"buckets"`
-	}
+	var out llmStats
 	if err := c.do(ctx, http.MethodGet, bankPath(bank, "llm-requests", "stats")+"?call_type=llm&period=1d", nil, &out); err != nil {
 		return 0, err
 	}
+	return out.tokensSince(since), nil
+}
+
+// llmStats is the part of Hindsight's LLMRequestStatsResponse the cap reads.
+type llmStats struct {
+	Trunc   string `json:"trunc"`
+	Buckets []struct {
+		Time   string `json:"time"`
+		Tokens struct {
+			Total    int `json:"total"`
+			Thoughts int `json:"thoughts"`
+		} `json:"tokens"`
+	} `json:"buckets"`
+}
+
+func (s llmStats) tokensSince(since time.Time) int {
+	width := time.Hour
+	if s.Trunc == "day" {
+		width = 24 * time.Hour
+	}
 	total := 0
-	for _, b := range out.Buckets {
-		if t := parseTime(b.Time); !t.IsZero() && !t.Before(since) {
-			total += b.Tokens.Total
+	for _, b := range s.Buckets {
+		if t := parseTime(b.Time); !t.IsZero() && t.Add(width).After(since) {
+			total += b.Tokens.Total + b.Tokens.Thoughts
 		}
 	}
-	return total, nil
+	return total
 }
 
 func parseTime(s string) time.Time {

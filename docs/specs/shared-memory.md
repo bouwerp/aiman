@@ -399,7 +399,11 @@ Read from `hindsight-docs/static/openapi.json` (API version 1.3.2). Every reques
 | page | `GET /v1/default/banks/{id}/pages/{page_id}` | | `id`, `name`, `body`, `timestamp` |
 | forget | `PATCH /v1/default/banks/{id}/memories/{memory_id}` | `state: "invalidated"`, `reason` | 404 is not found |
 | bank stats | `GET /v1/default/banks/{id}/stats` | | `total_documents`, `total_nodes` |
-| LLM spend | `GET /v1/default/banks/{id}/llm-requests/stats?call_type=llm&period=1d` | | `buckets[].time`, `buckets[].tokens.total` |
+| LLM spend | `GET /v1/default/banks/{id}/llm-requests/stats?call_type=llm&period=1d` | | `trunc`, `buckets[].time`, `buckets[].tokens.total`, `buckets[].tokens.thoughts` |
+
+LLM-spend stats: each bucket's `time` is its start, truncated to `trunc` (`hour` for `period=1d`) and written in Python isoformat (`2026-12-11T08:00:00+00:00`); `tokens.total` is input plus output and excludes `thoughts`. Read rule (`Client.LLMTokensSince`): a bucket counts when it overlaps `[since, now]`, that is when `time` plus one `trunc` is after `since`, and it adds `total + thoughts`. A bucket that starts before `since` still holds the calls made after it, so the count may include up to an hour before `since`, which errs toward the cap. Trace rows are flushed within 0.5 s and kept `retention_days` (1), so there is no lag to wait for and `since` must be under a day old. `internal/memory/testdata/llm_stats_1d.json` is a captured answer.
+
+Recall cost: the api reranks fused candidates with the local cross-encoder `hindsight-ai/hs-rerank-1` on CPU, which is nearly all of a recall's time. The compose file's recall block (`internal/memory/engine/compose.go`) sets `HINDSIGHT_API_RERANKER_MAX_CANDIDATES=30`, `HINDSIGHT_API_RERANKER_MAX_TOKENS_PER_CANDIDATE=128` and `HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true` on the api, and gives the api 2 CPUs.
 
 Enums: recall `types` is `world`, `experience`, `observation`; `tags_match` is `any`, `all`, `any_strict`, `all_strict`, `exact`; `budget` is `low`, `mid`, `high`; `update_mode` is `replace` or `append` (append needs `document_id`). The fake in `internal/memory/memorytest` refuses anything outside this table.
 
@@ -873,6 +877,10 @@ memory:
 19. A4: provider resolution reads the host logins with `engine.ReadHostLogins(home, now)` (a read-only pass, no copy touched) before `ResolveProvider`, then runs one `Mirror` pass with the resolved provider. A `Mirror` pass with nothing named would remove the copy the running engine reads. The engine package also exports `ReadPick`, `WritePick`, `ReadClaudeToken` and `Own.Has`.
 20. A4: the reconciler's `Engine` seam and the 5-minute mirror loop share one resolver (`memoryLLM` in `cmd/aiman/memory_serve.go`); the broker's `llm` and `memory.status`'s three keys read its last result, so a lapsed token shows `expired` within one pass (at most 5 minutes). An explicit login provider whose only host login lapsed runs as `none` and reports `llm: expired`.
 21. A4: `aiman memory status` prints `llm: <provider> (<source>), <state>` and one `login <provider>:` line per login; an older serve without the keys keeps `llm: <state>`.
+
+18. B4: the spend read counts a bucket that overlaps `since` (4.8). It compared the bucket's start with `since`, and Hindsight truncates the start to the hour, so the current hour's spend never counted after a mid-hour `since`: the eval, which reads from its run start, always saw 0. The broker, reading from local midnight, lost only the hour that holds midnight in a zone whose midnight is not on a UTC hour. Thoughts tokens now count.
+19. B4: recall is tuned for the 3 s hook budget (4.8). With Hindsight's default of 300 rerank candidates on 1 CPU, a bank of 300 notes recalled in 31.4 s p50 and 34.7 s p95; 30 candidates cut at 128 tokens, bucket batching and 2 api CPUs measured 1.42 s p50 and 1.70 s p95 warm. The first recall after the api starts loads the reranker and took 3.3 s; Hindsight 1.3.2 has no preload setting. The cap also limits a recall to 30 results.
+20. B4 measured that deviation 9 does not hold: a `notes` retain spends no extraction tokens, but each one still starts consolidation (`consolidation`, `consolidation_dedup`) and a page refresh, which do. 300 notes cost about 1.7M Haiku tokens of consolidation, while the queue lets notes past the cap.
 
 ## 12. Open items
 
