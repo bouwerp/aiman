@@ -15,11 +15,13 @@ import (
 	"github.com/bouwerp/aiman/internal/memory"
 	"github.com/bouwerp/aiman/internal/memory/engine"
 	"github.com/bouwerp/aiman/internal/server"
-	"github.com/bouwerp/aiman/internal/sharedkeys"
 )
 
 // memoryDrainEvery is how often serve sends the retain queue to the engine.
 const memoryDrainEvery = 10 * time.Second
+
+// memoryMirrorEvery is how often serve refreshes the host login copies.
+const memoryMirrorEvery = 5 * time.Minute
 
 // memoryAPIContainer is the engine's API container: compose project
 // engine.Project, service api.
@@ -32,7 +34,9 @@ const memoryAPIContainer = engine.Project + "-api-1"
 // log line.
 func wireMemory(ctx context.Context, srv *server.Server, mc config.MemoryConfig, home string, db *sql.DB, turns memory.TurnReader) {
 	dir := engine.DefaultDir(home)
-	r := newMemoryReconciler(srv, mc, home)
+	llm := newMemoryLLM(home, mc)
+	srv.SetMemoryLLMInfo(llm.info)
+	r := newMemoryReconciler(srv, mc, home, llm)
 	srv.OnPressureOpen(r.Kick)
 	srv.SetMemoryEngineState(func() (string, string) {
 		st := r.Status()
@@ -43,6 +47,7 @@ func wireMemory(ctx context.Context, srv *server.Server, mc config.MemoryConfig,
 	if !mc.EnabledOrDefault() {
 		return
 	}
+	go llm.mirrorLoop(ctx)
 	if err := engine.DockerCLI().Compose(ctx); err != nil {
 		log.Printf("memory: off until serve restarts with Docker compose: %v", err)
 		return
@@ -61,7 +66,7 @@ func wireMemory(ctx context.Context, srv *server.Server, mc config.MemoryConfig,
 			DailyRetainTokens: mc.DailyRetainTokensOrDefault(),
 			RecallBudget:      mc.RecallBudgetOrDefault(),
 		},
-		LLM:         memoryLLMState(home, mc.LLMProviderOrDefault()),
+		LLM:         llm.state,
 		Turns:       turns,
 		ImageDigest: memoryImageDigest,
 		WantDigest:  imageDigest(engine.HindsightImage),
@@ -90,36 +95,15 @@ func wireMemory(ctx context.Context, srv *server.Server, mc config.MemoryConfig,
 
 // newMemoryReconciler builds the engine reconciler with serve's real seams
 // (docs/specs/shared-memory.md 14.5).
-func newMemoryReconciler(srv *server.Server, mc config.MemoryConfig, home string) *engine.Reconciler {
+func newMemoryReconciler(srv *server.Server, mc config.MemoryConfig, home string, llm *memoryLLM) *engine.Reconciler {
 	dir := engine.DefaultDir(home)
 	port := mc.PortOrDefault()
-	base := engine.Options{
-		Dir:         dir,
-		Port:        port,
-		LLMProvider: mc.LLMProviderEffective(),
-		LLMModel:    mc.LLMModelOrDefault(),
-	}
-	var warnOnce sync.Once
-	var lastWhy string
-	var whyMu sync.Mutex
-	engineOpts := func() (engine.Options, string) {
-		warnOnce.Do(func() {
-			for _, w := range mc.MemoryWarnings() {
-				log.Printf("memory: %s", w)
-			}
-		})
-		key, opts, why := memoryEngineKey(home, base)
-		whyMu.Lock()
-		if why != lastWhy && why != "" {
-			log.Printf("memory: %s", why)
-		}
-		lastWhy = why
-		whyMu.Unlock()
-		return opts, key
-	}
 	return engine.NewReconciler(engine.ReconcileOptions{
-		Enabled:  mc.EnabledOrDefault(),
-		Engine:   engineOpts,
+		Enabled: mc.EnabledOrDefault(),
+		Engine: func() (engine.Options, string) {
+			key, opts := llm.resolve()
+			return opts, key
+		},
 		UnitPath: filepath.Join(home, ".config", "systemd", "user", engine.DefaultUnit),
 		UnitFile: []byte(remotesvc.UnitFile(remotesvc.KindMemory)),
 		Units:    engine.SystemctlUser,
@@ -136,34 +120,78 @@ func newMemoryReconciler(srv *server.Server, mc config.MemoryConfig, home string
 	})
 }
 
-// memoryLLMState answers the broker's LLM state: "none" unless the provider
-// is anthropic, else "ok" while Pi's auth holds an Anthropic key and
-// "missing_key" when it does not. The key file is read at most once a minute.
-func memoryLLMState(home, provider string) func() string {
-	if provider != config.MemoryLLMAnthropic {
-		return func() string { return "none" }
+// memoryLLM keeps serve's latest provider resolution (spec 15.4): the
+// reconciler resolves on every step, the mirror loop every
+// memoryMirrorEvery, and the broker and memory.status read the result.
+type memoryLLM struct {
+	home    string
+	setting string
+	base    engine.Options
+
+	mu      sync.Mutex
+	res     memoryResolution
+	done    bool
+	lastWhy string
+}
+
+func newMemoryLLM(home string, mc config.MemoryConfig) *memoryLLM {
+	return &memoryLLM{
+		home:    home,
+		setting: mc.LLMProviderSetting(),
+		base: engine.Options{
+			Dir:      engine.DefaultDir(home),
+			Port:     mc.PortOrDefault(),
+			LLMModel: mc.LLM.Model,
+		},
 	}
-	var (
-		mu     sync.Mutex
-		state  string
-		readAt time.Time
-	)
-	return func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		if state != "" && time.Since(readAt) < time.Minute {
-			return state
+}
+
+// resolve runs one resolution and mirror pass, logs a new warning once, and
+// returns the LLM key and engine options. Calls are serialised.
+func (m *memoryLLM) resolve() (string, engine.Options) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key, opts, res := memoryEngineKey(m.home, m.setting, m.base, time.Now())
+	if res.why != m.lastWhy && res.why != "" {
+		log.Printf("memory: %s", res.why)
+	}
+	m.lastWhy = res.why
+	m.res, m.done = res, true
+	return key, opts
+}
+
+// current is the latest resolution, resolving first when there is none.
+func (m *memoryLLM) current() memoryResolution {
+	m.mu.Lock()
+	res, done := m.res, m.done
+	m.mu.Unlock()
+	if !done {
+		m.resolve()
+		m.mu.Lock()
+		res = m.res
+		m.mu.Unlock()
+	}
+	return res
+}
+
+// state is the broker's LLM state: ok, expired, missing_key or none.
+func (m *memoryLLM) state() string { return m.current().llmState() }
+
+// info is memory.status's llm_provider, llm_source and llm_logins.
+func (m *memoryLLM) info() server.MemoryLLMInfo { return m.current().llmInfo() }
+
+// mirrorLoop refreshes the login copies every memoryMirrorEvery until ctx
+// ends. It never writes compose.yaml or restarts the engine.
+func (m *memoryLLM) mirrorLoop(ctx context.Context) {
+	t := time.NewTicker(memoryMirrorEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.resolve()
 		}
-		readAt = time.Now()
-		_, ok, err := sharedkeys.PiAnthropicKey(home)
-		if err != nil {
-			log.Printf("memory: reading Pi's auth: %v", err)
-		}
-		state = "missing_key"
-		if ok {
-			state = "ok"
-		}
-		return state
 	}
 }
 

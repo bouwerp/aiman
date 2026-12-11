@@ -40,6 +40,59 @@ func (s *Server) SetMemoryEngineState(fn func() (state, errText string)) {
 	s.memEngineState.Store(&fn)
 }
 
+// MemoryLLMLogin is one login provider's state in memory.status: never a
+// token, account id or email.
+type MemoryLLMLogin struct {
+	Source    string    // "own", "mirror" or ""
+	Present   bool      // an own login, or a usable host login
+	ExpiresAt time.Time // the host login's expiry; zero for an own login or none
+	Expired   bool
+	Error     string // a parse failure, naming the file and a position only
+}
+
+// MemoryLLMInfo is the engine's resolved LLM provider and its logins, keyed
+// by provider (claude-code, openai-codex, xai-oauth).
+type MemoryLLMInfo struct {
+	Provider string
+	Source   string
+	Logins   map[string]MemoryLLMLogin
+}
+
+// SetMemoryLLMInfo sets where memory.status reads llm_provider, llm_source
+// and llm_logins. nil (the default) leaves them out.
+func (s *Server) SetMemoryLLMInfo(fn func() MemoryLLMInfo) {
+	if fn == nil {
+		s.memLLMInfo.Store(nil)
+		return
+	}
+	s.memLLMInfo.Store(&fn)
+}
+
+// memLLMResult adds the LLM keys of memory.status to out.
+func (s *Server) memLLMResult(out map[string]any) {
+	fn := s.memLLMInfo.Load()
+	if fn == nil {
+		return
+	}
+	info := (*fn)()
+	logins := make(map[string]any, len(info.Logins))
+	for p, l := range info.Logins {
+		m := map[string]any{"source": l.Source, "present": l.Present}
+		if !l.ExpiresAt.IsZero() {
+			m["expires_at"] = l.ExpiresAt.UTC().Format(time.RFC3339)
+			m["expired"] = l.Expired
+		}
+		if l.Error != "" {
+			lines, _ := redact.Lines([]string{l.Error}, s.exactRedactions())
+			m["error"] = strings.Join(lines, " ")
+		}
+		logins[p] = m
+	}
+	out["llm_provider"] = info.Provider
+	out["llm_source"] = info.Source
+	out["llm_logins"] = logins
+}
+
 // memStatus answers memory.status with the reconciler's engine state and
 // error, with or without a broker.
 func (s *Server) memStatus(req Request, st memory.Status) Response {
@@ -54,6 +107,7 @@ func (s *Server) memStatus(req Request, st memory.Status) Response {
 	}
 	engine := out["engine"].(map[string]any)
 	engine["state"], engine["error"] = state, errText
+	s.memLLMResult(out)
 	return Response{ID: req.ID, Result: out}
 }
 

@@ -4067,7 +4067,7 @@ components:
         or repo:... is invalid_params, an unknown id not_found.
         memory.status {} answers {type: memory_status, enabled, engine:
         {healthy, version, image_digest, digest_ok, state, error}, llm: ok|missing_key|
-        none, queue: {queued, held, sent, failed}, today: {tokens, cap},
+        expired|none, llm_provider, llm_source, llm_logins, queue: {queued, held, sent, failed}, today: {tokens, cap},
         banks: [{id, documents, facts}], recall_failed_24h}, enabled false
         with no broker; a device read method. recall, reflect, pages and
         forget are unavailable with data.reason down while the engine is
@@ -4175,7 +4175,40 @@ components:
                 empty when there is none.
         llm:
           type: string
-          enum: [ok, missing_key, none]
+          enum: [ok, missing_key, expired, none]
+          description: >-
+            expired when the provider's only login is a host login whose
+            access token lapsed; retains wait until the host CLI refreshes it.
+        llm_provider:
+          type: string
+          enum: [anthropic, claude-code, openai-codex, xai-oauth, none]
+          description: The provider the engine runs with (memory.llm.provider, auto when unset).
+        llm_source:
+          type: string
+          enum: ["", pi, own, mirror]
+          description: Pi's Anthropic key, an own login (aiman memory auth) or a copy of the host CLI's login; empty for none.
+        llm_logins:
+          type: object
+          description: >-
+            One entry per login provider (claude-code, openai-codex,
+            xai-oauth). Never a token, account id or email.
+          additionalProperties:
+            type: object
+            properties:
+              source:
+                type: string
+                enum: ["", own, mirror]
+              present:
+                type: boolean
+              expires_at:
+                type: string
+                format: date-time
+                description: The host login's expiry; absent for an own login or one with no expiry.
+              expired:
+                type: boolean
+              error:
+                type: string
+                description: A parse failure naming the file and a position only.
         queue:
           type: object
           properties:
