@@ -1330,3 +1330,228 @@ No test needs Docker, systemd or the network. `wireMemory` has no acceptance tes
 5. A health failure leads to `failing` first, and the restart comes after the backoff (the States diagram), not at once (the Flow diagram). Backoff counts reset on the first healthy check.
 6. `disabled` runs `stop` and `disable` once per serve process and leaves the unit file in place; `aiman memory engine run` exits 0 for it anyway.
 7. The broker is built only when Docker answers at serve start; Docker installed later needs a serve restart for the broker.
+
+## 15. LLM providers and host login mirror (A4)
+
+Design: `.aiman_design_memory_auto.md` "LLM provider (spike b)", Decisions 14 and 17, Breakdown row A4. A4 owns `internal/memory/engine/mirror.go` (new), `internal/memory/engine/provider.go` (new), the provider parts of `internal/memory/engine/compose.go` and `engine.go` (`Options` fields, model default), `cmd/aiman/memory_auth.go` (new), the provider wiring in `cmd/aiman/memory_engine.go` and `cmd/aiman/memory_serve.go`, the `auth` line of `memoryOperatorUsage`, `internal/infra/config/memory.go` (`LLMProviderSetting`, warnings) and the three new `memory.status` keys. Retain needs an LLM; Hindsight 1.3.2 (pinned image, no change) serves three login-based providers besides `anthropic`. The host CLI stays the only refresher of its own login: aiman copies the current access token, never a refresh token.
+
+### 15.1 Providers and the auto pick
+
+`memory.llm.provider` takes `anthropic`, `claude-code`, `openai-codex`, `xai-oauth`, `none`, `auto` or nothing (nothing is `auto`). `config.MemoryConfig.LLMProviderSetting()` returns the value as written, `auto` when unset. `LLMProviderOrDefault` keeps answering `anthropic` for unset (frozen M1 test; it is the auto pick's first choice), and nothing new reads it. `MemoryWarnings` warns only for a value outside the seven above; `LLMProviderEffective` is removed once its two callers move to `engine.ResolveProvider`.
+
+```go
+// internal/memory/engine/provider.go
+const (
+    ProviderAnthropic  = "anthropic"
+    ProviderClaudeCode = "claude-code"
+    ProviderCodex      = "openai-codex"
+    ProviderXAI        = "xai-oauth"
+    ProviderNone       = "none"
+
+    SourcePi     = "pi"     // Pi's Anthropic API key
+    SourceMirror = "mirror" // a copy of the host CLI's login (15.2)
+    SourceOwn    = "own"    // a login made by `aiman memory auth` (15.5)
+
+    ClaudeTokenFile = "claude-setup-token" // in Options.Dir, 0600: own claude-code token
+    OwnCodexDir     = "codex-own"          // in Options.Dir, 0700: own Codex grant (auth.json)
+    OwnXAIDir       = "xai-own"            // in Options.Dir, 0700: own xAI grant (XAIStoreFile)
+    pickFile        = "llm-provider"       // in Options.Dir, 0600: the last auto pick, a name only
+)
+
+type Own struct{ Claude, Codex, XAI bool }
+
+// ReadOwnLogins: Claude when ClaudeTokenFile holds a non-empty value, Codex
+// when codex-own/auth.json exists, XAI when xai-own/xai_oauth.json exists.
+func ReadOwnLogins(dir string) Own
+
+type Logins struct {
+    PiKey    bool         // sharedkeys.PiAnthropicKey found a key
+    Own      Own
+    Mirror   MirrorResult // the latest Mirror pass
+    Previous string       // the stored auto pick, "" when none
+}
+
+type Resolved struct {
+    Provider string // one of the Provider constants
+    Source   string // SourcePi, SourceOwn, SourceMirror, or "" for none
+    Auto     bool   // the setting was unset or auto
+    Warning  string // set when an explicit setting runs as none; never a token
+}
+
+func ResolveProvider(setting string, l Logins) Resolved
+func DefaultModel(provider string) string
+```
+
+A provider is usable when: `anthropic`, Pi has a key; `claude-code`, `Own.Claude` or a mirror state present and not expired; `openai-codex`, `Own.Codex` or the same; `xai-oauth`, `Own.XAI` or the same. An own login wins over the mirror (`Source` `own`).
+
+- Auto: `anthropic` when usable; else the first usable of `claude-code`, `openai-codex`, `xai-oauth` in that order; else `none`. The pick is sticky: when `Previous` names a provider whose login is still present (own, or a mirror state with `Present`, expired or not), it stays picked even if one earlier in the order became usable; it changes only when its login is gone. This keeps a Claude token that lapses overnight from switching the engine to Codex and back. serve writes the pick to `<dir>/llm-provider` after each resolution and reads it as `Previous`.
+- Explicit `anthropic`, `claude-code`, `openai-codex` or `xai-oauth`: that provider when usable, else `none` with `Warning` (`memory.llm.provider <p> has no usable login; the engine runs with provider none`). `Previous` is ignored.
+- `none`: `none`, no warning. Any other value: `none` with a warning.
+- Retains wait while the provider is `none`, as today (3.5).
+
+Models: `Options.LLMModel` empty means `DefaultModel(provider)`: `anthropic` and `claude-code` `claude-haiku-5-5`, `openai-codex` `gpt-5.6-luna`, `xai-oauth` `grok-4.5` (the last two are Hindsight's own defaults, `hindsight_api/config.py` lines 1363 and 1378; Hindsight's `claude-code` default is `claude-sonnet-5-5`, aiman keeps Haiku for retain cost and speed). `memory.llm.model` set explicitly overrides for any provider; `LLMModelOrDefault` stays frozen, so the callers pass `m.LLM.Model` as written.
+
+### 15.2 Host login mirror
+
+```go
+// internal/memory/engine/mirror.go
+const (
+    MirrorClaudeDir       = "claude" // copy: claude/.credentials.json
+    MirrorCodexDir        = "codex"  // copy: codex/auth.json
+    MirrorXAIDir          = "xai"    // copy: xai/XAIStoreFile
+    XAIStoreFile          = "xai_oauth.json"
+    XAIPlaceholderRefresh = "aiman-mirror-no-refresh"
+)
+
+type MirrorState struct {
+    Provider  string    // ProviderClaudeCode, ProviderCodex or ProviderXAI
+    Present   bool      // the host file holds a usable login shape
+    ExpiresAt time.Time // zero when the token carries no expiry
+    Expired   bool      // !ExpiresAt.IsZero() && !ExpiresAt.After(now)
+    Written   bool      // this pass wrote the copy
+    Error     string    // a parse or write failure; never file content
+}
+
+type MirrorResult struct{ Providers []MirrorState } // claude-code, openai-codex, xai-oauth
+
+func (r MirrorResult) For(provider string) MirrorState // zero state with Provider set when absent
+
+// Mirror reads the three host logins under home, read-only, and keeps a
+// copy in dir for each provider named in write. It errors only for a
+// relative dir or a dir it cannot create; per-provider failures go in Error.
+func Mirror(home, dir string, now time.Time, write ...string) (MirrorResult, error)
+```
+
+Sources (opened read-only, never written, locked, chmodded or renamed; nothing else is created beside them):
+
+| Provider | Host file | Usable shape | Expiry |
+|---|---|---|---|
+| `claude-code` | `<home>/.claude/.credentials.json` | object `claudeAiOauth` with a non-empty string `accessToken` | `claudeAiOauth.expiresAt`, Unix milliseconds |
+| `openai-codex` | `<home>/.codex/auth.json` | `auth_mode` `chatgpt` and a non-empty `tokens.access_token` (an `apikey` file is not a login) | the access token's JWT `exp` claim (payload decoded, signature not checked); none when it does not parse |
+| `xai-oauth` | `<home>/.grok/auth.json` | entries whose key starts `https://auth.x.ai::` with a non-empty string `key` (the access token); the one with the latest `expires_at` wins | entry `expires_at`, RFC 3339 with nanoseconds |
+
+Copies (each in its own directory under `dir`, so the engine mounts a directory and sees a renamed file; a single-file bind mount keeps the old inode):
+
+| Copy | Content |
+|---|---|
+| `claude/.credentials.json` | `{"claudeAiOauth": <the source object without refreshToken and refreshTokenExpiresAt>}`; `mcpOAuth` and every other top-level key dropped |
+| `codex/auth.json` | `{"auth_mode":"chatgpt","tokens":{"access_token","account_id"},"last_refresh"}` from the source; `refresh_token`, `id_token` and `OPENAI_API_KEY` dropped |
+| `xai/xai_oauth.json` | Hindsight's store (`xai_oauth_auth.write_credential`): `{"auth_mode":"xai-oauth-device-code","tokens":{"access_token":<key>,"refresh_token":"aiman-mirror-no-refresh"},"expires_at":<unix seconds, float>,"obtained_at":0,"scope":"","token_endpoint":""}`. Hindsight refuses a store with no refresh token, hence the placeholder; the entry's real `refresh_token`, email and profile fields are never copied |
+
+Rules:
+
+- Directories 0700, files 0600, written by temp file and rename in the same directory, only when the bytes differ from the file on disk (compared with the copy as it is now, so a store Hindsight quarantined is written again on the next pass). The serialisation is deterministic (sorted keys) so an unchanged source never rewrites.
+- A copy exists only for a provider named in `write` whose source is present and not expired. Otherwise the copy is removed if one exists: a host logout, an expired token or a provider no longer in use leaves no token in the engine dir. A provider not named is still read and reported, so the auto pick can see it.
+- A malformed source is `Present: false` with `Error` naming the file and the JSON error position only; the other providers go on.
+- serve runs `Mirror` every 5 minutes (`memoryMirrorEvery`) from `wireMemory`, with `write` = the resolved provider when its source is `mirror`, else nothing; `aiman memory engine run` and `up` run it once before `Prepare`. The state goes to `memory.status` (15.6).
+- Expiry and refresh: the copy never gets a refresh token, so the engine can never rotate a host login (Codex and xAI rotate the refresh token on use; two owners break the host CLI with `refresh_token_reused`). A copy is as fresh as the host CLI's own last refresh. When the host CLI is idle long enough for its access token to lapse, retains fail until it runs again; `memory.status` shows `expired`.
+
+No restart on a token change. The copies are mounted, and the pinned Hindsight rereads them:
+
+- `claude-code`: every call starts a new `claude` CLI child (`claude_code_llm.py` line 474, `async for message in query(...)`), which reads `$HOME/.claude/.credentials.json` at start (the isolation env keeps `CLAUDE_SECURESTORAGE_CONFIG_DIR=""`, lines 105 to 108, so the canonical file is used).
+- `xai-oauth`: `XaiOAuthManager.get_access_token` calls `read_credential(self._token_path)` on every call (`xai_oauth_auth.py` line 702). With fewer than the skew seconds left it tries a refresh with the placeholder, which xAI rejects; Hindsight then quarantines the store (`quarantine_credential`), and the next mirror pass writes it again.
+- `openai-codex`: `CodexAuthManager` keeps the token in memory, and rereads `auth.json` when the token is within 60s of its `exp` or on a 401 (`refresh_tokens`, `codex_auth.py` lines 391 to 400, adopting the disk token when it is fresh). A host refresh well before expiry is therefore picked up at the old token's expiry or first rejection, not at once; that is enough, so no restart rule.
+
+The provider itself changes only at `Prepare` (engine start and the A1 reconcile, which writes `compose.yaml` from `ResolveProvider`); a mirror pass never changes it, so it never restarts the engine.
+
+### 15.3 Compose
+
+`Options` gains:
+
+```go
+LLMSource string // SourceMirror (also "") or SourceOwn; read for the login providers only
+UID, GID  int    // the api and worker user for a login provider; 0 means os.Getuid()/os.Getgid()
+```
+
+| Provider | api and worker env | api and worker volumes | `user` | `mem_limit` api / worker |
+|---|---|---|---|---|
+| `anthropic`, `none` | as today | none | none | 1200m / 1300m |
+| `claude-code`, mirror | `HOME=/home/hindsight` | `<dir>/claude:/home/hindsight/.claude:ro` | `<uid>:<gid>` | 1600m / 1700m |
+| `claude-code`, own | `HOME=/home/hindsight`; the token reaches `HINDSIGHT_API_LLM_API_KEY` through `api.env` (`WriteEnv`'s `llmKey`) | none | `<uid>:<gid>` | 1600m / 1700m |
+| `openai-codex` | `HOME=/home/hindsight`, `HINDSIGHT_API_LLM_CODEX_HOME=/creds/codex` | mirror `<dir>/codex:/creds/codex:ro`; own `<dir>/codex-own:/creds/codex` (rw: Hindsight persists the rotated grant) | `<uid>:<gid>` | 1200m / 1300m |
+| `xai-oauth` | `HOME=/home/hindsight`, `HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH=/creds/xai/xai_oauth.json` | mirror `<dir>/xai:/creds/xai`; own `<dir>/xai-own:/creds/xai` (both rw: Hindsight writes `xai_oauth.lock` and the quarantined store there) | `<uid>:<gid>` | 1200m / 1300m |
+
+- `HINDSIGHT_API_LLM_PROVIDER` is the resolved provider and `HINDSIGHT_API_LLM_MODEL` the model (15.1). `db` never gets a user, env or volume from A4.
+- `user`: the copies are 0600 and owned by serve's user, while the image runs as uid 1000. A login provider therefore runs api and worker as serve's uid and gid. Checked on the pinned image: started as uid 1004 with `HOME=/home/hindsight`, it loads the local embedder and reranker from the image's cache (`/home/hindsight/.cache`, mode 0755) with no permission error. The Codex read-only mount is safe: `oauth_store_lock` degrades to the in-process lock when the store directory is unwritable (`EROFS`/`EACCES`).
+- Limits: `claude-code` starts one CLI child per call, and retain runs in the worker (the api has `HINDSIGHT_API_WORKER_ENABLED=false`), so both containers get +400m. The sum is 3800m for that provider (3.6's 3000m sum and the frozen 3G test cover the default provider).
+- The compose file still holds no secret: mounts are paths, the token stays in the 0600 copy or `api.env`.
+
+`Prepare(o, llmKey)` is unchanged in shape. Its callers resolve first: `llmKey` is Pi's key for `anthropic`, the content of `ClaudeTokenFile` for `claude-code` own, else empty.
+
+### 15.4 Serve wiring
+
+- `wireMemory` and `memoryEngineSetup` build `Logins` from `sharedkeys.PiAnthropicKey`, `ReadOwnLogins(dir)`, a `Mirror` pass and `<dir>/llm-provider`, call `ResolveProvider(mc.LLMProviderSetting(), l)`, log its warning once, write the pick when `Auto`, and fill `Options{LLMProvider, LLMSource, LLMModel: mc.LLM.Model}`.
+- `memoryLLMState` answers `ok` when the resolved provider is usable, `expired` when its only login is a mirror state that is present and expired, `missing_key` for `anthropic` without a key, and `none` for `none`. The `llm` value `expired` is new in `memory.status`.
+- The 5-minute mirror loop re-resolves for status only; it rewrites copies, and never `compose.yaml`.
+
+### 15.5 `aiman memory auth`
+
+```
+aiman memory auth claude|codex|grok [--remove]
+```
+
+A fallback for a host with no CLI login (Decision 17). It runs on the host, needs no serve, and is the only writer of the own logins.
+
+```go
+// cmd/aiman/memory_auth.go
+type memoryAuthCommand struct {
+    Name   string
+    Args   []string
+    Env    []string // added to os.Environ()
+    Stdin  io.Reader
+    Stdout io.Writer
+    Stderr io.Writer
+}
+
+var memoryAuthRun = func(ctx context.Context, c memoryAuthCommand) error // exec; tests replace it
+
+func runMemoryAuth(args []string, stdin io.Reader, stdout, stderr io.Writer) error
+```
+
+`runMemory` routes `auth` to `runMemoryAuth(args[1:], os.Stdin, stdout, os.Stderr)`. The engine dir is `engine.DefaultDir(home)` with `home` from `os.UserHomeDir`, created 0700.
+
+- Arguments: exactly one provider word, optionally `--remove`. Anything else (another positional, `--token`, `--token=…`, any other flag) is `errUsage` before anything is read, run or written, and the message never repeats the argument. A token is never taken from argv, never printed, never in an error.
+- `claude`: reads stdin to EOF (at most 4 KiB), trims surrounding whitespace, and needs exactly one non-empty line with no inner whitespace or control character; else an error and nothing written. Writes the token to `<dir>/claude-setup-token` (0600, temp file and rename, no newline) and prints `stored a Claude setup token (<n> bytes); the engine uses it at its next start`. The token comes from `claude setup-token`, long-lived, with no refresh.
+- `codex`: creates `<dir>/codex-own` (0700) and runs `codex login --device-auth` with `CODEX_HOME=<dir>/codex-own`, stdin, stdout and stderr passed through so the operator sees the device code. This is a separate grant that Hindsight owns and refreshes (rw mount); it never touches `~/.codex`. After a zero exit `codex-own/auth.json` must exist (else an error) and is set to 0600.
+- `grok`: creates `<dir>/xai-own` (0700) and runs `docker run --rm -i --user <uid>:<gid> -e HOME=/home/hindsight -e HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH=/creds/xai/xai_oauth.json -v <dir>/xai-own:/creds/xai --entrypoint python3 <engine.HindsightImage> -m hindsight_api.engine.providers.xai_oauth_auth login` (Hindsight's own device login, `LOGIN_COMMAND`), streams passed through. Afterwards `xai-own/xai_oauth.json` must exist and is set to 0600. Never the mirror store `<dir>/xai`.
+- `--remove` deletes that provider's own login (the token file, or the whole `codex-own` or `xai-own` directory) and prints what it removed.
+- An own login wins over the mirror for its provider (15.1). The engine picks it up at its next start; the command prints that and restarts nothing.
+
+### 15.6 `memory.status`
+
+Three keys join the result (and `api/openapi.yaml`):
+
+```json
+"llm_provider": "claude-code",
+"llm_source": "mirror",
+"llm_logins": {
+  "claude-code":  {"source": "mirror", "present": true, "expires_at": "2026-12-11T09:00:00Z", "expired": false},
+  "openai-codex": {"source": "own",    "present": true},
+  "xai-oauth":    {"source": "",       "present": false, "error": "parse ~/.grok/auth.json: offset 31"}
+}
+```
+
+`source` is `own` when an own login exists, else `mirror` when the host file is present, else empty. `expires_at` (RFC 3339) and `expired` come from the mirror state and are absent for an own login or no expiry. No token, account id, email or file content appears. `aiman memory status` prints one line `llm: <provider> (<source>)` and one per login. serve reads them through `Server.SetMemoryLLMInfo(func() MemoryLLMInfo)`, set by `wireMemory` from the last resolution and mirror pass.
+
+### 15.7 A4 acceptance tests
+
+Header `// Acceptance tests for A4. Do not edit.`; fakes in `t.TempDir()` only.
+
+| File | Covers |
+|---|---|
+| `internal/memory/engine/mirror_acceptance_test.go` (`TestMirror…`) | each copy's shape, no refresh token, API key, MCP token or email, 0600 files in 0700 directories, host files byte-identical with the same mode and mtime, unchanged content not rewritten, a host token change and a quarantined store rewritten, expired reported and not written, missing and malformed sources absent (error never quoting content), a gone login removes its copy, only named providers written, Codex `apikey` mode not a login, latest `auth.x.ai` entry picked |
+| `internal/memory/engine/compose_provider_acceptance_test.go` (`TestComposeProvider…`) | env, volumes, `user` and limits per provider and source, the default models, an explicit model, the uid default, no token in compose, the auto pick order, own over mirror, the sticky pick, explicit settings with and without a login, `ReadOwnLogins` |
+| `cmd/aiman/memory_auth_acceptance_test.go` (`TestMemoryAuth…`) | claude token from stdin only to a 0600 file, argv tokens refused with nothing written or run, bad stdin refused, `--remove`, the codex and docker command lines with their own homes, 0600 after login, failure without a login file, unknown provider |
+
+```
+go test ./internal/memory/engine -run 'TestMirror|TestComposeProvider'
+go test ./cmd/aiman -run TestMemoryAuth
+```
+
+### 15.8 Deviations from the approved design
+
+1. The design's own-login table (`claude-code` by setup token, Codex and xAI by a separate grant) becomes the fallback; the default for those providers is the host login mirror (Decision 17).
+2. The design raised only the api limit for `claude-code`. Retain runs in the worker, so the worker gets the same +400m.
+3. Login providers run api and worker as serve's uid and gid, which the design did not mention: the 0600 copies are unreadable to the image's uid 1000.
+4. The auto pick is sticky (15.1) so an expiring token does not switch the provider and restart the engine.
+5. `aiman memory auth grok` stores the grant in `xai-own/`, not the mirror's `xai/`, so a mirror pass never overwrites an own grant.
