@@ -215,7 +215,7 @@ func startHostUpdates(ctx context.Context, srv *server.Server, m *selfupdate.Man
 	go m.Run(ctx)
 }
 
-const hostUsage = "Usage: aiman host stats [--json] | version [--json] | update [--json] | daemons [--json] | logs <serve|gateway|trigger> [--lines N] | restart <serve|gateway|trigger> [--force] | dump\n"
+const hostUsage = "Usage: aiman host stats [--json] | version [--json] | update [--json] | daemons [--json] | logs <serve|gateway|trigger|feed|memory> [--lines N] | restart <serve|gateway|trigger|feed|memory> [--force] | dump\n"
 
 // runHostUpdateCmd is `aiman host version` and `aiman host update`.
 func runHostUpdateCmd(args []string, out io.Writer) error {

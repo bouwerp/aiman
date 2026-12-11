@@ -61,7 +61,7 @@ func TestHostDaemonsReadsCachesAndLogs(t *testing.T) {
 		}
 	}
 	rows, err := h.Daemons(context.Background(), false)
-	if err != nil || len(rows) != 4 {
+	if err != nil || len(rows) != 5 {
 		t.Fatalf("rows %+v err %v", rows, err)
 	}
 	if s := rows[0]; s.Kind != "serve" || s.PID != os.Getpid() || s.RSSBytes == 0 || s.StartedAt.IsZero() || time.Since(s.StartedAt) < 0 {
@@ -75,6 +75,9 @@ func TestHostDaemonsReadsCachesAndLogs(t *testing.T) {
 	}
 	if f := rows[3]; f.Kind != "feed" || !f.Installed || f.Driver != "nohup" || f.Active != "active" || f.PID != os.Getpid() {
 		t.Fatalf("feed row %+v", f)
+	}
+	if m := rows[4]; m.Kind != "memory" || m.Installed {
+		t.Fatalf("memory row %+v", m)
 	}
 	n := calls.Load()
 	if _, err := h.Daemons(context.Background(), false); err != nil || calls.Load() != n {

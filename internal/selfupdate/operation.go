@@ -18,9 +18,10 @@ const (
 	OpRestartGateway = "restart-gateway"
 	OpRestartTrigger = "restart-trigger"
 	OpRestartFeed    = "restart-feed"
+	OpRestartMemory  = "restart-memory"
 )
 
-var operations = []string{OpRestartServe, OpRestartGateway, OpRestartTrigger, OpRestartFeed}
+var operations = []string{OpRestartServe, OpRestartGateway, OpRestartTrigger, OpRestartFeed, OpRestartMemory}
 
 // Operation refusal reasons.
 const (

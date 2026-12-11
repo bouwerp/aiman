@@ -400,6 +400,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 			return true, runFeedCollect(rest[2:])
 		}
 		return true, runFeed(rest[1:], os.Stdout)
+	case "memory":
+		return true, runMemory(rest[1:], os.Stdout)
 	}
 	return false, nil
 }

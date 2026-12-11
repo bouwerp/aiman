@@ -1045,7 +1045,7 @@ components:
           description: host.logs and harness.logs; default 200, at most 1000.
         daemon:
           type: string
-          enum: [serve, gateway, trigger]
+          enum: [serve, gateway, trigger, feed, memory]
           description: Target of host.logs and host.restart.
         refresh:
           type: boolean
@@ -2813,7 +2813,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [serve, gateway, trigger]
+          enum: [serve, gateway, trigger, feed, memory]
         installed:
           type: boolean
         driver:
@@ -2870,7 +2870,7 @@ components:
           const: host_logs
         daemon:
           type: string
-          enum: [serve, gateway, trigger]
+          enum: [serve, gateway, trigger, feed, memory]
         source:
           type: string
           enum: [journal, file]
@@ -2904,7 +2904,7 @@ components:
           description: Empty when accepted; busy, running, or a message otherwise.
         daemon:
           type: string
-          enum: [serve, gateway, trigger]
+          enum: [serve, gateway, trigger, feed, memory]
     HarnessRefusalData:
       type: object
       description: >
