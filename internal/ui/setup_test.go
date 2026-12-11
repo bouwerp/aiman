@@ -32,7 +32,7 @@ func TestNewSetupModel_ShowsConfiguredStatuses(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Integrations.Jira.IssueStatuses = []string{"Dev Ready", "Dev Review"}
 	m := NewSetupModel(cfg)
-	if got := m.inputs[3].Value(); got != "Dev Ready, Dev Review" {
+	if got := m.inputs[setupInputStatuses].Value(); got != "Dev Ready, Dev Review" {
 		t.Errorf("expected the statuses field pre-filled from config, got %q", got)
 	}
 }
@@ -41,10 +41,10 @@ func TestNewSetupModel_BlankStatusesShowDefaults(t *testing.T) {
 	m := NewSetupModel(&config.Config{})
 	// With nothing configured the field is left empty, and the placeholder names the
 	// defaults so the user can see what is in effect.
-	if got := m.inputs[3].Value(); got != "" {
+	if got := m.inputs[setupInputStatuses].Value(); got != "" {
 		t.Errorf("expected an empty statuses field, got %q", got)
 	}
-	if m.inputs[3].Placeholder == "" {
+	if m.inputs[setupInputStatuses].Placeholder == "" {
 		t.Error("expected a placeholder describing the default statuses")
 	}
 }
@@ -57,8 +57,8 @@ func TestSetupModel_SaveStoresStatuses(t *testing.T) {
 	}
 	cfg := &config.Config{}
 	m := NewSetupModel(cfg)
-	m.inputs[0].SetValue("https://example.atlassian.net")
-	m.inputs[3].SetValue("Dev Ready, In Development")
+	m.inputs[setupInputURL].SetValue("https://example.atlassian.net")
+	m.inputs[setupInputStatuses].SetValue("Dev Ready, In Development")
 
 	model, _ := m.save()
 	saved := model.(SetupModel)
@@ -71,20 +71,17 @@ func TestSetupModel_SaveStoresStatuses(t *testing.T) {
 	}
 }
 
-// A masked credential field must not cap near the credential's real length: a
-// truncated token looks identical to a correct one on screen and only surfaces
-// later as a 401. Atlassian's current tokens run ~192 chars, and the shared
-// 128 limit silently cut them, which presented as "no JIRA issues in the
-// picker" — nothing that points at the token at all.
-func TestSetupModelAcceptsFullLengthAPIToken(t *testing.T) {
-	cfg := &config.Config{}
-	m := NewSetupModel(cfg)
-
-	token := "ATATT" + strings.Repeat("x", 250)
-	m.inputs[2].SetValue(token)
-	if got := m.inputs[2].Value(); got != token {
-		t.Fatalf("token truncated to %d chars (limit %d), want all %d",
-			len(got), m.inputs[2].CharLimit, len(token))
+// The wizard asks for URL, email and statuses only; the API token lives in
+// the Jira auth file that aiman jira auth set writes.
+func TestSetupModelInputsAreURLEmailAndStatuses(t *testing.T) {
+	m := NewSetupModel(&config.Config{})
+	if len(m.inputs) != setupInputCount || setupInputCount != 3 {
+		t.Fatalf("setup has %d inputs, want 3", len(m.inputs))
+	}
+	if !strings.Contains(m.inputs[setupInputURL].Placeholder, "URL") ||
+		!strings.Contains(m.inputs[setupInputEmail].Placeholder, "Email") ||
+		!strings.Contains(m.inputs[setupInputStatuses].Placeholder, "Dev Ready") {
+		t.Fatalf("unexpected inputs: %q, %q, %q", m.inputs[0].Placeholder, m.inputs[1].Placeholder, m.inputs[2].Placeholder)
 	}
 }
 

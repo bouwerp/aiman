@@ -42,8 +42,8 @@ type serveConfigWriter interface {
 	WriteFile(ctx context.Context, path string, content []byte) error
 }
 
-func writeServeConfig(ctx context.Context, cfg *config.Config, host string, remote serveConfigWriter) error {
-	raw, err := configWithSSOFacts(cfg, host).MarshalServeConfig(host)
+func writeServeConfig(ctx context.Context, cfg *config.Config, host string, opts config.ServeConfigOptions, remote serveConfigWriter) error {
+	raw, err := configWithSSOFacts(cfg, host).MarshalServeConfigWith(host, opts)
 	if err != nil {
 		return fmt.Errorf("serializing Agent API settings: %w", err)
 	}
@@ -113,7 +113,14 @@ func logSSOFactsSkipped(host string, err error) {
 	}
 }
 
-func syncRemoteServeConfig(cfg *config.Config, host string) error {
+// serveConfigOptions is what the last serve probe of host says about it. With
+// no probe every option is false.
+func (m *Model) serveConfigOptions(host string) config.ServeConfigOptions {
+	d := m.daemons[domain.DaemonKey(host, string(remotesvc.KindServe))]
+	return config.ServeConfigOptions{JiraAuthOnHost: d.JiraAuthOnHost()}
+}
+
+func syncRemoteServeConfig(cfg *config.Config, host string, opts config.ServeConfigOptions) error {
 	r, ok := remoteForHost(cfg, host)
 	if !ok {
 		return fmt.Errorf("remote config not found for %s", host)
@@ -121,7 +128,7 @@ func syncRemoteServeConfig(cfg *config.Config, host string) error {
 	mgr := ssh.NewManager(ssh.Config{Host: r.Host, User: r.User, Root: r.Root})
 	ctx, cancel := context.WithTimeout(context.Background(), remotesvc.OpTimeout)
 	defer cancel()
-	return writeServeConfig(ctx, cfg, host, mgr)
+	return writeServeConfig(ctx, cfg, host, opts, mgr)
 }
 
 func (m *Model) selectedDaemon() (domain.Daemon, bool) {
@@ -260,14 +267,14 @@ func serviceOpScript(ctx context.Context, kind remotesvc.Kind, op, version strin
 	}
 }
 
-func remoteServiceOpCmd(cfg *config.Config, host string, kind remotesvc.Kind, op, version string, auto bool) tea.Cmd {
+func remoteServiceOpCmd(cfg *config.Config, host string, opts config.ServeConfigOptions, kind remotesvc.Kind, op, version string, auto bool) tea.Cmd {
 	return func() tea.Msg {
 		script, err := serviceOpScript(context.Background(), kind, op, version, auto)
 		if err != nil {
 			return serviceOpMsg{host: host, kind: kind, op: op, auto: auto, err: err}
 		}
 		if kind == remotesvc.KindServe && op != "stop" {
-			if err := syncRemoteServeConfig(cfg, host); err != nil {
+			if err := syncRemoteServeConfig(cfg, host, opts); err != nil {
 				return serviceOpMsg{host: host, kind: kind, op: op, auto: auto, err: err}
 			}
 		}
@@ -475,5 +482,5 @@ func (m *Model) runSelectedServiceOp(op, loading string) (tea.Model, tea.Cmd, bo
 		m.loadingNext = viewStateMain
 	}
 	m.state = viewStateLoading
-	return m, remoteServiceOpCmd(m.cfg, d.RemoteHost, kind, op, m.version, false), true
+	return m, remoteServiceOpCmd(m.cfg, d.RemoteHost, m.serveConfigOptions(d.RemoteHost), kind, op, m.version, false), true
 }

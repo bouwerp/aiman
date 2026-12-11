@@ -673,13 +673,30 @@ func (d DesignConfig) DirOrDefault() string {
 	return DefaultDesignDir
 }
 
+// ServeConfigOptions holds what the client knows about the host it pushes to.
+type ServeConfigOptions struct {
+	// JiraAuthOnHost leaves the Jira API token out: the host reads its own
+	// from its Jira auth file.
+	JiraAuthOnHost bool
+}
+
 // MarshalServeConfig serializes the settings a remote Agent API needs.
 func (c *Config) MarshalServeConfig(host string) ([]byte, error) {
+	return c.MarshalServeConfigWith(host, ServeConfigOptions{})
+}
+
+// MarshalServeConfigWith is MarshalServeConfig with opts applied. It never
+// changes the receiver.
+func (c *Config) MarshalServeConfigWith(host string, opts ServeConfigOptions) ([]byte, error) {
 	if c == nil {
 		return yaml.Marshal(ServeConfig{})
 	}
+	integrations := c.Integrations
+	if opts.JiraAuthOnHost {
+		integrations.Jira.APIToken = ""
+	}
 	return yaml.Marshal(ServeConfig{
-		Integrations:  c.Integrations,
+		Integrations:  integrations,
 		Git:           c.Git,
 		Skills:        c.Skills,
 		AgentDefaults: c.AgentDefaults,
@@ -971,7 +988,7 @@ func (c *Config) AutoUpdateRemotes() bool {
 type JiraConfig struct {
 	URL              string `yaml:"url"`
 	Email            string `yaml:"email"`
-	APIToken         string `yaml:"api_token"`
+	APIToken         string `yaml:"api_token,omitempty"`
 	TransitionStatus string `yaml:"transition_status,omitempty"` // Status to move issue to when starting (e.g. "In Development")
 	// IssueStatuses limits the issue picker to issues in these statuses. Empty falls back
 	// to jira.DefaultIssueStatuses.

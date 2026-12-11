@@ -711,6 +711,9 @@ func aimanRuntimeEnv(session *domain.Session) map[string]string {
 	if session.ParentID != "" {
 		env["AIMAN_PARENT_ID"] = session.ParentID
 	}
+	if issue := strings.TrimSpace(session.IssueKey); issue != "" {
+		env["AIMAN_ISSUE"] = issue
+	}
 	// Deliberately no AIMAN_SOCKET_PATH or AIMAN_BIN_PATH.
 	//
 	// Both used to be filled in from config.GetDir() and os.Executable() — but

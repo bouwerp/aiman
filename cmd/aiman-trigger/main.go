@@ -86,13 +86,21 @@ func run() error {
 	defer db.Close()
 
 	// 4. Initialize FlowManager dependencies
-	jiraProvider := jira.NewProvider(jira.Config{
+	home, _ := os.UserHomeDir()
+	jiraCfg := jira.Config{
 		URL:                     cfg.Integrations.Jira.URL,
 		Email:                   cfg.Integrations.Jira.Email,
 		APIToken:                cfg.Integrations.Jira.APIToken,
 		IssueStatuses:           cfg.Integrations.Jira.IssueStatuses,
 		AcceptanceCriteriaField: cfg.Integrations.Jira.AcceptanceCriteriaField,
-	})
+	}
+	if _, err := jira.MigrateFromConfig(home, jiraCfg); err != nil {
+		log.Printf("jira token migration: %v", err)
+	}
+	jiraProvider, err := jira.ProviderFromHome(home, jiraCfg)
+	if err != nil {
+		log.Printf("jira auth file: %v", err)
+	}
 	gitManager := git.NewManager(&cfg.Git)
 	localManager := local.NewExecutor("") // Default empty, overridden per-session
 	slugger := domain.NewGitSlugger()

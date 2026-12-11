@@ -10,12 +10,12 @@ import (
 )
 
 // gateGroups is a settings file's PreToolUse groups without the Slack,
-// Google and artifact guards, which every Claude install carries.
+// Google, artifact, secret, Jira and memory guards, which every Claude install carries.
 func gateGroups(hooks map[string]any) []any {
 	groups, _ := hooks["PreToolUse"].([]any)
 	var out []any
 	for _, g := range groups {
-		if !commandHasMarker(g, SlackGuardMarker) && !commandHasMarker(g, GoogleGuardMarker) && !commandHasMarker(g, ArtifactGuardMarker) && !commandHasMarker(g, SecretGuardMarker) && !commandHasMarker(g, MemoryGuardMarker) {
+		if !commandHasMarker(g, SlackGuardMarker) && !commandHasMarker(g, GoogleGuardMarker) && !commandHasMarker(g, ArtifactGuardMarker) && !commandHasMarker(g, SecretGuardMarker) && !commandHasMarker(g, JiraGuardMarker) && !commandHasMarker(g, MemoryGuardMarker) {
 			out = append(out, g)
 		}
 	}

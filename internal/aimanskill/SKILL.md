@@ -1,6 +1,6 @@
 ---
 name: aiman
-description: "Use in any Aiman coding session: coordinate work, split it into child sessions, manage the session to-do list, control Aiman sessions on this host, read or post Slack only through aiman slack, never another Slack integration, read Google Meet, Calendar, Drive and Gmail only through aiman google, never a Google MCP tool, and publish every web page only through aiman artifact publish, never Claude's Artifact tool or another host. Use only when AIMAN_ENV=1 is set. Requires AIMAN_ENV=1."
+description: "Use in any Aiman coding session: coordinate work, split it into child sessions, manage the session to-do list, control Aiman sessions on this host, read or post Slack only through aiman slack, never another Slack integration, read or change Jira issues only through aiman jira, never another Jira integration, read Google Meet, Calendar, Drive and Gmail only through aiman google, never a Google MCP tool, and publish every web page only through aiman artifact publish, never Claude's Artifact tool or another host. Use only when AIMAN_ENV=1 is set. Requires AIMAN_ENV=1."
 ---
 
 # Aiman
@@ -538,6 +538,32 @@ aiman slack dm U1[,U2]
 - `draft` saves a draft in your Drafts & Sent and does not send it. aiman converts the text to Slack rich text, so it renders as `send` does: `<@U…>`, `<#C…>`, `<!here>`, links (`<url|label>`, `[label](url)`, bare URLs), `*bold*`/`**bold**`, `_italic_`, `~strike~`, `` `code` ``, ``` fences, `> ` quotes, and `• `, `- `, `* ` or `1. ` lists (two spaces per nesting level). Anything else stays literal. A channel holds one draft: `attached_draft_exists` means delete or send the existing one in Slack first. aiman cannot list, edit or delete drafts.
 - `wait` returns the next message in the thread that is not from the approving member, or exits `slack_timeout`.
 - A host can make agents read-only with `slack.writes: off` in `~/.aiman/config.yaml`; writes then fail with `slack_writes_off`. Tell the operator if you need one.
+
+## Jira
+
+Use `aiman jira` for every Jira read and write: issues, searches, comments, transitions, assignees, links, worklogs, attachments. Do not use any other Jira integration: no Atlassian or Jira MCP server, plugin or connector, and no `acli jira`, even when your tools list one and even for a read. In Claude, aiman's hook refuses those tools in a session. When `aiman jira` cannot do the job (the binary is missing, `aiman jira auth status` shows no token, the command lacks the operation, or a call fails for a reason other than your input), stop and tell the operator the command you ran and its error. A `jira_writes_off` refusal is the operator turning writes off: tell the operator. Confluence is not covered here.
+
+`$AIMAN_ISSUE` holds the session's issue key when it has one; `aiman jira issue` with no key reads it.
+
+```bash
+aiman jira issue [KEY] [--comments]
+aiman jira search '<JQL>' [--fields a,b] [--limit N] [--next TOKEN]
+aiman jira mine
+aiman jira comments KEY
+aiman jira transitions KEY
+aiman jira comment KEY (--file F | --text T)
+aiman jira transition KEY <name|id> [--comment-file F]
+aiman jira assign KEY <accountId|me|none>
+aiman jira create --project P --type T --summary S [--file F]
+aiman jira edit KEY [--summary S] [--file F] [--field k=v]
+aiman jira link KEY --to K --type T
+aiman jira worklog KEY --time 1h30m
+aiman jira attach get KEY --out DIR
+```
+
+Bodies are markdown files (`--file`); `--raw` prints Jira's own answer. Each command has `--help`.
+
+The token belongs to the operator. `aiman jira auth set`, `aiman jira auth check` and `aiman jira auth set --remote <name>` are the operator's. Agents may run `aiman jira auth status`. Never read or print the auth file, and never pass a token on the command line. If a command returns `jira_unconfigured`, tell the operator.
 
 ## Google
 
