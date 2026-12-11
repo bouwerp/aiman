@@ -422,6 +422,9 @@ func slowCall(method string) (time.Duration, bool) {
 		return ReviewRunTimeout + 15*time.Second, true
 	case "handover.write":
 		return 30 * time.Second, true
+	case "memory.reflect":
+		// An LLM call inside the engine.
+		return 2 * time.Minute, false
 	case "resources.settings_set":
 		return ResourcesSettingsTimeout + 15*time.Second, true
 	case "harness.up":
