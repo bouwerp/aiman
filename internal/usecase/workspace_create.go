@@ -173,7 +173,14 @@ func (m *FlowManager) launchWorkspace(ctx context.Context, sshMgr domain.RemoteE
 	for i, mem := range session.Members {
 		slugs[i] = mem.Repo
 	}
-	prompt = InjectWorkspaceContext(ctx, sshMgr, dir, session.Group, slugs, prompt)
+	prompt = InjectSessionMemory(ctx, sshMgr, SessionPackRequest{
+		Dir:     dir,
+		Group:   session.Group,
+		Repos:   slugs,
+		Issue:   session.IssueKey,
+		Task:    sessionTask(config.Issue, config.InitialPrompt),
+		Session: session.ID,
+	}, prompt)
 	writeIntelBestEffort(ctx, sshMgr, withWorkingDir(*session, dir))
 	prompt = joinPrompt(prompt, config.InitialPrompt)
 	for _, n := range setupNotes {

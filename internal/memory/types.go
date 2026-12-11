@@ -94,10 +94,14 @@ type RecallItem struct {
 	At                   time.Time
 }
 
-// RetainRequest is memory.retain's parameters.
+// RetainRequest is memory.retain's parameters, plus what serve sets for its
+// own retains: Group tags an operator's retain (a session's group comes from
+// its scope), and Kind is note (empty), import or handover. The memory.retain
+// handler never decodes Group or Kind.
 type RetainRequest struct {
 	Text, Type, Repo string
 	Host             bool
+	Group, Kind      string
 }
 
 // RetainResult is memory.retain's and memory.retain_turns' answer.

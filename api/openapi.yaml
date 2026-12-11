@@ -997,6 +997,7 @@ components:
             - memory.pages
             - memory.forget
             - memory.status
+            - memory.import
             - todo.get
             - todo.summary
             - todo.add
@@ -4072,11 +4073,16 @@ components:
         forget are unavailable with data.reason down while the engine is
         not healthy; retain and retain_turns queue instead. Other params are
         ignored: banks, tags and filters always come from the caller.
+        memory.import {dry_run?} (operator only, needs_operator for every
+        session call; not a device method) queues every live context note
+        and agent-native memory once and answers {type: memory_import,
+        dry_run, imported, already, skipped, notes, agent, banks: {<bank>:
+        n}}; a dry run counts and writes nothing.
       required: [type]
       properties:
         type:
           type: string
-          enum: [memory_recall, memory_retain, memory_reflect, memory_pages, memory_page, memory_forgotten, memory_status]
+          enum: [memory_recall, memory_retain, memory_reflect, memory_pages, memory_page, memory_forgotten, memory_status, memory_import]
         banks:
           oneOf:
             - type: array

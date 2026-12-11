@@ -281,11 +281,18 @@ func RestartSession(ctx context.Context, remote domain.RemoteExecutor, engine do
 		}
 	}
 	prompt = restartPrompt(prompt, mode)
+	repos := []string{s.RepoName}
 	if s.IsWorkspace() {
-		prompt = InjectWorkspaceContext(ctx, remote, workingDir, s.Group, workspaceSlugs(*s), prompt)
-	} else {
-		prompt = InjectSharedContext(ctx, remote, workingDir, s.Group, s.RepoName, prompt)
+		repos = workspaceSlugs(*s)
 	}
+	prompt = InjectSessionMemory(ctx, remote, SessionPackRequest{
+		Dir:     workingDir,
+		Group:   s.Group,
+		Repos:   repos,
+		Issue:   s.IssueKey,
+		Task:    sessionTask(cfg.Issue, prompt),
+		Session: s.ID,
+	}, prompt)
 	writeIntelBestEffort(ctx, remote, withWorkingDir(*s, workingDir))
 	WriteMuseSessionID(ctx, remote, workingDir, agentCmd, s.ID)
 	if cfg.FreshAgent {

@@ -17,6 +17,7 @@ const memoryOperatorUsage = `usage: aiman memory <subcommand>
   pages [--repo R] [<page>] [--json]
   forget <bank> <id> [--json]
   retain <text> (--repo R | --host) [--type T] [--json]
+  import [--dry-run] [--json]
   engine run|up|down [--volumes]|health|install`
 
 // memoryOperatorCmd is `aiman memory status|reflect|pages|forget|retain`:

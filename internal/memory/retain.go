@@ -12,6 +12,8 @@ import (
 const (
 	maxRetainBytes = 16 << 10
 	kindNote       = "note"
+	kindImport     = "import"
+	kindHandover   = "handover"
 	kindTurns      = "turns"
 	strategyNotes  = "notes"
 )
@@ -20,7 +22,7 @@ const (
 var errHiddenRetain = fmt.Errorf("%w: hidden sessions do not retain", ErrScope)
 
 // Retain queues text for the caller's repo bank(s), or for the operator's
-// named repo or host bank (spec 4.6 and 5).
+// named repo or host bank (spec 4.6, 5 and 8.2).
 func (b *Broker) Retain(ctx context.Context, c Caller, r RetainRequest) (RetainResult, error) {
 	sc, err := scopeOf(c)
 	if err != nil {
@@ -32,33 +34,55 @@ func (b *Broker) Retain(ctx context.Context, c Caller, r RetainRequest) (RetainR
 	if !sc.operator && (r.Host || r.Repo != "") {
 		return RetainResult{}, fmt.Errorf("%w: only the operator may write host or another repository", ErrNeedsOperator)
 	}
+	targets, err := retainTargets(sc, r)
+	if err != nil {
+		return RetainResult{}, err
+	}
+	text, rows, err := b.retainRows(sc, r, targets)
+	if err != nil {
+		return RetainResult{}, err
+	}
+	return b.enqueue(ctx, text, rows)
+}
+
+// retainRows checks r and builds its cleaned text and one queue row per
+// target. An operator's Group tags every row; a session's group comes from
+// its scope.
+func (b *Broker) retainRows(sc scope, r RetainRequest, targets []target) (string, []newRow, error) {
 	strategy := strategyNotes
 	switch r.Type {
 	case "", "note":
 	case "fact":
 		strategy = ""
 	default:
-		return RetainResult{}, fmt.Errorf("%w: type must be note or fact", ErrInvalid)
+		return "", nil, fmt.Errorf("%w: type must be note or fact", ErrInvalid)
+	}
+	kind := r.Kind
+	switch kind {
+	case "":
+		kind = kindNote
+	case kindNote, kindImport, kindHandover:
+	default:
+		return "", nil, fmt.Errorf("%w: kind must be note, import or handover", ErrInvalid)
 	}
 	if r.Text == "" || len(r.Text) > maxRetainBytes {
-		return RetainResult{}, fmt.Errorf("%w: text must be 1 byte to 16 KiB", ErrInvalid)
+		return "", nil, fmt.Errorf("%w: text must be 1 byte to 16 KiB", ErrInvalid)
 	}
 	text := cleanText(r.Text, b.exact())
 	if text == "" {
-		return RetainResult{}, fmt.Errorf("%w: text is empty once injected blocks are removed", ErrInvalid)
+		return "", nil, fmt.Errorf("%w: text is empty once injected blocks are removed", ErrInvalid)
 	}
-	targets, err := retainTargets(sc, r)
-	if err != nil {
-		return RetainResult{}, err
+	if sc.operator {
+		sc.group = strings.TrimSpace(r.Group)
 	}
 	sum := sha256.Sum256([]byte(text))
 	doc := "note:" + hex.EncodeToString(sum[:])[:16]
 	rows := make([]newRow, 0, len(targets))
 	for _, t := range targets {
-		rows = append(rows, newRow{bank: t.bank, document: doc, kind: kindNote, strategy: strategy,
-			session: sc.session, item: sc.item(t, doc, kindNote, strategy, "", false)})
+		rows = append(rows, newRow{bank: t.bank, document: doc, kind: kind, strategy: strategy,
+			session: sc.session, item: sc.item(t, doc, kind, strategy, "", false)})
 	}
-	return b.enqueue(ctx, text, rows)
+	return text, rows, nil
 }
 
 func retainTargets(sc scope, r RetainRequest) ([]target, error) {
