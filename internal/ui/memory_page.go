@@ -30,6 +30,8 @@ type memStatus struct {
 	Engine  struct {
 		Healthy bool   `json:"healthy"`
 		Version string `json:"version"`
+		State   string `json:"state"`
+		Error   string `json:"error"`
 	} `json:"engine"`
 	LLM   string `json:"llm"`
 	Queue struct {
@@ -372,6 +374,12 @@ func (m *Model) renderMemoryPageView() string {
 			health = "unhealthy"
 		}
 		fmt.Fprintf(&b, "engine %s (%s)  llm %s\n", s.Engine.Version, health, s.LLM)
+		if s.Engine.State != "" {
+			fmt.Fprintf(&b, "engine state %s\n", s.Engine.State)
+			if s.Engine.Error != "" {
+				b.WriteString(errStyle.Render(s.Engine.Error) + "\n")
+			}
+		}
 		fmt.Fprintf(&b, "queue: queued %d  held %d  sent %d  failed %d\n",
 			s.Queue.Queued, s.Queue.Held, s.Queue.Sent, s.Queue.Failed)
 		fmt.Fprintf(&b, "today: %d/%d tokens\n", s.Today.Tokens, s.Today.Cap)
