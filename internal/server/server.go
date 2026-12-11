@@ -24,8 +24,6 @@ import (
 	"github.com/bouwerp/aiman/internal/hoststats"
 	"github.com/bouwerp/aiman/internal/infra/config"
 	"github.com/bouwerp/aiman/internal/limits"
-	"github.com/bouwerp/aiman/internal/memory"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 	"github.com/bouwerp/aiman/internal/review"
@@ -86,7 +84,9 @@ type Server struct {
 	remote   domain.RemoteExecutor
 	create   sessionCreator
 	ctxStore domain.ContextStore
-	pty      PTYRuntime
+	// notesState is the note store's wiring (SetNotes and friends).
+	notesState
+	pty PTYRuntime
 	// procInSession overrides inHolderTree, so tests can fake the ancestry check.
 	procInSession func(pid int) bool
 	// sessionOfPID overrides holderSessionOf, so tests can fake which
@@ -184,14 +184,8 @@ type Server struct {
 	// notifySweepEvery.
 	sweepEvery atomic.Int64
 
-	// memoryJobs queues handover-derived memory candidates for the laptop.
-	memoryJobs *memoryjob.Queue
-	// memBroker answers memory.recall and the other shared-memory methods;
-	// nil while memory is off (SetMemory).
-	memBroker atomic.Pointer[memory.Broker]
-	// memHome is the home memory.import reads agent memories under; empty
-	// is the user's home (SetMemoryHome).
-	memHome atomic.Pointer[string]
+	// handoverNotePut stores handover candidates as notes (SetHandoverNotePutter).
+	handoverNotePut HandoverNotePutter
 
 	// ciWatch polls watched sessions' PRs; nil until SetCIWatcher.
 	ciWatch *ciwatch.Watcher
@@ -204,7 +198,7 @@ type Server struct {
 	// children holds the child-care pass's verdicts and the probe's memo.
 	children childCare
 	// handovers runs handover child agents; nil until SetHandovers, and then
-	// writeHandover keeps the mechanical write and enqueues the memory job.
+	// writeHandover keeps the mechanical write and the child stores its notes.
 	handovers *handoverchild.Manager
 	// designer publishes design pages; nil until SetDesignPublisher.
 	designer *design.Publisher
@@ -313,12 +307,6 @@ type Server struct {
 
 	// localModels is the host's local-models reconciler; nil until SetLocalModels.
 	localModels atomic.Pointer[LocalModels]
-}
-
-// SetMemoryJobs attaches the memory-candidate queue. It stays nil when serve
-// could not open the queue; memory.jobs then returns an empty list.
-func (s *Server) SetMemoryJobs(q *memoryjob.Queue) {
-	s.memoryJobs = q
 }
 
 // SetAgentChoice sets the model tiers and the probe that reports whether a
@@ -554,7 +542,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchVerify(ctx, req)
 	case "ci.get", "ci.watch", "ci.local", "ci.status", "ci.gate", "ci.ready":
 		return s.dispatchCI(ctx, req)
-	case "context.put", "context.get", "context.list", "context.find", "context.pack", "context.stats", "context.verify":
+	case "context.put", "context.get", "context.list", "context.find", "context.pack", "context.stats", "context.verify",
+		"context.vote", "context.promote", "context.pin", "context.forget", "context.import":
 		return s.dispatchContext(ctx, req)
 	case "usage.get", "limits.get":
 		return s.dispatchUsage(ctx, req)
@@ -595,12 +584,6 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchReview(ctx, req)
 	case "handover.write", "handover.point":
 		return s.dispatchHandover(ctx, req)
-	case "memory.jobs", "memory.done":
-		return s.dispatchMemory(ctx, req)
-	case "memory.import":
-		return s.handleMemoryImport(ctx, req)
-	case "memory.recall", "memory.retain", "memory.retain_turns", "memory.reflect", "memory.pages", "memory.forget", "memory.status":
-		return s.dispatchSharedMemory(ctx, req)
 	case "todo.get", "todo.summary", "todo.add", "todo.update", "todo.move", "todo.remove", "todo.mirror", "todo.ensure_done", "todo.mark_met", "todo.gate", "todo.approve_design", "todo.approve_review", "steer.send":
 		return s.handleTodo(ctx, req)
 	case "steer.claim", "steer.ack":
@@ -647,17 +630,19 @@ func (s *Server) dispatchContext(ctx context.Context, req Request) Response {
 		return s.handleContextPack(ctx, req)
 	case "context.stats":
 		return s.handleContextStats(ctx, req)
+	case "context.vote":
+		return s.handleContextVote(ctx, req)
+	case "context.promote":
+		return s.handleContextPromote(ctx, req)
+	case "context.pin":
+		return s.handleContextPin(ctx, req)
+	case "context.forget":
+		return s.handleContextForget(ctx, req)
+	case "context.import":
+		return s.handleContextImport(ctx, req)
 	default:
 		return s.handleContextVerify(ctx, req)
 	}
-}
-
-// dispatchMemory routes the memory.* methods.
-func (s *Server) dispatchMemory(ctx context.Context, req Request) Response {
-	if req.Method == "memory.done" {
-		return s.handleMemoryDone(ctx, req)
-	}
-	return s.handleMemoryJobs(ctx, req)
 }
 
 // dispatchAgents routes the agents.* methods.

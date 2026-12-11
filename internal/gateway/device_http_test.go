@@ -88,7 +88,7 @@ func TestRPCAllowlistByToken(t *testing.T) {
 		{"host destructive", "pty.kill", true, false, http.StatusOK},
 		{"device read", "session.list", false, false, http.StatusOK},
 		{"device write", "session.prompt", false, false, http.StatusOK},
-		{"device unlisted", "context.put", false, false, http.StatusForbidden},
+		{"device unlisted", "context.find", false, false, http.StatusForbidden},
 		{"device unknown", "made.up", false, true, http.StatusForbidden},
 		{"device destructive without flag", "pty.kill", false, false, http.StatusForbidden},
 		{"device destructive with flag", "pty.kill", false, true, http.StatusOK},

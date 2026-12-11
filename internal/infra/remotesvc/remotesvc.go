@@ -16,7 +16,6 @@ const (
 	KindTrigger Kind = "trigger"
 	KindGateway Kind = "gateway"
 	KindFeed    Kind = "feed"
-	KindMemory  Kind = "memory"
 
 	// OpTimeout covers remote install/update (curl the GitHub binary) plus
 	// systemctl. The default SSH call deadline is too short for that.
@@ -31,8 +30,6 @@ func (k Kind) Unit() string {
 		return "aiman-gateway"
 	case KindFeed:
 		return "aiman-feed"
-	case KindMemory:
-		return memoryUnit
 	default:
 		return "aiman-serve"
 	}
@@ -57,8 +54,6 @@ func (k Kind) ExecLine() string {
 		return "%h/.local/bin/aiman-gateway"
 	case KindFeed:
 		return "%h/.local/bin/aiman feed collect"
-	case KindMemory:
-		return memoryExecLine
 	default:
 		return "%h/.local/bin/aiman serve"
 	}
@@ -72,8 +67,6 @@ func (k Kind) LogFile() string {
 		return "$HOME/.aiman/gateway.log"
 	case KindFeed:
 		return "$HOME/.aiman/feed.log"
-	case KindMemory:
-		return memoryLogFile
 	default:
 		return "$HOME/.aiman/serve.log"
 	}
@@ -87,8 +80,6 @@ func (k Kind) PidFile() string {
 		return "$HOME/.aiman/gateway.pid"
 	case KindFeed:
 		return "$HOME/.aiman/feed.pid"
-	case KindMemory:
-		return memoryPidFile
 	default:
 		return "$HOME/.aiman/serve.pid"
 	}
@@ -105,8 +96,6 @@ func (k Kind) procPattern() string {
 		return "^([^ ]*/)?aiman-gateway( |$)"
 	case KindFeed:
 		return "[a]iman feed collect"
-	case KindMemory:
-		return memoryProcPattern
 	default:
 		return "[a]iman serve"
 	}
@@ -139,16 +128,13 @@ func (k Kind) killMode() string {
 // gateway are the control plane: MemoryLow keeps their pages from reclaim while
 // agent sessions are under memory pressure, and the weights give them twice a
 // session's share of CPU and IO when the host is contended. The trigger daemon
-// has none; a late scheduled prompt costs nothing. The memory engine's lines
-// are limits, not protection (memory.go).
+// has none; a late scheduled prompt costs nothing.
 func (k Kind) protection() string {
 	switch k {
 	case KindServe:
 		return "MemoryLow=512M\nCPUWeight=200\nIOWeight=200\n"
 	case KindGateway:
 		return "MemoryLow=256M\nCPUWeight=200\nIOWeight=200\n"
-	case KindMemory:
-		return memoryLimits
 	default:
 		return ""
 	}
@@ -449,8 +435,6 @@ func nohupStart(k Kind) string {
 		cmd = bin + " serve"
 	case KindFeed:
 		cmd = bin + " feed collect"
-	case KindMemory:
-		cmd = bin + " memory engine run"
 	}
 	return fmt.Sprintf(`mkdir -p "$HOME/.aiman"
 if [ -f %[1]s ]; then kill "$(cat %[1]s)" 2>/dev/null || true; fi

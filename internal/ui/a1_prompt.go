@@ -47,11 +47,6 @@ func (m *Model) applyTrackedSessionMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyCIStatus(msg)
 	case verifyStartedMsg:
 		return m, m.applyVerifyStarted(msg)
-	case memoryJobsMsg, memoryProposalMsg, memorySavedMsg, memoryJobDoneMsg:
-		model, cmd := m.memoryCandidates.Update(msg)
-		m.memoryCandidates = model
-		m.syncMemoryMenuDesc()
-		return m, cmd
 	default:
 		return m, nil
 	}

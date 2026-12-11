@@ -19,7 +19,6 @@ import (
 	"github.com/bouwerp/aiman/internal/fsutil"
 	"github.com/bouwerp/aiman/internal/handover"
 	"github.com/bouwerp/aiman/internal/handoverchild"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/pane"
 	"github.com/bouwerp/aiman/internal/shellx"
 )
@@ -63,9 +62,7 @@ func (s *Server) HandoverDeps(store *handoverchild.Store, installed func(string)
 	if s.ctxStore != nil {
 		d.Context = s.ctxStore
 	}
-	if s.memoryJobs != nil {
-		d.Jobs = s.memoryJobs
-	}
+	d.Notes = serverNotes{s}
 	return d
 }
 
@@ -267,7 +264,7 @@ func (s *Server) noteForgetHandover(ctx context.Context, sess domain.Session) {
 // handover.
 //
 // With a handover child manager, every write also starts a child (or joins
-// the active one), and the run enqueues the memory job and stores the final
+// the active one), and the run puts its candidate notes and stores the final
 // note when it ends. A render whose sha256 matches the run that last rewrote
 // the file leaves that rewrite in place and starts nothing.
 func (s *Server) writeHandover(ctx context.Context, sess domain.Session, reason string, preferred ...string) (handoverResult, error) {
@@ -303,18 +300,6 @@ func (s *Server) writeHandover(ctx context.Context, sess domain.Session, reason 
 		agent = preferred[0]
 	}
 	child := s.startHandoverChild(ctx, sess, reason, in, rendered, sha, agent)
-	if child == "" && changed && s.memoryJobs != nil {
-		if err := s.memoryJobs.Enqueue(ctx, memoryjob.Job{
-			SessionID: sess.ID,
-			Reason:    reason,
-			Group:     sess.Group,
-			Repo:      sess.RepoName,
-			Label:     in.Label,
-			Source:    handover.NoteBody(in),
-		}); err != nil {
-			log.Printf("memory job: %s: %v", sess.ID, err)
-		}
-	}
 	return handoverResult{Path: path, Written: changed, NoteID: id, Child: child}, nil
 }
 
@@ -337,8 +322,8 @@ func (s *Server) childRewroteSameState(sessionID, sha, path string) bool {
 }
 
 // startHandoverChild starts a handover child, or joins the active one, and
-// returns its run id. A refused start returns "" so the caller enqueues the
-// memory job itself.
+// returns its run id. A refused start returns "", and the mechanical note
+// stands alone.
 func (s *Server) startHandoverChild(ctx context.Context, sess domain.Session, reason string, in handover.Input, rendered []byte, sha, preferred string) string {
 	// A terminal with no agent (a shell an agent opened with pty create) has
 	// no conversation to read; a child would spend an agent run on nothing.
@@ -564,4 +549,46 @@ func memberDiffStats(ctx context.Context, ex interface {
 		out = append(out, handover.RepoDiff{Repo: m.Repo, BaseBranch: handoverBaseLabel(base), DiffStat: stat})
 	}
 	return out
+}
+
+// HandoverNotePutter stores one handover candidate as a note through the
+// context write path (worker taint, redaction, repo bank).
+type HandoverNotePutter func(ctx context.Context, r handoverchild.NoteRequest) error
+
+// SetHandoverNotePutter sets the note write path handover candidates use.
+// Without one they are stored as plain context entries.
+func (s *Server) SetHandoverNotePutter(p HandoverNotePutter) { s.handoverNotePut = p }
+
+// serverNotes is handoverchild.NoteWriter backed by this server.
+type serverNotes struct{ s *Server }
+
+func (n serverNotes) PutNote(ctx context.Context, r handoverchild.NoteRequest) error {
+	if n.s.handoverNotePut != nil {
+		return n.s.handoverNotePut(ctx, r)
+	}
+	if n.s.ctxStore == nil {
+		return errors.New("context store unavailable")
+	}
+	ns, key := domain.ContextNSHost, "host"
+	switch {
+	case strings.TrimSpace(r.Repo) != "":
+		ns, key = domain.ContextNSRepo, strings.TrimSpace(r.Repo)
+	case strings.TrimSpace(r.Group) != "":
+		ns, key = domain.ContextNSGroup, strings.TrimSpace(r.Group)
+	}
+	sum := sha256.Sum256([]byte(r.RunID + "\n" + r.Candidate.Title))
+	_, err := n.s.ctxStore.Put(ctx, domain.ContextEntry{
+		ID:        "hov-" + hex.EncodeToString(sum[:8]),
+		Namespace: ns,
+		Key:       key,
+		Title:     r.Candidate.Title,
+		Abstract:  r.Candidate.Abstract,
+		Body:      r.Candidate.Body,
+		Type:      r.Candidate.Type,
+		Issue:     r.Issue,
+		SessionID: r.SessionID,
+		Source:    string(r.Source),
+		Author:    domain.ContextAuthorAiman,
+	})
+	return err
 }

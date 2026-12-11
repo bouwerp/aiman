@@ -21,7 +21,6 @@ import (
 	"github.com/bouwerp/aiman/internal/awsconsole"
 	"github.com/bouwerp/aiman/internal/awslogin"
 	"github.com/bouwerp/aiman/internal/ciwatch"
-	"github.com/bouwerp/aiman/internal/contextstore"
 	"github.com/bouwerp/aiman/internal/coordinator"
 	"github.com/bouwerp/aiman/internal/debuglog"
 	"github.com/bouwerp/aiman/internal/design"
@@ -38,7 +37,6 @@ import (
 	"github.com/bouwerp/aiman/internal/infra/sqlite"
 	"github.com/bouwerp/aiman/internal/limits"
 	"github.com/bouwerp/aiman/internal/localmodels"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/notify"
 	"github.com/bouwerp/aiman/internal/ptyruntime"
 	"github.com/bouwerp/aiman/internal/review"
@@ -241,31 +239,15 @@ func runServe() error {
 	extendServePath()
 	ensureAimanSkill(ctx, db)
 	ensureAgentHooks(agentHookOptions(cfg))
-	store := contextstore.NewFiles(contextstore.Root(dir))
-	if ix, err := contextstore.OpenIndex(db.DB(), db.Reader()); err != nil {
-		log.Printf("context index unavailable: %v", err)
-	} else {
-		reindexStart := time.Now()
-		updated, removed, err := store.Reindex(ctx)
-		if err != nil {
-			log.Printf("context index reindex: %v", err)
-		} else {
-			log.Printf("context index: reindexed %d, removed %d in %s", updated, removed, time.Since(reindexStart).Round(time.Millisecond))
-		}
-		store.AttachIndex(ix)
-	}
+	notes, store := openServeNotes(ctx, dir, db, cfg)
 	ptyMgr := ptyruntime.NewManager()
 	defer ptyMgr.CloseAll()
 	srv := server.New(ln, db, localExec, flow, store, ptyMgr, version)
+	wireServeNotes(ctx, srv, notes, cfg, home, root)
 	if err := srv.BackfillNames(ctx); err != nil {
 		log.Printf("session name backfill: %v", err)
 	}
 	flow.SetDoneItems(srv.DoneItems())
-	if jobs, err := memoryjob.Open(db.DB(), db.Reader()); err != nil {
-		log.Printf("memory jobs unavailable: %v", err)
-	} else {
-		srv.SetMemoryJobs(jobs)
-	}
 	todos := todo.NewFiles(filepath.Join(dir, "todos"))
 	srv.SetSteerDir(filepath.Join(dir, "steer"))
 	srv.SetSteerHooks(cfg.Sessions.SteerHooksOn())
@@ -498,7 +480,7 @@ func runServe() error {
 	srv.SetGoogle(server.GoogleOptions{Home: home})
 	transcripts := server.NewTranscriptSource(home)
 	srv.SetTranscripts(transcripts)
-	wireMemory(ctx, srv, cfg.Memory, home, db.DB(), server.NewMemoryTurns(transcripts))
+	go retireMemoryEngine(ctx, home)
 
 	childTracker := &coordinator.Tracker{
 		Todos:    srv.TodoAccess(),

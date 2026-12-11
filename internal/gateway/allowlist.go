@@ -31,7 +31,7 @@ var (
 		"local_models.list",
 		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 		"secret.list", "file.list", "file.get",
-		"memory.recall", "memory.pages", "memory.status",
+		"context.stats",
 	}
 	// deviceWriteMethods change state but cannot publish outside the host.
 	// todo.mirror is left out: it stands for the agent's own task list, which
@@ -40,6 +40,8 @@ var (
 	// without an explicit discard. todo.update and todo.remove on a gate item
 	// also need allow_destructive (gate_todo.go). feed.source_set is here for
 	// pausing; any other field needs allow_destructive (gate_feed_sources.go).
+	// context.put and context.vote carry source device (gate_context.go), and a
+	// host note from context.put needs allow_destructive.
 	// todo.approve_design and
 	// todo.approve_review stay here because serve accepts them only from the
 	// list's own session, and a device has no caller.
@@ -54,6 +56,7 @@ var (
 		"file.delete",
 		"feed.source_set",
 		"push.register", "push.unregister",
+		"context.put", "context.vote",
 	}
 	// deviceDestructiveMethods kill terminals, drop sessions, post to GitHub,
 	// replace agent installs, or amount to a shell on the host: raw terminal
@@ -76,9 +79,8 @@ var (
 	// running session's memory limits; session.limits is a read method whose
 	// writes (a size, clear or force) need allow_destructive (gate_limits.go). host.logs is here because pty.run could read the same
 	// journal; its redaction protects the screen, not this boundary.
-	// memory.forget is here because it deletes a shared memory for every
-	// session. memory.retain, memory.retain_turns and memory.reflect are on no
-	// device list: a phone does not write memories, and reflect spends tokens.
+	// context.forget, context.promote and context.pin change which notes every
+	// session gets. The other context reads stay off the device list.
 	deviceDestructiveMethods = []string{
 		"pty.input", "pty.create", "pty.run", "pty.kill", "pty.forget",
 		"session.create", "session.restart", "session.revive", "session.forget",
@@ -94,7 +96,7 @@ var (
 		"google.auth_start", "google.logout",
 		"feed.source_add", "feed.source_remove", "feed.source_test", "feed.source_backfill",
 		"feed.source_purge", "feed.source_dryrun",
-		"memory.forget",
+		"context.forget", "context.promote", "context.pin",
 	}
 	// gatewayMethods are answered by the gateway itself, not serve.
 	gatewayMethods = []string{"push.register", "push.unregister", "gateway.restart_serve"}

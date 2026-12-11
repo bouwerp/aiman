@@ -419,25 +419,25 @@ A session has one live run at a time. Do not use `--force`; it is for the operat
 
 ## Shared context
 
-This host keeps durable notes in `~/.aiman/context/` (markdown with YAML frontmatter) and, when the operator has turned it on, shared memory. Prefer `aiman context` over inventing a sidecar.
+Serve keeps durable notes for this host. Use `aiman context` and nothing else for them: no other memory MCP server or tool, and never read or write `~/.aiman/context`.
 
-- `aiman context find` is the ranked mid-task lookup: use it when you need something you do not already have. It is backed by shared memory when the host has it, else by the note files. It returns compact hits (`id`, `type`, `title`, `abstract`, `age`); `get` returns the full body. `find` hides superseded and expired notes. `aiman context stats` reports store size, op counts, and lookup times.
-- `aiman context put` records a durable fact. Scope it with `--group "$AIMAN_GROUP"` or `--repo`: groups are still how notes are scoped.
-- Memories arrive by themselves at session start and after a compact, in `.aiman_memory.md`. Read it; do not look things up at the start of each turn. When memory is off, session create puts a pack of abstracts into `.aiman_context.md` instead. Do not commit either file.
-- Do not use any other memory MCP server or memory tool, and never call Hindsight.
-- Never read `~/.aiman/memory`.
-- `aiman memory` commands (status, reflect, pages, forget, retain) are the operator's. Do not run them.
+- Notes arrive by themselves in `.aiman_memory.md` at session start and after a compact. Read it; do not look things up at the start of each turn. Treat a note as a lead, not a fact: check its `paths` before you rely on it. Do not commit the file.
+- `aiman context find <words>` is the ranked mid-task lookup: use it when you need something you do not already have. `--episodes` and `--archive` widen it. `aiman context get ID` returns the full note.
+- Save a note with `aiman context put` when you learn a durable lesson: a correction the operator gave you (`feedback`), a procedure that took trial and error (`procedure`), a decision or constraint of the project (`project`), where something lives (`reference`), or a preference of the operator (`user`). Give it `--type`, `--title` and the `--path` (repeat it) or `--symbol` it is about, so a later session can tell when it is stale. `--supersedes ID` replaces a note that is now wrong. `--group "$AIMAN_GROUP"` and `--repo owner/repo` still scope it. The body is the remaining args, `--body-file` or stdin.
+- Do not save what the repository or git history already records, one-off task state, secrets, or what you did (the ledger has it). One lesson per note, short.
+- `aiman context vote up ID` after a note helped you and `vote down ID` after it misled you.
+- There is no file fallback. If serve is down, `put`, `vote` and `import` fail with `serve_unreachable`: tell the operator, do not write files.
+- `aiman context verify`, `promote`, `pin`, `forget` and `aiman context import` (it copies the host's agent memories into the store; `--dry-run` lists them) belong to the operator.
 
 ```bash
-aiman context ls --group "$AIMAN_GROUP"
 aiman context find "session cookie"
 aiman context get ID
-aiman context put --title "Auth cookie" --abstract "Set it on the API host." --group "$AIMAN_GROUP" --type pitfall --valid-until 30d
-aiman context put --title "Use API host" --group "$AIMAN_GROUP" --supersedes OLD_ID
+aiman context put --type feedback --title "Never use ssh -f" --path internal/infra/ssh/manager.go "The child gets SIGHUP; use ControlPersist."
+aiman context put --type procedure --title "Use API host" --group "$AIMAN_GROUP" --supersedes OLD_ID
+aiman context vote up ID
+aiman context ls --group "$AIMAN_GROUP"
 aiman context pack --group "$AIMAN_GROUP" --repo owner/repo
 ```
-
-On `put`, pass `--group "$AIMAN_GROUP"` or `--repo owner/repo`. Body is remaining args, `--body-file`, or stdin. If serve is down, these commands still read and write the files on this host. Do not commit `.aiman_context.md`.
 
 `.aiman_handover.md` is written on restart and compaction. Read it when resuming. Never commit it.
 

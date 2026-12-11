@@ -695,7 +695,7 @@ func pathWithin(p, root string) bool {
 // retireHelpers ends what would otherwise outlive sess. A consult is retired,
 // because the tracker only sweeps consults of parents it still lists. A
 // reviewer is stopped, and its review's watcher finishes and cleans up. A
-// handover child is left to finish: it stores the note and memory job from the
+// handover child is left to finish: it stores the note and candidate notes from the
 // handover just written, and cleans up after itself.
 func (s *Server) retireHelpers(ctx context.Context, sess domain.Session, list []domain.Session) {
 	for _, kid := range list {

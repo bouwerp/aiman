@@ -20,17 +20,19 @@ const (
 	MemoryVendorText   = "text"
 )
 
-// memoryHookEvents are the events each hook vendor gets a memory group for.
-// Grok has no PreCompact: aiman registers none for it.
+// memoryHookEvents are the events each hook vendor gets a memory group for:
+// SessionStart only (it also fires after a compaction), so the pack is the
+// hook's one job.
 var memoryHookEvents = map[string][]string{
-	MemoryVendorClaude: {"SessionStart", "PreCompact", "Stop", "SessionEnd"},
-	MemoryVendorCodex:  {"SessionStart", "PreCompact", "Stop", "SessionEnd"},
-	MemoryVendorQwen:   {"SessionStart", "PreCompact", "Stop", "SessionEnd"},
-	MemoryVendorGrok:   {"SessionStart", "Stop", "SessionEnd"},
+	MemoryVendorClaude: {"SessionStart"},
+	MemoryVendorCodex:  {"SessionStart"},
+	MemoryVendorQwen:   {"SessionStart"},
+	MemoryVendorGrok:   {"SessionStart"},
 }
 
 // memoryHookAllEvents is every event a memory group may sit under, so turning
-// memory off removes groups a vendor no longer gets too.
+// memory off, and every install, removes the Stop, PreCompact and SessionEnd
+// groups an older install left behind.
 var memoryHookAllEvents = []string{"SessionStart", "PreCompact", "Stop", "SessionEnd"}
 
 func memoryHookPath(home string) string {
@@ -68,6 +70,13 @@ else
 fi
 exit 0
 `
+
+// MemorySaveReminderTurns is how many turns without an aiman context put the
+// Pi extension and the OpenCode plugin wait before they remind the agent.
+const MemorySaveReminderTurns = 20
+
+// MemorySaveReminder is the one note the plugins deliver per session.
+const MemorySaveReminder = "[aiman] notes: if you learned a durable lesson in this session, save it with aiman context put --type feedback|procedure|project|reference|user --title ... --path ..."
 
 // MemoryHookOutput is the stdout a vendor's hook prints to hand recalled text
 // to the model. Empty text gives empty output.
@@ -111,16 +120,21 @@ func toggleMemoryHooks(root map[string]any, home, vendor string, on bool) bool {
 }
 
 // memoryPluginCore is the JavaScript the Pi extension and the OpenCode plugin
-// share to recall and retain shared memory. It expects spawn, fs, os and path
+// share to pack notes at start and remind the agent to save one. It expects spawn, fs, os and path
 // to be imported by the including source.
 //
 // memoryHook runs "aiman memory hook --vendor text --event <event>" in a child
 // process and resolves with its stdout, "" on any failure. It does nothing
 // outside an aiman session or while ~/.aiman/hooks/memory-hook.sh is absent:
 // serve keeps that script in step with memory.enabled, so it is the switch.
-// memoryRecall delivers a SessionStart recall once, and only text that starts
-// with the recall prefix.
+// memoryRecall delivers the SessionStart pack once, and only text that starts
+// with the pack prefix. memoryReminder counts turns and delivers the save
+// reminder once, after MemorySaveReminderTurns turns with no tool call that
+// holds aiman context put.
 const memoryPluginCore = `
+const MEMORY_SAVE_REMINDER = "` + MemorySaveReminder + `";
+const MEMORY_REMINDER_TURNS = 20;
+
 const MEMORY_RECALL_PREFIX = "[aiman] memory:";
 
 function memoryOn() {
@@ -193,5 +207,31 @@ async function memoryRecall(deliver) {
   } catch {
     // A recall that cannot be delivered is dropped.
   }
+}
+
+function memoryReminder(deliver) {
+  let turns = 0;
+  let sent = false;
+  return {
+    turn() {
+      turns += 1;
+      if (sent || turns < MEMORY_REMINDER_TURNS || !memoryOn()) {
+        return;
+      }
+      sent = true;
+      Promise.resolve()
+        .then(() => deliver(MEMORY_SAVE_REMINDER))
+        .catch(() => {});
+    },
+    tool(event) {
+      try {
+        if (JSON.stringify(event).includes("aiman context put")) {
+          turns = 0;
+        }
+      } catch {
+        // An event that cannot be read is no save.
+      }
+    },
+  };
 }
 `
