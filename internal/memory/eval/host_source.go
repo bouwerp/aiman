@@ -20,6 +20,10 @@ import (
 type HostSourceOptions struct {
 	DB   *sql.DB // serve's database
 	Home string  // the host user's home, where agent transcripts live
+	// Roots are the directories holding <repo>@<branch> worktrees; they
+	// locate the transcripts of ended sessions, which serve's table no longer holds.
+	Roots   []string
+	NoTurns bool // list sessions without reading their transcripts (--dry-run)
 }
 
 // TaskFileName is the session task file Task is read from.
@@ -62,6 +66,7 @@ func (h hostSource) Sessions(ctx context.Context, since time.Time, repos []strin
 		agentID, agentPath, wd string
 	}
 	var picked []row
+	have := map[string]bool{}
 	for rows.Next() {
 		var r row
 		var created sql.NullTime
@@ -69,6 +74,7 @@ func (h hostSource) Sessions(ctx context.Context, since time.Time, repos []strin
 		if err := rows.Scan(&r.s.ID, &r.s.Repo, &r.s.Agent, &created, &role, &r.agentID, &r.agentPath, &r.wd); err != nil {
 			return nil, fmt.Errorf("memory eval: read sessions: %w", err)
 		}
+		have[r.agentID] = true
 		if domain.SessionRole(role).Hidden() || !created.Valid || created.Time.Before(since) {
 			continue
 		}
@@ -81,10 +87,16 @@ func (h hostSource) Sessions(ctx context.Context, since time.Time, repos []strin
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("memory eval: read sessions: %w", err)
 	}
+	_ = rows.Close()
 	out := make([]Session, 0, len(picked))
 	for _, r := range picked {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if h.o.NoTurns {
+			r.s.Task = ""
+			out = append(out, r.s)
+			continue
 		}
 		turns, err := h.turns(r.s.Agent, r.agentID, r.agentPath, r.wd)
 		if err != nil {
@@ -94,7 +106,11 @@ func (h hostSource) Sessions(ctx context.Context, since time.Time, repos []strin
 		r.s.Task = readTask(r.wd)
 		out = append(out, r.s)
 	}
-	return out, nil
+	ended, err := h.endedSessions(ctx, since, want, have)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, ended...), nil
 }
 
 func (h hostSource) hasMembersTable(ctx context.Context) (bool, error) {
@@ -117,6 +133,11 @@ func (h hostSource) turns(agentName, agentID, agentPath, wd string) ([]Turn, err
 		}
 		return nil, err
 	}
+	return h.turnsAt(path, kind)
+}
+
+// turnsAt reads one transcript file's turns.
+func (h hostSource) turnsAt(path, kind string) ([]Turn, error) {
 	n, err := normaliserFor(path, kind)
 	if err != nil {
 		if errors.Is(err, transcript.ErrNoTranscript) {
