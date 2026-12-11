@@ -68,7 +68,11 @@ type ReconcileOptions struct {
 	Docker Docker
 	Health func(ctx context.Context) error
 	Host   Host
-	Gate   func() bool                      // nil is always open
+	Gate   func() bool // nil is always open
+	// WarmUp runs once per start of the engine, in the background, the first
+	// time a health check passes: the api loads its reranker lazily, so the
+	// first recall otherwise pays about 3s. Its result is ignored. Nil is off.
+	WarmUp func(ctx context.Context)
 	Now    func() time.Time                 // nil is time.Now
 	Logf   func(format string, args ...any) // nil is log.Printf
 }
@@ -110,6 +114,7 @@ type Reconciler struct {
 	restarts     int    // consecutive health failures that led to failing
 	failedChecks int    // consecutive failed checks while running
 	pullPending  bool   // a pull since the last Prepare has not yet succeeded
+	warmed       bool   // WarmUp ran since the last start
 	disabledDone bool   // rule 1 stop and disable ran
 	logged       string
 }
@@ -187,6 +192,9 @@ func (r *Reconciler) setLocked(st State, errText string) {
 		r.since = r.o.Now()
 	}
 	r.state, r.err = st, errText
+	if st == StateStarting {
+		r.warmed = false
+	}
 	if st != StateFailing {
 		r.nextTry = time.Time{}
 		r.fromPull = false
@@ -482,7 +490,12 @@ func (r *Reconciler) Check(ctx context.Context) {
 	if herr == nil {
 		r.failedChecks, r.restarts = 0, 0
 		r.setLocked(StateRunning, "")
+		warm := r.o.WarmUp != nil && !r.warmed
+		r.warmed = true
 		r.mu.Unlock()
+		if warm {
+			go r.warm(ctx)
+		}
 		return
 	}
 	switch st {
@@ -538,4 +551,11 @@ func (r *Reconciler) failHealthLocked(err error) {
 	r.setLocked(StateFailing, err.Error())
 	r.nextTry = r.o.Now().Add(backoff(r.restarts))
 	r.restarts++
+}
+
+// warm runs the warm-up seam under a 30s cap.
+func (r *Reconciler) warm(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	r.o.WarmUp(ctx)
 }

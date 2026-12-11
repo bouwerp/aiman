@@ -63,6 +63,10 @@ type Config struct {
 	RetainTimeout time.Duration // per operation; 0 is 10m
 	MaxTrain      int           // newest train sessions kept; 0 is all
 	MaxQueries    int           // query sessions evaluated before stopping; 0 is all
+	// MaxRetainTokens stops retaining into an engine with spend counts once
+	// LLMTokensSince(run start) passes it; the remaining retains count as
+	// Skipped. 0 is no limit.
+	MaxRetainTokens int
 }
 
 // Defaults of Config's zero fields.
@@ -98,6 +102,7 @@ type EngineReport struct {
 	HitRate               float64
 	RecallP50, RecallP95  time.Duration
 	Retains, RetainFailed int
+	RetainSkipped         int  // retains not sent because MaxRetainTokens was spent
 	HasSpend              bool // Capabilities().Spend
 	RetainTokens          int  // with HasSpend: LLMTokensSince(run start) summed over trained banks
 	// RetainErrors holds the first MaxRetainErrors retain failures, one
@@ -168,7 +173,7 @@ func Run(ctx context.Context, cfg Config, src Source, engines map[string]memory.
 		trainedBanks[s.bank] = true
 	}
 	for _, er := range runs {
-		if err := retainAll(ctx, cfg, er, train); err != nil {
+		if err := retainAll(ctx, cfg, er, train, runStart); err != nil {
 			return rep, err
 		}
 		if err := readSpend(ctx, er, runStart); err != nil {
@@ -282,8 +287,9 @@ func engineRuns(engines map[string]memory.Engine) []*engineRun {
 }
 
 // retainAll retains every train session's turns into er's engine.
-func retainAll(ctx context.Context, cfg Config, er *engineRun, train []banked) error {
+func retainAll(ctx context.Context, cfg Config, er *engineRun, train []banked, runStart time.Time) error {
 	created := map[string]bool{}
+	capped := false
 	for _, s := range train {
 		if !created[s.bank] {
 			if err := er.eng.CreateBank(ctx, s.bank); err != nil {
@@ -300,6 +306,21 @@ func retainAll(ctx context.Context, cfg Config, er *engineRun, train []banked) e
 			}
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if !capped && cfg.MaxRetainTokens > 0 && er.eng.Capabilities().Spend {
+				spent := 0
+				for _, bank := range er.banks {
+					n, err := er.eng.LLMTokensSince(ctx, bank, runStart)
+					if err != nil {
+						return fmt.Errorf("memory eval: %s: spend of %s: %w", er.name, bank, err)
+					}
+					spent += n
+				}
+				capped = spent >= cfg.MaxRetainTokens
+			}
+			if capped {
+				er.report.RetainSkipped++
+				continue
 			}
 			if err := retainOne(ctx, cfg, er.eng, s, text); err != nil {
 				er.report.RetainFailed++

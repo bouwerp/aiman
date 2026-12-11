@@ -82,4 +82,7 @@ func printMemoryImport(w io.Writer, r memoryImportReply) {
 	for _, b := range banks {
 		_, _ = fmt.Fprintf(w, "  %s %d\n", b, r.Banks[b])
 	}
+	if !r.DryRun && r.Imported > 0 {
+		_, _ = fmt.Fprintln(w, "import spends LLM tokens (consolidation); the daily cap holds the queue")
+	}
 }

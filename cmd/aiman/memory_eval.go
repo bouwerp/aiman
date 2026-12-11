@@ -44,6 +44,7 @@ after the run; the FTS engine is a temporary file. Serve's engine is never touch
   --since D          start of the window: <n>d, a Go duration back from now, or YYYY-MM-DD (default 30d)
   --repos LIST       owner/name,... to evaluate (default all)
   --k N              items per recall given to the judge, 1 to 50 (default 8)
+  --max-retain-tokens N  stop retaining once the engine's LLM spend passes N, 0 for no limit (default 2000000)
   --judge-budget N   most judge calls, 0 for no limit (default 200)
   --judge-model M    the judge's model (default sonnet)
   --out FILE         also write the report as JSON (mode 0600)
@@ -62,18 +63,19 @@ const (
 )
 
 type memoryEvalOpts struct {
-	Since, Split time.Time
-	Repos        []string
-	K            int
-	JudgeBudget  int
-	JudgeModel   string
-	Out          string
-	Engines      []string
-	EvalPort     int
-	EvalProject  string
-	DryRun       bool
-	MaxTrain     int
-	MaxQueries   int
+	Since, Split    time.Time
+	Repos           []string
+	K               int
+	JudgeBudget     int
+	MaxRetainTokens int
+	JudgeModel      string
+	Out             string
+	Engines         []string
+	EvalPort        int
+	EvalProject     string
+	DryRun          bool
+	MaxTrain        int
+	MaxQueries      int
 }
 
 var memoryEvalDays = regexp.MustCompile(`^([0-9]+)d$`)
@@ -90,6 +92,7 @@ func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEv
 	o := memoryEvalOpts{}
 	fs.IntVar(&o.K, "k", eval.DefaultK, "")
 	fs.IntVar(&o.JudgeBudget, "judge-budget", 200, "")
+	fs.IntVar(&o.MaxRetainTokens, "max-retain-tokens", 2000000, "")
 	fs.StringVar(&o.JudgeModel, "judge-model", eval.DefaultJudgeModel, "")
 	fs.StringVar(&o.Out, "out", "", "")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "")
@@ -128,6 +131,9 @@ func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEv
 	}
 	if o.JudgeBudget < 0 {
 		return o, fmt.Errorf("aiman memory eval: --judge-budget %d is negative", o.JudgeBudget)
+	}
+	if o.MaxRetainTokens < 0 {
+		return o, fmt.Errorf("aiman memory eval: --max-retain-tokens %d is negative", o.MaxRetainTokens)
 	}
 	if o.MaxTrain < 0 {
 		return o, fmt.Errorf("aiman memory eval: --max-train %d is negative", o.MaxTrain)
@@ -324,14 +330,15 @@ func memoryEvalRun(ctx context.Context, o memoryEvalOpts, s memoryEngineSetup) (
 
 	redactions := memoryEvalRedactions(s.home)
 	cfg := eval.Config{
-		Since:       o.Since,
-		Split:       o.Split,
-		Repos:       o.Repos,
-		K:           o.K,
-		JudgeBudget: o.JudgeBudget,
-		Redactions:  redactions,
-		MaxTrain:    o.MaxTrain,
-		MaxQueries:  o.MaxQueries,
+		Since:           o.Since,
+		Split:           o.Split,
+		Repos:           o.Repos,
+		K:               o.K,
+		JudgeBudget:     o.JudgeBudget,
+		MaxRetainTokens: o.MaxRetainTokens,
+		Redactions:      redactions,
+		MaxTrain:        o.MaxTrain,
+		MaxQueries:      o.MaxQueries,
 	}
 	src := eval.NewHostSource(eval.HostSourceOptions{DB: db, Home: s.home, Roots: memoryEvalRoots(s)})
 	judge := eval.NewAgentJudge(eval.AgentJudgeOptions{Model: o.JudgeModel, Redactions: redactions})
@@ -407,15 +414,15 @@ func writeEvalReport(w io.Writer, r eval.Report) {
 	}
 	_, _ = fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ENGINE\tSESSIONS\tMEAN\tHIT RATE\tP50\tP95\tRETAINS\tFAILED\tRETAIN TOKENS")
+	_, _ = fmt.Fprintln(tw, "ENGINE\tSESSIONS\tMEAN\tHIT RATE\tP50\tP95\tRETAINS\tFAILED\tSKIPPED\tRETAIN TOKENS")
 	for _, e := range r.Engines {
 		tokens := "-"
 		if e.HasSpend {
 			tokens = strconv.Itoa(e.RetainTokens)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%.2f\t%.0f%%\t%s\t%s\t%d\t%d\t%s\n", e.Name, e.Sessions, e.MeanScore,
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%.2f\t%.0f%%\t%s\t%s\t%d\t%d\t%d\t%s\n", e.Name, e.Sessions, e.MeanScore,
 			e.HitRate*100, e.RecallP50.Round(time.Millisecond), e.RecallP95.Round(time.Millisecond),
-			e.Retains, e.RetainFailed, tokens)
+			e.Retains, e.RetainFailed, e.RetainSkipped, tokens)
 	}
 	_ = tw.Flush()
 	for _, e := range r.Engines {

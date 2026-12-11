@@ -117,6 +117,14 @@ func newMemoryReconciler(srv *server.Server, mc config.MemoryConfig, home string
 		},
 		Host: engine.LinuxHost(),
 		Gate: srv.PressureOpen,
+		WarmUp: func(ctx context.Context) {
+			key, err := engine.EnsureKey(dir)
+			if err != nil {
+				return
+			}
+			c := memory.NewClient(engine.BaseURL(port), key, nil)
+			_, _ = c.Recall(ctx, memory.HostBank, memory.RecallQuery{Query: "warm-up", Types: []string{"world"}, MaxTokens: 64})
+		},
 	})
 }
 

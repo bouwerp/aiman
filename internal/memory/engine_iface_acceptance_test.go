@@ -312,8 +312,13 @@ func TestEngineInterfaceRecallGoesThroughEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := e.called("Recall")
-	if len(rc) != 2 || rc[0].Bank != HostBank || rc[1].Bank != "repo:owner__app" {
-		t.Fatalf("Recall calls = %+v, want host then repo:owner__app", rc)
+	if len(rc) != 2 {
+		t.Fatalf("Recall calls = %+v, want host and repo:owner__app", rc)
+	}
+	got := []string{rc[0].Bank, rc[1].Bank}
+	slices.Sort(got)
+	if want := []string{HostBank, "repo:owner__app"}; !slices.Equal(got, want) {
+		t.Fatalf("Recall banks = %v, want %v", got, want)
 	}
 	e.mu.Lock()
 	q := e.queries[0]

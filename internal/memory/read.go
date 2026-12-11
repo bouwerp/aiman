@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -70,22 +71,48 @@ func (b *Broker) Recall(ctx context.Context, c Caller, r RecallRequest) (RecallR
 	if pages && b.c.Capabilities().Overview {
 		res.Items = append(res.Items, b.overviews(rctx, repoBanks)...)
 	}
-	var hits []RecallItem
-	for _, bank := range banks {
+	type bankResult struct {
+		hits []RecallItem
+		err  error
+		skip bool
+	}
+	results := make([]bankResult, len(banks))
+	var wg sync.WaitGroup
+	for i, bank := range banks {
 		if len(types) == 0 {
 			break // only pages were asked for
 		}
-		body := RecallQuery{Query: r.Query, Types: types, MaxTokens: budget}
-		if bank != HostBank {
-			if tags := sc.filter(); len(tags) > 0 {
-				body.Tags, body.TagsMatch = tags, "all"
+		wg.Add(1)
+		go func(i int, bank string) {
+			defer wg.Done()
+			body := RecallQuery{Query: r.Query, Types: types, MaxTokens: budget}
+			if bank != HostBank {
+				if tags := sc.filter(); len(tags) > 0 {
+					body.Tags, body.TagsMatch = tags, "all"
+				}
 			}
-		}
-		got, err := b.c.Recall(rctx, bank, body)
-		if errors.Is(err, ErrNotFound) {
-			continue
-		}
-		if err != nil {
+			got, err := b.c.Recall(rctx, bank, body)
+			if errors.Is(err, ErrNotFound) {
+				results[i].skip = true
+				return
+			}
+			if err != nil {
+				results[i].err = err
+				return
+			}
+			for _, h := range got {
+				results[i].hits = append(results[i].hits, RecallItem{ID: h.ID, Bank: bank, Type: itemType(h.Type), Text: h.Text,
+					Score: sc.rank(h), At: h.MentionedAt})
+			}
+		}(i, bank)
+	}
+	wg.Wait()
+	// Results merge in bank order, so the stable sort below keeps the order
+	// the sequential loop gave.
+	var hits []RecallItem
+	for i, bank := range banks {
+		if results[i].err != nil {
+			err := results[i].err
 			reason := "error"
 			if errors.Is(err, context.DeadlineExceeded) {
 				reason = "timeout"
@@ -93,10 +120,7 @@ func (b *Broker) Recall(ctx context.Context, c Caller, r RecallRequest) (RecallR
 			b.recallFailed(ctx, sc, []string{bank}, reason, start)
 			return RecallResult{}, fmt.Errorf("%w: recall of %s: %w", ErrDown, bank, err)
 		}
-		for _, h := range got {
-			hits = append(hits, RecallItem{ID: h.ID, Bank: bank, Type: itemType(h.Type), Text: h.Text,
-				Score: sc.rank(h), At: h.MentionedAt})
-		}
+		hits = append(hits, results[i].hits...)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	res.Items = append(res.Items, hits...)
