@@ -22,13 +22,25 @@ import (
 
 const memoryUsage = "usage: aiman memory engine run|up|down [--volumes]|health|install"
 
-// runMemory is `aiman memory`. Only the engine subcommands exist so far.
+// runMemory is `aiman memory`: the engine subcommands run locally, the
+// operator ones call serve.
 func runMemory(args []string, stdout io.Writer) error {
-	if len(args) == 0 || args[0] != "engine" {
-		fmt.Fprintln(os.Stderr, memoryUsage)
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, memoryOperatorUsage)
 		return errUsage
 	}
-	return runMemoryEngine(args[1:], stdout)
+	switch args[0] {
+	case "engine":
+		return runMemoryEngine(args[1:], stdout)
+	case "-h", "--help", "help":
+		_, _ = fmt.Fprintln(stdout, memoryOperatorUsage)
+		return nil
+	}
+	if ok, err := runMemoryOperator(args[0], args[1:], stdout); ok {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, memoryOperatorUsage)
+	return errUsage
 }
 
 func runMemoryEngine(args []string, stdout io.Writer) error {
