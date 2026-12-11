@@ -82,11 +82,11 @@ func InjectSharedContext(ctx context.Context, remote contextRemote, worktreePath
 	return joinPrompt(ContextPackPrompt, prompt)
 }
 
-// MemoryFileName is the file a memory-backed pack is written to in the
-// session's working directory.
+// MemoryFileName is the file the notes pack is written to in the session's
+// working directory.
 const MemoryFileName = ".aiman_memory.md"
 
-const MemoryPackPrompt = "Read " + MemoryFileName + ": it holds what aiman remembers about this repository and this task. Use aiman context find <words> for more."
+const MemoryPackPrompt = "Read " + MemoryFileName + ": it holds notes that earlier sessions on this host wrote. Use aiman context find <words> for more."
 
 // memoryTaskMaxRunes bounds the task text sent to the pack command.
 const memoryTaskMaxRunes = 2000
@@ -101,10 +101,10 @@ type SessionPackRequest struct {
 	Session string   // session id
 }
 
-// InjectSessionMemory asks serve for one pack for the whole session. A
-// memory-backed answer is written to MemoryFileName; a files answer (or one
-// from an older serve with no source) keeps the shared-context file. Any
-// failure leaves the prompt as it was.
+// InjectSessionMemory asks serve for one notes pack for the whole session and
+// writes it to MemoryFileName under the scaffold header. It never writes the
+// shared-context file. An empty answer or any failure leaves the prompt as it
+// was.
 func InjectSessionMemory(ctx context.Context, remote contextRemote, r SessionPackRequest, prompt string) string {
 	if remote == nil {
 		return prompt
@@ -113,15 +113,9 @@ func InjectSessionMemory(ctx context.Context, remote contextRemote, r SessionPac
 	if err != nil {
 		return prompt
 	}
-	text, source := parseSessionPack(out)
+	text := parseSessionPack(out)
 	if strings.TrimSpace(text) == "" {
 		return prompt
-	}
-	if source != "memory" {
-		if err := contextstore.WriteSessionPack(ctx, remote, r.Dir, text); err != nil {
-			return prompt
-		}
-		return joinPrompt(ContextPackPrompt, prompt)
 	}
 	body := domain.AimanScaffoldHeader + text
 	if !strings.HasSuffix(body, "\n") {
@@ -163,18 +157,16 @@ func sessionPackCommand(r SessionPackRequest) string {
 	return b.String()
 }
 
-// parseSessionPack reads the pack answer's text and source. Output that is not
-// the JSON answer falls back to parseContextPackOutput with no source.
-func parseSessionPack(out string) (text, source string) {
+// parseSessionPack reads the pack answer's text.
+func parseSessionPack(out string) string {
 	out = strings.TrimSpace(out)
 	var parsed struct {
-		Text   string `json:"text"`
-		Source string `json:"source"`
+		Text string `json:"text"`
 	}
 	if i := strings.Index(out, "{"); i >= 0 && json.Unmarshal([]byte(out[i:]), &parsed) == nil {
-		return parsed.Text, parsed.Source
+		return parsed.Text
 	}
-	return parseContextPackOutput(out), ""
+	return ""
 }
 
 // sessionTask is the task text a pack is ranked against: the issue's summary
