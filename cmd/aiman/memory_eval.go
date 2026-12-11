@@ -32,7 +32,7 @@ import (
 
 const memoryEvalUsage = `usage: aiman memory eval --split T [--since D] [--repos owner/name,...] [--k 8]
                          [--judge-budget 200] [--judge-model sonnet] [--out FILE]
-                         [--engines hindsight,fts] [--eval-port 18898] [--eval-project aiman-memory-eval]
+                         [--dry-run] [--engines hindsight,fts] [--eval-port 18898] [--eval-project aiman-memory-eval]
 
 Replays this host's transcripts through memory engines: sessions before --split are
 retained, sessions at or after it are recalled for, and a headless judge scores the
@@ -46,6 +46,7 @@ after the run; the FTS engine is a temporary file. Serve's engine is never touch
   --judge-budget N   most judge calls, 0 for no limit (default 200)
   --judge-model M    the judge's model (default sonnet)
   --out FILE         also write the report as JSON (mode 0600)
+  --dry-run          print per-repo session counts before and after the split, then exit; starts no engine or judge
   --engines LIST     hindsight,fts (default both)
   --eval-port N      loopback port of the throwaway Hindsight (default 18898)
   --eval-project P   compose project of the throwaway Hindsight (default aiman-memory-eval)`
@@ -67,6 +68,7 @@ type memoryEvalOpts struct {
 	Engines      []string
 	EvalPort     int
 	EvalProject  string
+	DryRun       bool
 }
 
 var memoryEvalDays = regexp.MustCompile(`^([0-9]+)d$`)
@@ -85,6 +87,7 @@ func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEv
 	fs.IntVar(&o.JudgeBudget, "judge-budget", 200, "")
 	fs.StringVar(&o.JudgeModel, "judge-model", eval.DefaultJudgeModel, "")
 	fs.StringVar(&o.Out, "out", "", "")
+	fs.BoolVar(&o.DryRun, "dry-run", false, "")
 	engines := fs.String("engines", memoryEvalHindsight+","+memoryEvalFTS, "")
 	fs.IntVar(&o.EvalPort, "eval-port", memoryEvalDefaultPort, "")
 	fs.StringVar(&o.EvalProject, "eval-project", memoryEvalDefaultProject, "")
@@ -230,6 +233,9 @@ func runMemoryEval(args []string, stdout io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if o.DryRun {
+		return memoryEvalDryRun(ctx, o, s, stdout)
+	}
 	rep, err := memoryEvalRun(ctx, o, s)
 	if err != nil {
 		return err
@@ -297,11 +303,7 @@ func memoryEvalRun(ctx context.Context, o memoryEvalOpts, s memoryEngineSetup) (
 		engines[memoryEvalHindsight] = memory.NewClient(engine.BaseURL(hs.opts.Port), apiKey, nil)
 	}
 
-	dbPath, err := config.GetDBPath()
-	if err != nil {
-		return eval.Report{}, err
-	}
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+	db, err := openMemoryEvalDB()
 	if err != nil {
 		return eval.Report{}, err
 	}
@@ -316,9 +318,61 @@ func memoryEvalRun(ctx context.Context, o memoryEvalOpts, s memoryEngineSetup) (
 		JudgeBudget: o.JudgeBudget,
 		Redactions:  redactions,
 	}
-	src := eval.NewHostSource(eval.HostSourceOptions{DB: db, Home: s.home})
+	src := eval.NewHostSource(eval.HostSourceOptions{DB: db, Home: s.home, Roots: memoryEvalRoots(s)})
 	judge := eval.NewAgentJudge(eval.AgentJudgeOptions{Model: o.JudgeModel, Redactions: redactions})
 	return eval.Run(ctx, cfg, src, engines, judge)
+}
+
+func openMemoryEvalDB() (*sql.DB, error) {
+	dbPath, err := config.GetDBPath()
+	if err != nil {
+		return nil, err
+	}
+	return sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+}
+
+// memoryEvalRoots are the directories that hold <repo>@<branch> worktrees:
+// serve's git root and every remote's root.
+func memoryEvalRoots(s memoryEngineSetup) []string {
+	cfg := s.cfg
+	roots := []string{config.ServeGitRoot(&cfg, s.home, config.DirExists)}
+	for _, r := range cfg.Remotes {
+		if root := strings.TrimRight(strings.TrimSpace(r.Root), "/"); root != "" && !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+// memoryEvalDryRun lists the sessions the eval would use, without reading a
+// transcript or starting an engine or the judge.
+func memoryEvalDryRun(ctx context.Context, o memoryEvalOpts, s memoryEngineSetup, w io.Writer) error {
+	db, err := openMemoryEvalDB()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	src := eval.NewHostSource(eval.HostSourceOptions{DB: db, Home: s.home, Roots: memoryEvalRoots(s), NoTurns: true})
+	all, err := src.Sessions(ctx, o.Since, o.Repos)
+	if err != nil {
+		return err
+	}
+	writeEvalDryRun(w, o, eval.CountByRepo(all, eval.Config{Since: o.Since, Split: o.Split, Repos: o.Repos}))
+	return nil
+}
+
+func writeEvalDryRun(w io.Writer, o memoryEvalOpts, counts []eval.RepoCount) {
+	_, _ = fmt.Fprintf(w, "since %s  split %s  (dry run: no engine or judge started)\n",
+		o.Since.Format(time.RFC3339), o.Split.Format(time.RFC3339))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "REPO\tBEFORE SPLIT\tAFTER SPLIT")
+	var b, a int
+	for _, c := range counts {
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\n", c.Repo, c.Before, c.After)
+		b, a = b+c.Before, a+c.After
+	}
+	_, _ = fmt.Fprintf(tw, "total\t%d\t%d\n", b, a)
+	_ = tw.Flush()
 }
 
 // memoryEvalRedactions is serve's exact-value list: the gateway token and
