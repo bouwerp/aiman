@@ -72,6 +72,7 @@ func Compose(o Options) ([]byte, error) {
 	}
 	apiEnv := maps.Clone(hsEnv)
 	apiEnv["HINDSIGHT_API_WORKER_ENABLED"] = "false"
+	maps.Copy(apiEnv, recallEnv) // recall latency block, below
 	workerEnv := maps.Clone(hsEnv)
 	workerEnv["HINDSIGHT_API_WORKER_ID"] = WorkerID
 	onDB := map[string]dependency{"db": {Condition: "service_healthy"}}
@@ -93,7 +94,7 @@ func Compose(o Options) ([]byte, error) {
 					StartPeriod: "60s",
 				},
 				MemLimit: "1200m",
-				Cpus:     "1.0",
+				Cpus:     apiCPUs,
 			},
 			"worker": {
 				Image:           HindsightImage,
@@ -163,4 +164,22 @@ func escape(s svc) svc {
 		s.Healthcheck = &h
 	}
 	return s
+}
+
+// ---- Recall latency (B4). Kept apart from the provider settings above. ----
+//
+// A recall's time is almost all the local cross-encoder (hindsight-ai/hs-rerank-1)
+// on CPU: about 55 ms per candidate on 2 CPUs and over 100 ms on 1, and
+// Hindsight reranks up to 300 fused candidates by default. On a bank of 300
+// notes that was a 31 s p50 recall against a 3 s hook budget. Thirty
+// candidates cut at 128 tokens each, scored in length-sorted batches on 2
+// CPUs, measured 1.4 s p50 and 1.7 s p95 on the same bank. The cap also bounds
+// the result count, which a 1500-token recall budget never exceeds. The api
+// idles between recalls, so its second CPU costs nothing at rest.
+const apiCPUs = "2.0"
+
+var recallEnv = map[string]string{
+	"HINDSIGHT_API_RERANKER_MAX_CANDIDATES":           "30",
+	"HINDSIGHT_API_RERANKER_MAX_TOKENS_PER_CANDIDATE": "128",
+	"HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING":    "true",
 }

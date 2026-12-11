@@ -411,12 +411,17 @@ func (h *Hindsight) serve(w http.ResponseWriter, r *http.Request) {
 			h.bad(w, 422, "llm-requests/stats: call_type must be llm")
 			return
 		}
-		var bs []map[string]any
+		// The shape of Hindsight 1.3.2's period=1d answer: times truncated
+		// to the hour in Python isoformat, thoughts apart from total.
+		bs := []map[string]any{}
 		for _, b := range h.llm[bank] {
-			bs = append(bs, map[string]any{"time": b.Time.UTC().Format(time.RFC3339), "statuses": map[string]any{"ok": 1},
-				"total": 1, "tokens": map[string]any{"input": b.Tokens, "output": 0, "cached": 0, "total": b.Tokens}})
+			bs = append(bs, map[string]any{"time": b.Time.UTC().Truncate(time.Hour).Format("2006-01-02T15:04:05+00:00"),
+				"statuses": map[string]any{"success": 1}, "total": 1, "duration_ms": 0, "series": nil,
+				"tokens": map[string]any{"input": b.Tokens, "output": 0, "cached": 0, "thoughts": 0, "total": b.Tokens}})
 		}
-		writeJSON(w, map[string]any{"bank_id": bank, "period": "1d", "trunc": "hour", "start": "", "buckets": bs})
+		writeJSON(w, map[string]any{"bank_id": bank, "period": "1d", "trunc": "hour",
+			"start":   time.Now().UTC().Truncate(time.Hour).Add(-23 * time.Hour).Format("2006-01-02T15:04:05+00:00"),
+			"buckets": bs, "retention_days": 1})
 	case r.Method == http.MethodGet && tail == "stats":
 		writeJSON(w, map[string]any{"bank_id": bank, "total_nodes": len(h.memories[bank]), "total_links": 0,
 			"total_documents": 1, "nodes_by_fact_type": map[string]any{}, "links_by_link_type": map[string]any{},
