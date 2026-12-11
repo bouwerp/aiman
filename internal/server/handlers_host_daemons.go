@@ -24,10 +24,10 @@ const (
 )
 
 // daemonKinds are the daemons host.logs and host.restart accept.
-var daemonKinds = []string{"serve", "gateway", "trigger", "feed"}
+var daemonKinds = []string{"serve", "gateway", "trigger", "feed", "memory"}
 
 // DaemonControl reads and restarts this host's aiman daemons (serve, gateway,
-// trigger). serve wires the real one; tests fake it.
+// trigger, feed, memory). serve wires the real one; tests fake it.
 type DaemonControl interface {
 	// Daemons returns one row per daemon; refresh skips any cache.
 	Daemons(ctx context.Context, refresh bool) ([]DaemonState, error)
@@ -179,7 +179,7 @@ func (s *Server) daemonParams(ctx context.Context, req Request, what string, p a
 		return nil, &r
 	}
 	if !slices.Contains(daemonKinds, *daemon) {
-		r := errResp(req.ID, CodeInvalidParams, "daemon must be serve, gateway, trigger or feed")
+		r := errResp(req.ID, CodeInvalidParams, "daemon must be serve, gateway, trigger, feed or memory")
 		return nil, &r
 	}
 	return c, nil

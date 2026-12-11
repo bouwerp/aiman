@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // CredentialID is the id aiman gives the Anthropic key it imports into
@@ -223,4 +224,16 @@ func saveLedger(home string, led ledger) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// PiAnthropicKey returns Pi's Anthropic API key. ok is false when Pi has no
+// Anthropic API key (no auth file, no entry, or an OAuth login). Errors never
+// quote the file's contents.
+func PiAnthropicKey(home string) (key string, ok bool, err error) {
+	key, _, err = readPiAnthropic(home)
+	if err != nil {
+		return "", false, err
+	}
+	key = strings.TrimSpace(key)
+	return key, key != "", nil
 }

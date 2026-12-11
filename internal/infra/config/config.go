@@ -65,6 +65,8 @@ type Config struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
+	// Memory configures the shared memory engine and its broker.
+	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// Slack configures the aiman slack CLI on this machine.
 	Slack SlackConfig `yaml:"slack,omitempty"`
 	// LocalModels is the local_models block serve reads; on the laptop it
@@ -129,6 +131,8 @@ type ServeConfig struct {
 	Harness HarnessConfig `yaml:"harness,omitempty"`
 	// Feed configures serve's event feed.
 	Feed FeedConfig `yaml:"feed,omitempty"`
+	// Memory configures the shared memory engine and its broker.
+	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// LocalModels lists this host's local OpenAI-compatible endpoints.
 	LocalModels []LocalModel `yaml:"local_models,omitempty"`
 }
@@ -677,6 +681,7 @@ func (c *Config) MarshalServeConfig(host string) ([]byte, error) {
 		Resources:     c.Resources,
 		Harness:       c.Harness,
 		Feed:          c.Feed,
+		Memory:        c.Memory,
 		LocalModels:   c.LocalModelsFor(host),
 	})
 }
@@ -1126,7 +1131,7 @@ func Load() (*Config, error) {
 	tightened, permErr := SecureConfigFile(path)
 	cfg.PermissionsTightened = tightened
 	cfg.PermissionsError = permErr
-	cfg.Warnings = ignoredKeyWarnings(data)
+	cfg.Warnings = append(ignoredKeyWarnings(data), cfg.Memory.MemoryWarnings()...)
 
 	return &cfg, nil
 }
