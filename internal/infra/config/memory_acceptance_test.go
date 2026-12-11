@@ -2,7 +2,8 @@ package config
 
 // Acceptance tests for the shared-memory design (piece M1). Do not edit.
 //
-// Contract: docs/specs/shared-memory.md section 3.8.
+// Contract: docs/specs/shared-memory.md section 3.8 (default on since A1,
+// section 14).
 
 import (
 	"strings"
@@ -14,8 +15,8 @@ import (
 
 func TestMemoryConfigDefaults(t *testing.T) {
 	var m MemoryConfig
-	if m.EnabledOrDefault() {
-		t.Error("memory is on by default")
+	if !m.EnabledOrDefault() {
+		t.Error("memory is off by default; unset must be on")
 	}
 	if got := m.LLMProviderOrDefault(); got != "anthropic" {
 		t.Errorf("LLMProviderOrDefault = %q", got)

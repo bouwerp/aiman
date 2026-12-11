@@ -150,6 +150,7 @@ func Health(ctx context.Context, baseURL, key string) error
 - `db`: image `PostgresImage`, `env_file` `<dir>/db.env`, `environment` `POSTGRES_USER: hindsight` and `POSTGRES_DB: hindsight`, volume `aiman-memory-pg:/var/lib/postgresql/data`, a `pg_isready` health check. No `ports`.
 - `api` and `worker` `depends_on` `db` with `condition: service_healthy`. `api` has a health check on `/health/live` (no auth needed, no database) so `up --wait` works.
 - No `restart` policy on any service. The unit restarts the whole project.
+- Every service has `pull_policy: missing` (A1, 14): the reconciler runs `docker compose pull` before it starts or restarts the unit, so `up` never pulls under the unit's start timeout.
 - Memory and CPU limits (the real bound, see 3.6): `api` `mem_limit: 1200m`, `cpus: "1.0"`; `worker` `mem_limit: 1300m`, `cpus: "1.0"`; `db` `mem_limit: 500m`, `cpus: "0.5"`. The sum is 3000 MiB, under 3G.
 - Every literal `$` in a value is written as `$$` (`sandbox.EscapeInterpolation` or the same rule).
 - The file never holds the key, the database password, the LLM key or a `DATABASE_URL`.
@@ -195,9 +196,9 @@ M1 adds `KindMemory` to every switch in `remotesvc.go` (put the values in `memor
 - `internal/server/handlers_host_daemons.go`: `daemonKinds` gains `"memory"`, so `host.logs` and `host.restart` accept it.
 - `internal/selfupdate/operation.go`: `OpRestartMemory = "restart-memory"` in `operations`.
 
-The serve update script does not restart the engine. The engine binary is `docker`, not aiman; a new aiman release with new digests asks the operator to run `aiman host restart memory`. `memory.status` (M2) reports a digest mismatch.
+The serve update script does not restart the engine. Since A1, serve's engine reconciler (14) installs, starts, upgrades and restarts the unit: a new aiman release with new digests writes a different `compose.yaml`, and the reconciler pulls, then restarts. `memory.status` (M2) still reports a digest mismatch.
 
-`memory.enabled` false (the default) means serve never installs or starts the unit. `aiman memory engine install` (M1, operator, on the host) runs `StartScript(KindMemory)` after a check that `docker compose version` answers. M3 adds the operator commands around it.
+Memory is on unless `memory.enabled` is false (A1, 14.1). With memory on, serve manages the unit itself (14.3) on a host with user systemd and Docker compose, through its own systemctl path, never `StartScript`. `memory.enabled: false` makes serve stop and disable the unit and keep the volume. On a host without user systemd serve installs nothing (`no_systemd`); there `aiman memory engine install` (M1, operator, on the host) still runs `StartScript(KindMemory)` after a check that `docker compose version` answers. M3 adds the operator commands around it.
 
 ### 3.7 Command (`cmd/aiman/memory_engine.go`)
 
@@ -236,7 +237,7 @@ type MemoryLLMConfig struct {
     Model    string `yaml:"model,omitempty"`
 }
 
-func (m MemoryConfig) EnabledOrDefault() bool            // unset is false
+func (m MemoryConfig) EnabledOrDefault() bool            // unset is true; only an explicit false is off (A1, 14.1)
 func (m MemoryConfig) LLMProviderOrDefault() string       // "" is anthropic
 func (m MemoryConfig) LLMModelOrDefault() string          // "" is claude-haiku-5-5
 func (m MemoryConfig) RetainEveryOrDefault() time.Duration // Go duration; unparseable or below 1m keeps 10m
@@ -500,7 +501,7 @@ var (
 
 ## 5. RPCs (M2)
 
-Every method but `memory.status` answers `unavailable` with `data.reason: "off"` while no broker is set (`memory.enabled` false or the engine not configured); that check comes before any other. `memory.recall`, `memory.reflect`, `memory.pages` and `memory.forget` answer `unavailable` with `data.reason: "down"` when the engine is not healthy. `memory.retain` and `memory.retain_turns` never answer `down`: they queue, and the row waits `held`. `context.*` never answers `unavailable` for these reasons: it falls back to the files (8.2).
+Every method but `memory.status` answers `unavailable` with `data.reason: "off"` while no broker is set (`memory.enabled` false, or Docker compose missing at serve start, 14.5); that check comes before any other. `memory.recall`, `memory.reflect`, `memory.pages` and `memory.forget` answer `unavailable` with `data.reason: "down"` when the engine is not healthy. `memory.retain` and `memory.retain_turns` never answer `down`: they queue, and the row waits `held`. `context.*` never answers `unavailable` for these reasons: it falls back to the files (8.2).
 
 Who is calling: `sessionScopeOf` decides. An operator call is `Caller{Operator: true}`. A session call with no identity is `session_scope`. Otherwise the caller's row, and for a hidden helper its parent's row.
 
@@ -512,7 +513,7 @@ Who is calling: `sessionScopeOf` decides. An operator call is `Caller{Operator: 
 | `memory.reflect` | `{question, repo?}` | `{"type":"memory_reflect","answer","cited":[ids]}` | operator, or a visible session (or hidden helper, read-only) on its own banks; `memory_budget` when spent. Not on the gateway device list |
 | `memory.pages` | `{repo?, page?}` | list `{"type":"memory_pages","pages":[{id,bank,name,updated_at}]}`; read `{"type":"memory_page","page":{id,bank,name,text,updated_at}}` | any in-scope caller; `repo` operator only. Device read method |
 | `memory.forget` | `{bank, id}` | `{"type":"memory_forgotten","bank","id"}` | operator only (`needs_operator`, also for a holder process that names no caller); gateway destructive; a bank that is not `host` or `repo:…` `invalid_params`; unknown id `not_found` |
-| `memory.status` | `{}` | `{"type":"memory_status","enabled","engine":{"healthy","version","image_digest","digest_ok"},"llm":"ok"\|"missing_key"\|"none","queue":{"queued","held","sent","failed"},"today":{"tokens","cap"},"banks":[{id,documents,facts}],"recall_failed_24h"}` | any caller; answers `enabled: false` with no broker. Device read method |
+| `memory.status` | `{}` | `{"type":"memory_status","enabled","engine":{"healthy","version","image_digest","digest_ok","state","error"},"llm":"ok"\|"missing_key"\|"none","queue":{"queued","held","sent","failed"},"today":{"tokens","cap"},"banks":[{id,documents,facts}],"recall_failed_24h"}` | any caller; answers `enabled: false` with no broker. `engine.state` (`disabled`, `no_systemd`, `no_docker`, `waiting`, `pulling`, `starting`, `running`, `failing`, or `""` with no reconciler) and `engine.error` (one line, redacted) come from serve's engine reconciler and are present with or without a broker (A1, 14.5). Device read method |
 
 Error codes: `unavailable` (with `data.reason`), `memory_budget` (new, `CodeMemoryBudget = "memory_budget"`), `invalid_params`, `needs_operator`, `session_scope`, `not_found`. Every method is on `aiman rpc`'s allowlist (`rpcMethods`) and in `api/openapi.yaml`.
 
@@ -837,7 +838,7 @@ Tests: `go test ./internal/ui -run 'MemoryPage'`.
 
 ```yaml
 memory:
-  enabled: false            # default off; turn on once memory.status is healthy
+  enabled: true             # default on (A1); false stops the engine and keeps its data
   llm:
     provider: anthropic     # anthropic or none
     model: claude-haiku-5-5 # through Pi's Anthropic key
@@ -863,6 +864,7 @@ memory:
 10. `context.pack` cuts the text greedily on whole lines (`memoryPackText`). A long overview page can use the whole `recall_budget * 4` runes and leave no `## Recalled` lines. The budget is not split between the page and the recall (8.4).
 11. The TUI accepts a handover memory candidate with `context.put` as the operator. With memory on, the note retains with tag `kind:note`, not `kind:handover` (4.3, 8.3).
 12. The memory hook writes no file. Create and restart write `.aiman_memory.md` (8.5); the design's flow shows the hook writing it.
+13. Memory is on unless `memory.enabled` is false, and serve installs, upgrades and restarts the engine (A1, design `.aiman_design_memory_auto.md` decisions 1 and 16). The shared-memory design had memory off by default and the operator installing the unit. The pressure gate still does not count the engine (A2 declined).
 
 ## 12. Open items
 
@@ -1138,3 +1140,193 @@ func runMemoryEval(args []string, stdout io.Writer) error
 Tests (fakes only: no Docker, network or LLM): `go test ./internal/memory/eval` (`internal/memory/eval/eval_acceptance_test.go`) and `go test ./cmd/aiman -run TestMemoryEval` (`cmd/aiman/memory_eval_acceptance_test.go`).
 
 Until each piece is built, its acceptance file does not compile: `./internal/memory` fails on B1's symbols and `./cmd/aiman` on B3's. B3 also adds the `eval` case to `runMemory` in `cmd/aiman/memory_engine.go`.
+
+## 14. Engine managed by serve, on by default (A1, A3)
+
+Design: `.aiman_design_memory_auto.md` rev 4 (Flow, States, Contract, Decisions 1 to 16, Breakdown rows A1 and A3). A2 was declined (decision 16): the pressure gate does not count the engine's containers. The preflight RAM and disk checks stay, and starts and upgrades still wait for an open gate. A4 (LLM providers) is not part of this section.
+
+A1 owns `internal/memory/engine/reconcile.go`, `internal/memory/engine/compose.go` (the `pull_policy` line only), `internal/infra/config/memory.go`, `cmd/aiman/memory_serve.go`, `cmd/aiman/memory_engine.go` (the `run` message and `install` text only), `api/openapi.yaml` (the two new keys) and the `memory.status` engine keys in `internal/server/handlers_memory_v2.go`. A3 owns `internal/ui/memory_page.go` and the AGENTS.md "Shared memory" update. Neither piece changes `internal/memory` (B1 is rewriting it in parallel).
+
+### 14.1 Default on (`internal/infra/config/memory.go`)
+
+```go
+// EnabledOrDefault is true unless enabled is explicitly false.
+func (m MemoryConfig) EnabledOrDefault() bool { return m.Enabled == nil || *m.Enabled }
+```
+
+- `memory.enabled: false` is the only off switch. It stops and disables the unit and keeps the database volume and the engine directory (14.3, rule 1).
+- `MarshalServeConfig` pushes the block as written: an explicit `false` reaches serve, an unset value stays unset and serve reads it as on.
+- Everything that reads `EnabledOrDefault` follows the new default: `wireMemory`, `agenthook.Options.MemoryHooks` in `cmd/aiman/serve.go`, and `aiman memory engine run`, which exits 0 at once only for an explicit `false` (log line `memory: memory.enabled is false; the engine does not run`).
+- The `MemoryConfig` comment says "It is on unless enabled is false".
+
+### 14.2 Reconciler types (`internal/memory/engine/reconcile.go`)
+
+```go
+type State string
+
+const (
+    StateDisabled  State = "disabled"   // memory.enabled false
+    StateNoSystemd State = "no_systemd" // systemctl --user show-environment fails
+    StateNoDocker  State = "no_docker"  // docker compose version fails
+    StateWaiting   State = "waiting"    // install or start held: gate closed, RAM or disk short
+    StatePulling   State = "pulling"    // docker compose pull in progress
+    StateStarting  State = "starting"   // unit started or restarted, no healthy check yet
+    StateRunning   State = "running"    // last health check passed
+    StateFailing   State = "failing"    // pull failed, or health failed; backing off
+)
+
+// Status is the reconciler's answer. Error is "" in disabled, starting and
+// running, except a running or starting engine whose upgrade is held
+// (14.3 rule 9), which carries "upgrade waits: <reason>". In no_systemd and
+// no_docker it is the probe's error, in waiting the reason, in failing the
+// pull or health error. One line (newlines folded to spaces), at most 1 KiB.
+// NextTry is the end of the backoff while failing, else zero.
+type Status struct {
+    State   State
+    Error   string
+    Since   time.Time // when State last changed
+    NextTry time.Time
+}
+
+type Docker struct {
+    Compose func(ctx context.Context) error            // `docker compose version`
+    Pull    func(ctx context.Context, o Options) error // `docker compose -p .. -f .. pull`
+}
+
+type Host struct {
+    MemAvailable   func() (uint64, error)                    // bytes, /proc/meminfo MemAvailable
+    DockerRootFree func(ctx context.Context) (uint64, error) // bytes free on `docker info` DockerRootDir
+}
+
+type ReconcileOptions struct {
+    Enabled bool
+    // Engine returns the options and LLM key `aiman memory engine run` would
+    // use now (provider none while Pi has no Anthropic key), so the compose
+    // file the reconciler compares and writes is byte for byte the unit's.
+    Engine   func() (Options, string)
+    Unit     string // "" is DefaultUnit, "aiman-memory.service"
+    UnitPath string // absolute; serve: <home>/.config/systemd/user/aiman-memory.service
+    UnitFile []byte // serve: remotesvc.UnitFile(remotesvc.KindMemory)
+    // Units runs `systemctl --user <args...>` and returns its stdout and its
+    // exit error. Every systemd action goes through it.
+    Units  func(ctx context.Context, args ...string) (string, error)
+    Docker Docker
+    Health func(ctx context.Context) error // serve: engine.Health(BaseURL(port), key)
+    Host   Host
+    Gate   func() bool                     // nil is always open; serve: Server.PressureOpen
+    Now    func() time.Time                // nil is time.Now
+    Logf   func(format string, args ...any) // nil is log.Printf
+}
+
+const (
+    DefaultUnit              = "aiman-memory.service"
+    StepEvery                = 5 * time.Minute
+    CheckEvery               = 30 * time.Second
+    StartGrace               = 10 * time.Minute
+    FailedChecks             = 3
+    MinMemAvailable   uint64 = 4 << 30
+    MinDockerRootFree uint64 = 8 << 30
+)
+
+// Backoffs: the n-th consecutive failure (from 0) waits Backoffs[min(n, 2)].
+var Backoffs = [3]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+func NewReconciler(o ReconcileOptions) *Reconciler
+func (r *Reconciler) Step(ctx context.Context)  // 14.3
+func (r *Reconciler) Check(ctx context.Context) // 14.4
+func (r *Reconciler) Status() Status
+func (r *Reconciler) Kick()                     // asks Run for a Step now; never blocks
+func (r *Reconciler) Run(ctx context.Context)   // Step at once, then every StepEvery and on Kick; Check every CheckEvery
+
+// Real seams for serve.
+func SystemctlUser(ctx context.Context, args ...string) (string, error) // sets XDG_RUNTIME_DIR=/run/user/<uid> and DBUS_SESSION_BUS_ADDRESS when unset; 15s per call
+func DockerCLI() Docker // Compose: `docker compose version` under 10s. Pull: `docker` + ComposeArgs(o, "pull"), bound only by ctx; error `docker compose pull: <exit>: <last 20 lines>`
+func LinuxHost() Host   // MemAvailable from /proc/meminfo (kB x 1024); DockerRootFree: `docker info --format {{.DockerRootDir}}` (10s), then statfs Bavail x Bsize
+```
+
+Concurrency: `Step` calls are serialised. `Check` and `Status` never wait for a `Step` in progress: a pull can take many minutes, and a `Check` during it returns at once (state pulling). Each state change logs one line through `Logf` (`memory engine: <state>[: <error>]`); the same state and error are not logged again.
+
+The reconciler never calls `remotesvc.StartScript`, `StopScript` or `nohupStart`, never runs `stop` except in rule 1, never uses `enable --now`, never runs `docker compose down` and never removes a volume. It does not enable linger: serve's own install already did.
+
+### 14.3 Step (start, every 5 minutes, and on gate open)
+
+`Units` args are written without `systemctl --user`. `<unit>` is `Unit`.
+
+1. `Enabled` false: state `disabled`. On the first such `Step` only, and only when `UnitPath` exists: `stop <unit>`, then `disable <unit>` (errors logged). No other call: no systemd probe, no Docker, no file write.
+2. `show-environment` fails: state `no_systemd`, error the probe's. Nothing else runs (no Docker probe, no unit file). Serve does not fall back to the nohup supervisor: that path has no start limit. `aiman memory engine install` still works by hand there.
+3. `Docker.Compose` fails: state `no_docker`, error the probe's. No unit file, no other systemctl call.
+4. Unit file: when `UnitPath` is missing or its bytes differ from `UnitFile`, create its parent directories (0755), write it (0644, temp file and rename) and run `daemon-reload`. Equal bytes: no write, no reload. A changed unit file never stops or restarts the unit by itself.
+5. `is-enabled <unit>`: unless the first output line is `enabled`, run `enable <unit>` (never `--now`, never a stop).
+6. `o, key := Engine()`. The engine needs an upgrade (`differs`) when `<o.Dir>/compose.yaml` is missing, its bytes differ from `Compose(o)`, or a pull since the last `Prepare` has not yet succeeded (kept in memory, so a failed pull is retried even though `Prepare` already wrote the new file). Then `is-active <unit>`: the first output line, whatever the exit status. The unit is up when it is `active`, `activating` or `reloading`.
+7. While failing and `Now()` is before `NextTry`, a step that would pull or start (rules 8 and 9) does nothing.
+8. Not `differs`:
+   - unit up: when the state is not starting, running or failing (a new serve, or after waiting), state `starting` with the grace clock at `Now()`. Nothing else: a `Step` never touches a healthy engine.
+   - unit not up: preflight (rule 10); held, state `waiting` with the reason. Else `reset-failed <unit>`, `start <unit>`, state `starting`. No pull.
+9. `differs` (install or upgrade): preflight (rule 10). Held: with the unit up and the state starting or running, the state stays and `Error` is `upgrade waits: <reason>`; else state `waiting` with the reason. Not held: `Prepare(o, key)`, state `pulling`, then `Docker.Pull(ctx, o)` with no time cap of its own.
+   - pull error (or `Prepare` error): state `failing`, error the compose error, `NextTry = Now() + Backoffs[n]`, n the count of consecutive pull failures before this one. The next `Step` at or after `NextTry` retries from rule 9.
+   - pull ok: n resets; `reset-failed <unit>`, then `restart <unit>` when the unit was up, else `start <unit>`; state `starting`, grace clock at `Now()`.
+10. Preflight, in order, first failure wins: `Gate()` false is `pressure gate closed`; `MemAvailable` below `MinMemAvailable` (or a read error) is `MemAvailable <n.n>G below 4G`; `DockerRootFree` below `MinDockerRootFree` (or a read error) is `docker root free <n.n>G below 8G`.
+
+`compose.yaml` changes whenever this binary's `Compose(o)` changes: new image digests (api, worker, db), new limits, or an LLM provider switch (Pi gaining an Anthropic key turns provider `none` into `anthropic`). Each is an upgrade: pull (a no-op when the images are local), then restart. This replaces the manual `aiman host restart memory` of 3.6.
+
+### 14.4 Check (every 30 seconds)
+
+`Check` acts only in `starting`, `running`, and `failing` from a health failure. In every other state, and while failing from a pull, it makes no call at all.
+
+1. `Health(ctx)` ok: state `running`, error "", the failed-check count and the restart count reset.
+2. Health error in `starting`: nothing until `Now()` is at least `StartGrace` after the grace clock; then state `failing` with the health error and `NextTry = Now() + Backoffs[m]`, m the restart count, which then grows by one. No restart yet.
+3. Health error in `running`: `is-active <unit>`. `activating` (systemd is restarting it): the failure is not counted. Else the count grows; at `FailedChecks` (3) consecutive failures, state `failing` as in rule 2. No restart yet.
+4. Health error in `failing`: before `NextTry`, or while the unit is `activating`, nothing. Else `reset-failed <unit>`, `restart <unit>`, state `starting`, grace clock at `Now()`.
+
+`Check` never asks the gate: a health restart of an engine that was running is allowed while the gate is closed. Starts and upgrades (14.3) are not.
+
+### 14.5 Serve wiring (`cmd/aiman/memory_serve.go`) and `memory.status`
+
+`wireMemory` keeps its signature and at serve start:
+
+1. Builds the reconciler with `Enabled: mc.EnabledOrDefault()`, the real seams of 14.2, `Engine` the computation `aiman memory engine run` makes (`loadMemoryEngineSetup` plus `memoryLLMKey`, logging a missing key once, not on every call), `UnitPath` `<home>/.config/systemd/user/aiman-memory.service`, `UnitFile` `remotesvc.UnitFile(remotesvc.KindMemory)`, `Health` `engine.Health(ctx, engine.BaseURL(port), key)` and `Gate` `srv.PressureOpen`. It registers `srv.OnPressureOpen(r.Kick)` and starts `go r.Run(ctx)`. This happens also when memory is disabled, so rule 1 stops the unit.
+2. Calls `srv.SetMemoryEngineState(func() (string, string) { st := r.Status(); return string(st.State), st.Error })` on every path, disabled included.
+3. Builds the broker, as today, only when memory is enabled and `docker compose version` answers (one probe at serve start). A host where Docker appears later gets the broker at the next serve start; the reconciler shows `no_docker` until then. The broker queues retains while the engine is down (section 5 unchanged).
+
+Server seam (`internal/server/handlers_memory_v2.go`):
+
+```go
+// SetMemoryEngineState sets where memory.status reads engine.state and
+// engine.error. nil (the default) answers "" for both.
+func (s *Server) SetMemoryEngineState(fn func() (state, errText string))
+```
+
+`memory.status` always carries `engine.state` and `engine.error`, with or without a broker, for every caller. With no broker `enabled` stays false and the other engine keys keep their zero values, so a host where memory is on but the engine never came up says why (`no_docker`, `no_systemd`). `engine.error` passes `redact.Lines` with `s.exactRedactions` before it is sent. `api/openapi.yaml` adds both keys to the `memory_status` schema.
+
+### 14.6 TUI (A3, `internal/ui/memory_page.go`)
+
+`memStatus.Engine` gains `State string` (`json:"state"`) and `Error string` (`json:"error"`). Under the engine line the page renders `engine state <state>` when state is not empty, and the error on the next line (error style) when it is not empty. A status from an older serve, with neither key, draws no state line. The page draws the status also when `enabled` is false. A3 also rewrites AGENTS.md "Shared memory" and the `memory` config line: on by default, `memory.enabled: false` to opt out, the reconciler (states, timings, preflight, upgrade by compose diff), and `engine.state`/`engine.error`.
+
+### 14.7 Acceptance tests
+
+Files (do not edit; they fail to compile or fail until A1 or A3 exists):
+
+- `internal/memory/engine/reconcile_acceptance_test.go` (A1; includes `TestComposePullPolicyMissing`)
+- `internal/infra/config/memory_default_acceptance_test.go` (A1)
+- `internal/infra/config/memory_acceptance_test.go` (`TestMemoryConfigDefaults` now expects on)
+- `internal/server/memory_engine_state_acceptance_test.go` (A1)
+- `internal/ui/memory_page_engine_state_acceptance_test.go` (A3)
+
+```bash
+go test ./internal/memory/engine -run 'TestReconcile|TestComposePullPolicy'
+go test ./internal/infra/config -run 'TestMemoryDefault|TestMemoryConfig'
+go test ./internal/server -run TestMemoryStatusEngineState
+go test ./internal/ui -run MemoryPageEngineState
+```
+
+No test needs Docker, systemd or the network. `wireMemory` has no acceptance test; A1 checks it on a host.
+
+### 14.8 Decisions this spec takes where the design is silent
+
+1. The reconciler compares against `Compose` of the effective options (`Engine` seam), not the configured ones: with provider `none` forced by a missing Pi key, comparing configured options would upgrade on every step.
+2. A failed pull is retried from memory even though `Prepare` already wrote the new `compose.yaml`. After a serve restart the flag is lost; the next start then pulls through `pull_policy: missing`.
+3. Every start of an inactive unit, not only the first, passes the gate and the preflight. Only a `Check` restart of an engine that was running skips them.
+4. An upgrade held by the gate or the preflight leaves a running engine in `running` with `Error` `upgrade waits: <reason>`, not `waiting`, so `Check` keeps watching it.
+5. A health failure leads to `failing` first, and the restart comes after the backoff (the States diagram), not at once (the Flow diagram). Backoff counts reset on the first healthy check.
+6. `disabled` runs `stop` and `disable` once per serve process and leaves the unit file in place; `aiman memory engine run` exits 0 for it anyway.
+7. The broker is built only when Docker answers at serve start; Docker installed later needs a serve restart for the broker.
