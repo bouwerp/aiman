@@ -1682,13 +1682,22 @@ func resolveRemote(cfg *config.Config, session domain.Session) (config.Remote, b
 func (m *Model) searchJira(query string) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
-		jiraProvider := jira.NewProvider(jira.Config{
+		jiraCfg := jira.Config{
 			URL:                     m.cfg.Integrations.Jira.URL,
 			Email:                   m.cfg.Integrations.Jira.Email,
 			APIToken:                m.cfg.Integrations.Jira.APIToken,
 			IssueStatuses:           m.cfg.Integrations.Jira.IssueStatuses,
 			AcceptanceCriteriaField: m.cfg.Integrations.Jira.AcceptanceCriteriaField,
-		})
+		}
+		jiraProvider := jira.NewProvider(jiraCfg)
+		if home, err := os.UserHomeDir(); err == nil {
+			// A file that does not load still gives a provider built from cfg.
+			p, perr := jira.ProviderFromHome(home, jiraCfg)
+			if perr != nil && debuglog.Enabled() {
+				_ = debuglog.Write(fmt.Sprintf("jira auth file: %v\n", perr))
+			}
+			jiraProvider = p
+		}
 
 		issues, err := jiraProvider.SearchIssues(ctx, query)
 		return jiraIssuesMsg{issues: issues, err: err}

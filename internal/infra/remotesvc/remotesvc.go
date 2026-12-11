@@ -337,7 +337,7 @@ func ProbeScript(k Kind) string {
 	if k == KindServe {
 		// A leftover sock after a crash is not a live listener.
 		sockCheck = `if [ "$ACTIVE" = active ] && [ -S "$HOME/.aiman/aiman.sock" ]; then echo SOCKET=1; else echo SOCKET=0; fi`
-		sockCheck += "\n" + rtkCheck + "\n" + selfUpdateCheck
+		sockCheck += "\n" + rtkCheck + "\n" + selfUpdateCheck + "\n" + jiraAuthCheck
 	}
 	procCheck := fmt.Sprintf("pgrep -f '%s' >/dev/null", k.procPattern())
 	return userRuntimeEnv() + fmt.Sprintf(`
@@ -389,6 +389,10 @@ const selfUpdateCheck = `if [ -f "$HOME/.aiman/host-update.json" ]; then
 else
   echo SELFUPDATE=
 fi`
+
+// jiraAuthCheck reports the host's Jira auth file state on the serve probe.
+// An aiman without the command prints nothing after the =.
+const jiraAuthCheck = `echo "JIRA_AUTH=$("$HOME/.local/bin/aiman" jira auth state 2>/dev/null | head -1)"`
 
 // logRotateMax is the size past which a nohup log is moved to <log>.old before
 // a start. One older copy is kept.
@@ -496,6 +500,11 @@ func ParseProbe(kind Kind, host, stdout string) domain.Daemon {
 			}
 		case "SELFUPDATE":
 			d.SelfUpdate, d.HostManaged = parseSelfUpdate(val, time.Now())
+		case "JIRA_AUTH":
+			switch val {
+			case "ok", "classic", "missing", "invalid":
+				d.JiraAuth = val
+			}
 		}
 	}
 	d.Logs = strings.TrimRight(logs, "\n")

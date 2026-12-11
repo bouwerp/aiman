@@ -22,7 +22,7 @@ const jiraClassicWarning = "classic token: full user rights on the site; replace
 func init() {
 	registerJira("auth", jiraCommand{
 		run: runJiraAuth,
-		usage: `<set|status|check> …
+		usage: `<set|status|check|state> …
 
   auth set --site S --email E [--cloud-id ID] [--expires YYYY-MM-DD] [--classic]
                                read the API token from stdin, check it with /myself and store it
@@ -31,7 +31,8 @@ func init() {
   auth set --remote NAME …     store the token on remote NAME; it travels on ssh's stdin
   auth status                  show the stored auth without the token (no network)
   auth check                   call /myself, record checked_at and warn about classic or
-                               expiring tokens`,
+                               expiring tokens
+  auth state                   print ok, classic, missing or invalid for the auth file (no network)`,
 	})
 }
 
@@ -46,6 +47,8 @@ func runJiraAuth(ctx context.Context, args []string, in io.Reader, out, errOut i
 		return runJiraAuthStatus(out, errOut)
 	case "check":
 		return runJiraAuthCheck(ctx, out, errOut)
+	case "state":
+		return runJiraAuthState(out, errOut)
 	default:
 		return jiraUsage(errOut)
 	}
@@ -188,6 +191,16 @@ func loadJiraAuth(errOut io.Writer) (string, jira.Auth, error) {
 		return path, a, jiraFail(errOut, "jira_unconfigured", err.Error()+"; run aiman jira auth set")
 	}
 	return path, a, nil
+}
+
+// runJiraAuthState prints the auth file's state word; the serve probe runs it.
+func runJiraAuthState(out, errOut io.Writer) error {
+	path, err := jiraAuthPath()
+	if err != nil {
+		return jiraFail(errOut, "jira_unconfigured", err.Error())
+	}
+	_, err = fmt.Fprintln(out, jira.AuthState(path))
+	return err
 }
 
 func runJiraAuthStatus(out, errOut io.Writer) error {

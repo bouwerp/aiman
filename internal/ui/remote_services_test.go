@@ -106,7 +106,7 @@ func TestWriteServeConfigSyncsJiraSettingsWithPrivatePermissions(t *testing.T) {
 		Remotes: []config.Remote{{Host: "remote.example.test", Root: "/repos"}},
 	}
 
-	if err := writeServeConfig(context.Background(), cfg, "remote.example.test", writer); err != nil {
+	if err := writeServeConfig(context.Background(), cfg, "remote.example.test", config.ServeConfigOptions{}, writer); err != nil {
 		t.Fatalf("writeServeConfig: %v", err)
 	}
 	if writer.path != ".aiman/config.yaml" {
@@ -121,5 +121,22 @@ func TestWriteServeConfigSyncsJiraSettingsWithPrivatePermissions(t *testing.T) {
 	joined := strings.Join(writer.commands, "\n")
 	if !strings.Contains(joined, "install -d -m 700") || !strings.Contains(joined, "chmod 600") {
 		t.Fatalf("remote config must be private: %s", joined)
+	}
+}
+
+func TestServeConfigOptionsFollowServeProbe(t *testing.T) {
+	m := &Model{daemons: map[string]domain.Daemon{}}
+	if m.serveConfigOptions("h1").JiraAuthOnHost {
+		t.Fatal("no probe: JiraAuthOnHost is true")
+	}
+	for word, want := range map[string]bool{"ok": true, "classic": true, "missing": false, "invalid": false, "": false} {
+		m.daemons[domain.DaemonKey("h1", string(remotesvc.KindServe))] = domain.Daemon{JiraAuth: word}
+		if got := m.serveConfigOptions("h1").JiraAuthOnHost; got != want {
+			t.Errorf("JIRA_AUTH=%q: JiraAuthOnHost = %v, want %v", word, got, want)
+		}
+	}
+	m.daemons[domain.DaemonKey("h1", string(remotesvc.KindTrigger))] = domain.Daemon{JiraAuth: "ok"}
+	if m.serveConfigOptions("h2").JiraAuthOnHost {
+		t.Error("another host's probe counted")
 	}
 }

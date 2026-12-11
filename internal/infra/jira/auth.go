@@ -217,3 +217,20 @@ func DiscoverCloudID(ctx context.Context, hc *http.Client, site string) (string,
 	}
 	return v.CloudID, nil
 }
+
+// AuthState reads the auth file at path without the network: "ok" for a
+// valid scoped token, "classic" for a valid classic one, "missing" when there
+// is no file and "invalid" for anything else.
+func AuthState(path string) string {
+	a, err := LoadAuth(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "missing"
+	case err != nil:
+		return "invalid"
+	case a.Kind == KindScoped:
+		return "ok"
+	default:
+		return "classic"
+	}
+}

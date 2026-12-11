@@ -205,13 +205,20 @@ func runServe() error {
 	home, _ := os.UserHomeDir()
 	root := config.ServeGitRoot(cfg, home, config.DirExists)
 	localExec := local.NewExecutor(root)
-	jiraProvider := jira.NewProvider(jira.Config{
+	jiraCfg := jira.Config{
 		URL:                     cfg.Integrations.Jira.URL,
 		Email:                   cfg.Integrations.Jira.Email,
 		APIToken:                cfg.Integrations.Jira.APIToken,
 		IssueStatuses:           cfg.Integrations.Jira.IssueStatuses,
 		AcceptanceCriteriaField: cfg.Integrations.Jira.AcceptanceCriteriaField,
-	})
+	}
+	if _, err := jira.MigrateFromConfig(home, jiraCfg); err != nil {
+		log.Printf("jira token migration: %v", err)
+	}
+	jiraProvider, err := jira.ProviderFromHome(home, jiraCfg)
+	if err != nil {
+		log.Printf("jira auth file: %v", err)
+	}
 	gitManager := git.NewManager(&cfg.Git)
 	flow := usecase.NewFlowManager(jiraProvider, &cfg.Integrations.Jira, gitManager, localExec, domain.NewGitSlugger(), skills.NewEngine(cfg))
 	flow.SetRepoBootstrap(cfg.Repos)

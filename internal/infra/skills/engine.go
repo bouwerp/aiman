@@ -494,6 +494,7 @@ func writeTaskFile(ctx context.Context, remote domain.RemoteExecutor, worktreePa
 		sb.WriteString(graphify.TaskFileLine)
 	}
 	sb.WriteString(SlackFirstLine)
+	sb.WriteString(JiraFirstLine)
 	sb.WriteString(GoogleFirstLine)
 	sb.WriteString(ArtifactsFirstLine)
 	sb.WriteString("- **No secrets or credentials in code.** Do not hardcode tokens, passwords, API keys, or other secrets.\n")
@@ -821,6 +822,11 @@ func (e *Engine) prepareCodex(ctx context.Context, remote domain.RemoteExecutor,
 // ArtifactsFirstLine is the task file guardrail that routes every page a
 // session publishes through aiman artifact publish.
 const ArtifactsFirstLine = "- **Web pages.** Publish every report, dashboard, diagram or other page for the operator with `aiman artifact publish` (the aiman skill's Artifacts section). Do not use Claude's Artifact tool, a gist, Pages or any other host, except to update a claude.ai page that needs its page database, Claude calls or storage. If `aiman artifact publish` fails, stop and tell the operator the command and the error.\n"
+
+// JiraFirstLine is the task file guardrail that routes every Jira read and
+// write through aiman jira. For agents other than Claude, which has no guard
+// hook, it and the skill are the control.
+const JiraFirstLine = "- **Jira.** Use `aiman jira` (the aiman skill's Jira section) for every Jira read or write. Do not use any other Jira integration (an Atlassian or Jira MCP server, plugin or connector, or `acli jira`), even when your tools list one. If `aiman jira` is missing, has no token, or fails, or answers `jira_writes_off`, stop and tell the operator the command and the error.\n"
 
 // SlackFirstLine is the task file guardrail that routes every Slack read and
 // write through aiman slack and rules out the agent's own Slack tools; a
