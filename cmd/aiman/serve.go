@@ -581,10 +581,11 @@ func skillRoots(sessions []domain.Session) []string {
 // local gate list.
 func agentHookOptions(cfg *config.Config) agenthook.Options {
 	return agenthook.Options{
-		BeforePR:   cfg.Verify.BeforePR,
-		CIGate:     !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos),
-		SteerHooks: cfg.Sessions.SteerHooksOn(),
-		UpdateMode: cfg.Agents.Update.Mode,
+		BeforePR:    cfg.Verify.BeforePR,
+		CIGate:      !cfg.CoordinatorChildPRs() || anyRepoCILocal(cfg.Repos),
+		SteerHooks:  cfg.Sessions.SteerHooksOn(),
+		MemoryHooks: cfg.Memory.EnabledOrDefault(),
+		UpdateMode:  cfg.Agents.Update.Mode,
 	}
 }
 

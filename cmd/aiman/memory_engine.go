@@ -25,6 +25,9 @@ const memoryUsage = "usage: aiman memory engine run|up|down [--volumes]|health|i
 // runMemory is `aiman memory`: the engine subcommands run locally, the
 // operator ones call serve.
 func runMemory(args []string, stdout io.Writer) error {
+	if len(args) > 0 && args[0] == "hook" {
+		return runMemoryHook(args[1:], stdout)
+	}
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, memoryOperatorUsage)
 		return errUsage
