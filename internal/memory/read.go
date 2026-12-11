@@ -67,7 +67,7 @@ func (b *Broker) Recall(ctx context.Context, c Caller, r RecallRequest) (RecallR
 	rctx, cancel := context.WithTimeout(ctx, recallLimit)
 	defer cancel()
 	res := RecallResult{Banks: banks, Items: []RecallItem{}}
-	if pages {
+	if pages && b.c.Capabilities().Overview {
 		res.Items = append(res.Items, b.overviews(rctx, repoBanks)...)
 	}
 	var hits []RecallItem
@@ -75,14 +75,14 @@ func (b *Broker) Recall(ctx context.Context, c Caller, r RecallRequest) (RecallR
 		if len(types) == 0 {
 			break // only pages were asked for
 		}
-		body := recallBody{Query: r.Query, Types: types, MaxTokens: budget}
+		body := RecallQuery{Query: r.Query, Types: types, MaxTokens: budget}
 		if bank != HostBank {
 			if tags := sc.filter(); len(tags) > 0 {
 				body.Tags, body.TagsMatch = tags, "all"
 			}
 		}
-		got, err := b.c.recall(rctx, bank, body)
-		if isNotFound(err) {
+		got, err := b.c.Recall(rctx, bank, body)
+		if errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -95,7 +95,7 @@ func (b *Broker) Recall(ctx context.Context, c Caller, r RecallRequest) (RecallR
 		}
 		for _, h := range got {
 			hits = append(hits, RecallItem{ID: h.ID, Bank: bank, Type: itemType(h.Type), Text: h.Text,
-				Score: sc.rank(h), At: parseTime(h.MentionedAt)})
+				Score: sc.rank(h), At: h.MentionedAt})
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
@@ -138,8 +138,8 @@ func itemType(h string) string {
 }
 
 // rank is the result's final score with the issue and session hints.
-func (sc scope) rank(h recallHit) float64 {
-	s := h.Scores.Final
+func (sc scope) rank(h Hit) float64 {
+	s := h.Score
 	if sc.operator {
 		return s
 	}
@@ -156,7 +156,7 @@ func (sc scope) rank(h recallHit) float64 {
 func (b *Broker) overviews(ctx context.Context, banks []string) []RecallItem {
 	var out []RecallItem
 	for _, bank := range banks {
-		tree, err := b.c.pageTree(ctx, bank)
+		tree, err := b.c.PageTree(ctx, bank)
 		if err != nil {
 			continue
 		}
@@ -164,7 +164,7 @@ func (b *Broker) overviews(ctx context.Context, banks []string) []RecallItem {
 			if p.Name != overviewName {
 				continue
 			}
-			full, err := b.c.page(ctx, bank, p.ID)
+			full, err := b.c.ReadPage(ctx, bank, p.ID)
 			if err == nil && strings.TrimSpace(full.Text) != "" {
 				out = append(out, RecallItem{ID: full.ID, Bank: bank, Type: "page", Text: full.Text, Score: 1, At: full.UpdatedAt})
 			}
@@ -224,6 +224,9 @@ func (b *Broker) Reflect(ctx context.Context, c Caller, question, repo string) (
 	if err != nil {
 		return ReflectResult{}, err
 	}
+	if !b.c.Capabilities().Reflect {
+		return ReflectResult{}, ErrUnsupported
+	}
 	if !b.healthyNow(ctx) {
 		return ReflectResult{}, ErrDown
 	}
@@ -231,7 +234,7 @@ func (b *Broker) Reflect(ctx context.Context, c Caller, question, repo string) (
 		return ReflectResult{}, ErrBudget
 	}
 	bank, tags := sc.firstBank(rt)
-	res, err := b.c.reflect(ctx, bank, question, tags)
+	res, err := b.c.Reflect(ctx, bank, question, tags)
 	if err != nil {
 		return ReflectResult{}, fmt.Errorf("%w: reflect: %w", ErrDown, err)
 	}
@@ -249,12 +252,15 @@ func (b *Broker) Pages(ctx context.Context, c Caller, repo, page string) (PagesR
 	if err != nil {
 		return PagesResult{}, err
 	}
+	if !b.c.Capabilities().Pages {
+		return PagesResult{}, ErrUnsupported
+	}
 	if !b.healthyNow(ctx) {
 		return PagesResult{}, ErrDown
 	}
 	bank, _ := sc.firstBank(rt)
-	tree, err := b.c.pageTree(ctx, bank)
-	if isNotFound(err) {
+	tree, err := b.c.PageTree(ctx, bank)
+	if errors.Is(err, ErrNotFound) {
 		tree, err = nil, nil
 	}
 	if err != nil {
@@ -270,8 +276,8 @@ func (b *Broker) Pages(ctx context.Context, c Caller, repo, page string) (PagesR
 		if p.ID != page && p.Name != page {
 			continue
 		}
-		full, err := b.c.page(ctx, bank, p.ID)
-		if isNotFound(err) {
+		full, err := b.c.ReadPage(ctx, bank, p.ID)
+		if errors.Is(err, ErrNotFound) {
 			break
 		}
 		if err != nil {
@@ -296,8 +302,8 @@ func (b *Broker) Forget(ctx context.Context, c Caller, bank, id string) error {
 	if !b.healthyNow(ctx) {
 		return ErrDown
 	}
-	err := b.c.invalidate(ctx, bank, id)
-	if isNotFound(err) {
+	err := b.c.Forget(ctx, bank, id)
+	if errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("%w: memory %q in %s", ErrNotFound, id, bank)
 	}
 	if err != nil {

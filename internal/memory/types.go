@@ -53,7 +53,9 @@ var ErrNoReader = errors.New("memory: no transcript reader for this agent")
 
 // Options builds a Broker.
 type Options struct {
-	Client *Client
+	// Engine is the memory engine; it wins over Client when both are set.
+	Engine Engine
+	Client *Client // the Hindsight engine, used when Engine is nil
 	DB     *sql.DB // creates memory_retain_queue, memory_cursors, memory_banks
 	Dir    string  // queue text in Dir/queue
 	Config Config
@@ -182,11 +184,12 @@ type BankStatus struct {
 
 // Errors the server maps to codes (errors.Is).
 var (
-	ErrOff           = errors.New("memory is off")                          // unavailable, data.reason "off"
-	ErrDown          = errors.New("memory engine is not healthy")           // unavailable, data.reason "down"
-	ErrNeedsOperator = errors.New("only the operator may do this")          // needs_operator
-	ErrScope         = errors.New("out of this session's scope")            // session_scope
-	ErrInvalid       = errors.New("invalid memory request")                 // invalid_params
-	ErrBudget        = errors.New("the daily memory token budget is spent") // memory_budget
-	ErrNotFound      = errors.New("not found")                              // not_found
+	ErrOff           = errors.New("memory is off")                           // unavailable, data.reason "off"
+	ErrDown          = errors.New("memory engine is not healthy")            // unavailable, data.reason "down"
+	ErrNeedsOperator = errors.New("only the operator may do this")           // needs_operator
+	ErrScope         = errors.New("out of this session's scope")             // session_scope
+	ErrInvalid       = errors.New("invalid memory request")                  // invalid_params
+	ErrBudget        = errors.New("the daily memory token budget is spent")  // memory_budget
+	ErrNotFound      = errors.New("not found")                               // not_found
+	ErrUnsupported   = errors.New("the memory engine does not support this") // unavailable, data.reason "unsupported"
 )

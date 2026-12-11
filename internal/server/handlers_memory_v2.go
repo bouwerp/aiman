@@ -243,6 +243,8 @@ func memErr(req Request, err error) Response {
 	switch {
 	case errors.Is(err, memory.ErrOff):
 		return memUnavailable(req, "off", err.Error())
+	case errors.Is(err, memory.ErrUnsupported):
+		return memUnavailable(req, "unsupported", err.Error())
 	case errors.Is(err, memory.ErrDown):
 		return memUnavailable(req, "down", err.Error())
 	case errors.Is(err, memory.ErrNeedsOperator):

@@ -22,7 +22,7 @@ const (
 
 // Broker is serve's memory broker. Its methods are safe for concurrent use.
 type Broker struct {
-	c     *Client
+	c     Engine
 	q     *queue
 	cfg   Config
 	now   func() time.Time
@@ -48,8 +48,12 @@ type Broker struct {
 
 // NewBroker opens the queue tables and returns a broker.
 func NewBroker(o Options) (*Broker, error) {
-	if o.Client == nil || o.DB == nil || o.Dir == "" {
-		return nil, errors.New("memory: broker needs a client, a database and a directory")
+	eng := o.Engine
+	if eng == nil && o.Client != nil {
+		eng = o.Client
+	}
+	if eng == nil || o.DB == nil || o.Dir == "" {
+		return nil, errors.New("memory: broker needs an engine, a database and a directory")
 	}
 	if err := os.MkdirAll(filepath.Join(o.Dir, "queue"), 0o700); err != nil {
 		return nil, fmt.Errorf("memory: queue directory: %w", err)
@@ -62,7 +66,7 @@ func NewBroker(o Options) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{c: o.Client, q: q, cfg: o.Config, now: o.Now, llm: o.LLM, turns: o.Turns,
+	b := &Broker{c: eng, q: q, cfg: o.Config, now: o.Now, llm: o.LLM, turns: o.Turns,
 		imageDigest: o.ImageDigest, wantDigest: o.WantDigest}
 	if b.now == nil {
 		b.now = time.Now
@@ -140,6 +144,9 @@ func localMidnight(t time.Time) time.Time {
 // spentToday is the LLM tokens every bank spent since local midnight, cached
 // for a minute within one day.
 func (b *Broker) spentToday(ctx context.Context) (int, error) {
+	if !b.c.Capabilities().Spend {
+		return 0, nil
+	}
 	now := b.now()
 	day := localMidnight(now)
 	b.mu.Lock()
@@ -155,7 +162,7 @@ func (b *Broker) spentToday(ctx context.Context) (int, error) {
 	}
 	total := 0
 	for _, bank := range banks {
-		n, err := b.c.llmTokensSince(ctx, bank, day)
+		n, err := b.c.LLMTokensSince(ctx, bank, day)
 		if err != nil {
 			return 0, err
 		}
@@ -237,7 +244,7 @@ func (b *Broker) Status(ctx context.Context) (Status, error) {
 		return st, nil
 	}
 	for _, bank := range banks {
-		if bs, err := b.c.bankStats(ctx, bank); err == nil {
+		if bs, err := b.c.BankStats(ctx, bank); err == nil {
 			st.Banks = append(st.Banks, bs)
 		}
 	}
