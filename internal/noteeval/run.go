@@ -99,25 +99,30 @@ func OpenEvalNotes(ctx context.Context, dir string) (*EvalNotes, error) {
 // returns the ids a note has in the store, by the id it had on the host.
 func Load(ctx context.Context, en *EvalNotes, c Corpus, sources map[string]domain.NoteSource) (map[string]string, error) {
 	ids := map[string]string{}
-	groups := [][]domain.ContextEntry{c.Agent, c.Native, c.Handover, c.Episodes}
-	for _, g := range groups {
-		for _, e := range g {
-			src := sources[e.ID]
-			if src == "" {
-				src = domain.NoteSourceUnknown
-			}
-			orig := e.ID
-			e.ID = ""
-			en.SetNow(e.CreatedAt)
-			res, err := en.Notes.Put(ctx, contextstore.PutRequest{
-				Entry: e,
-				Prov:  domain.NoteProvenance{Source: src, Taint: domain.NoteTaintClean, Repo: repoOf(e)},
-			})
-			if err != nil {
-				return nil, fmt.Errorf("noteeval: load note %s: %w", orig, err)
-			}
-			ids[orig] = res.Entry.ID
+	var all []domain.ContextEntry
+	for _, g := range [][]domain.ContextEntry{c.Agent, c.Native, c.Handover, c.Episodes} {
+		all = append(all, g...)
+	}
+	// Oldest first, so a note's supersedes target already has its store id.
+	sort.SliceStable(all, func(i, j int) bool { return all[i].CreatedAt.Before(all[j].CreatedAt) })
+	for _, e := range all {
+		src := sources[e.ID]
+		if src == "" {
+			src = domain.NoteSourceUnknown
 		}
+		orig := e.ID
+		e.ID = ""
+		// Store ids differ from host ids; a target outside the corpus is dropped.
+		e.Supersedes = ids[e.Supersedes]
+		en.SetNow(e.CreatedAt)
+		res, err := en.Notes.Put(ctx, contextstore.PutRequest{
+			Entry: e,
+			Prov:  domain.NoteProvenance{Source: src, Taint: domain.NoteTaintClean, Repo: repoOf(e)},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("noteeval: load note %s: %w", orig, err)
+		}
+		ids[orig] = res.Entry.ID
 	}
 	return ids, nil
 }
