@@ -258,7 +258,7 @@ func writeEvalReport(w io.Writer, r noteeval.Report) {
 	_, _ = fmt.Fprintf(w, "since %s  split %s\n", r.Since.Format(time.RFC3339), r.Split.Format(time.RFC3339))
 	_, _ = fmt.Fprintf(w, "corpus: agent %d, native %d, handover %d, episodes %d, dropped candidates %d\n",
 		r.Corpus.Agent, r.Corpus.Native, r.Corpus.Handover, r.Corpus.Episodes, r.Corpus.Dropped)
-	_, _ = fmt.Fprintf(w, "sessions %d  skipped %d  injected %d  notes judged %d  judge calls %d", r.Sessions, r.Skipped, r.Injected, r.Judged, r.JudgeCalls)
+	_, _ = fmt.Fprintf(w, "sessions %d  skipped %d  injected %d  notes judged %d  judge calls %d  bad judge replies %d", r.Sessions, r.Skipped, r.Injected, r.Judged, r.JudgeCalls, r.JudgeErrors)
 	if r.Stopped != "" {
 		_, _ = fmt.Fprintf(w, "  stopped: %s", r.Stopped)
 	}

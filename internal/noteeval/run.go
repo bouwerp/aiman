@@ -3,6 +3,7 @@ package noteeval
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -50,6 +51,7 @@ type Report struct {
 	Injected     int // injections across all replays
 	Judged       int // distinct notes the judge scored
 	JudgeCalls   int
+	JudgeErrors  int    // judge replies with no usable scores; those sessions are left out
 	Stopped      string // "" or "judge_budget"
 	MeanScore    float64
 	HitRate      float64 // share of judged injections scored 2 or more
@@ -236,10 +238,17 @@ func Run(ctx context.Context, cfg Config, src Source, en *EvalNotes, ids map[str
 		}
 		scores, err := j.Score(ctx, bySession[sid], rec)
 		rep.JudgeCalls++
-		if err != nil {
-			return rep, fmt.Errorf("noteeval: judge (session %s): %w", sid, err)
+		if err == nil {
+			err = checkScores(scores, len(rec))
+			if err != nil {
+				err = fmt.Errorf("%w: %w", ErrJudgeAnswer, err)
+			}
 		}
-		if err := checkScores(scores, len(rec)); err != nil {
+		if errors.Is(err, ErrJudgeAnswer) {
+			rep.JudgeErrors++
+			continue
+		}
+		if err != nil {
 			return rep, fmt.Errorf("noteeval: judge (session %s): %w", sid, err)
 		}
 		for i, s := range scores {
@@ -259,7 +268,7 @@ func Run(ctx context.Context, cfg Config, src Source, en *EvalNotes, ids map[str
 
 	sample := HarmSample(injected, cfg.HarmSample, cfg.Seed)
 	rep.HarmSampled = len(sample)
-	var harmed int
+	var harmed, harmScored int
 	grouped := map[string][]Injected{}
 	var gorder []string
 	for _, x := range sample {
@@ -279,20 +288,28 @@ func Run(ctx context.Context, cfg Config, src Source, en *EvalNotes, ids map[str
 		}
 		scores, err := j.Harm(ctx, bySession[sid], rec)
 		rep.JudgeCalls++
+		if err == nil {
+			err = checkScores(scores, len(rec))
+			if err != nil {
+				err = fmt.Errorf("%w: %w", ErrJudgeAnswer, err)
+			}
+		}
+		if errors.Is(err, ErrJudgeAnswer) {
+			rep.JudgeErrors++
+			continue
+		}
 		if err != nil {
 			return rep, fmt.Errorf("noteeval: harm judge (session %s): %w", sid, err)
 		}
-		if err := checkScores(scores, len(rec)); err != nil {
-			return rep, fmt.Errorf("noteeval: harm judge (session %s): %w", sid, err)
-		}
+		harmScored += len(scores)
 		for _, s := range scores {
 			if s >= harmThreshold {
 				harmed++
 			}
 		}
 	}
-	if rep.HarmSampled > 0 {
-		rep.HarmRate = float64(harmed) / float64(rep.HarmSampled)
+	if harmScored > 0 {
+		rep.HarmRate = float64(harmed) / float64(harmScored)
 	}
 	rep.Decision = Decide(rep.MeanScore, rep.HarmRate, rep.Judged)
 	return rep, nil

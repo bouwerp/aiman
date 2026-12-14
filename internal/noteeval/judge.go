@@ -74,21 +74,34 @@ func checkScores(scores []int, n int) error {
 	return nil
 }
 
-// ParseScores reads the last JSON array of integers in out. It must hold
+// ParseScores reads the last JSON array of integers in out that holds
 // exactly n scores, each 0 to 3.
+// An array that does not fit (a quoted list in the reasoning, say) is passed
+// over for an earlier one; with none that fits, the last misfit is the error.
 func ParseScores(out string, n int) ([]int, error) {
+	var misfit error
 	for i := strings.LastIndexByte(out, '['); i >= 0; i = strings.LastIndexByte(out[:i], '[') {
 		var scores []int
 		if json.NewDecoder(strings.NewReader(out[i:])).Decode(&scores) != nil {
 			continue
 		}
 		if err := checkScores(scores, n); err != nil {
-			return nil, fmt.Errorf("noteeval: judge answer: %w", err)
+			if misfit == nil {
+				misfit = fmt.Errorf("%w: %w", ErrJudgeAnswer, err)
+			}
+			continue
 		}
 		return scores, nil
 	}
-	return nil, errors.New("noteeval: judge answer holds no JSON array of integers")
+	if misfit != nil {
+		return nil, misfit
+	}
+	return nil, fmt.Errorf("%w: no JSON array of integers", ErrJudgeAnswer)
 }
+
+// ErrJudgeAnswer is a judge reply with no usable scores. Run skips that
+// session and counts it instead of stopping.
+var ErrJudgeAnswer = errors.New("noteeval: judge answer")
 
 // AgentJudgeOptions configures NewAgentJudge. Zero values take the defaults.
 type AgentJudgeOptions struct {

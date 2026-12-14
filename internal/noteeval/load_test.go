@@ -2,6 +2,7 @@ package noteeval
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -51,5 +52,15 @@ func TestPackRequestUsesPromptWithoutPreamble(t *testing.T) {
 	only := Session{Turns: []Turn{{Kind: transcript.KindUser, Text: "Read .aiman_memory.md: it holds notes."}}}
 	if q := Query(only); q != "" {
 		t.Errorf("preamble-only query = %q, want empty", q)
+	}
+}
+
+func TestParseScoresSkipsMisfitArray(t *testing.T) {
+	got, err := ParseScores("scores: [2, 1]\nnote cites [3]", 2)
+	if err != nil || len(got) != 2 || got[0] != 2 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := ParseScores("[1]", 2); !errors.Is(err, ErrJudgeAnswer) {
+		t.Fatalf("err = %v, want ErrJudgeAnswer", err)
 	}
 }
