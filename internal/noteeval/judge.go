@@ -241,10 +241,39 @@ func Query(s Session) string {
 	}
 	for _, it := range s.Turns {
 		if it.Kind == transcript.KindUser && !it.Hidden {
-			if t := strings.TrimSpace(it.Text); t != "" {
+			if t := stripPreamble(it.Text); t != "" {
 				return t
 			}
 		}
 	}
 	return ""
+}
+
+// preambleLines start lines aiman puts in front of a first prompt (the pack
+// pointer, old and new, the design-first suffix and [aiman] notes). They
+// name no task, so a search on them matches nothing useful.
+var preambleLines = []string{
+	"Read .aiman_context.md",
+	"Read .aiman_memory.md",
+	"Use the aiman skill's Design first section",
+	"[aiman]",
+}
+
+// stripPreamble drops aiman's preamble lines and trims the rest.
+func stripPreamble(text string) string {
+	var keep []string
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		drop := false
+		for _, p := range preambleLines {
+			if strings.HasPrefix(t, p) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			keep = append(keep, l)
+		}
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
 }

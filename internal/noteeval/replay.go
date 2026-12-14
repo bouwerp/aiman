@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/rand"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/contextstore"
@@ -30,7 +29,8 @@ const packTaskRunes = 2000
 
 // PackRequestFor is the pack request a session would have made at start.
 func PackRequestFor(s Session, banks []string) contextstore.PackRequest {
-	task := []rune(strings.TrimSpace(s.Task))
+	// The task file, else the first prompt (a gone worktree has no task file).
+	task := []rune(Query(s))
 	if len(task) > packTaskRunes {
 		task = task[:packTaskRunes]
 	}

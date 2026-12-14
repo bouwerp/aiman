@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/transcript"
 )
 
 func TestLoadRemapsSupersedes(t *testing.T) {
@@ -39,5 +40,16 @@ func TestLoadRemapsSupersedes(t *testing.T) {
 	}
 	if got.Entry.Supersedes != ids["host-old"] {
 		t.Errorf("supersedes = %q, want %q", got.Entry.Supersedes, ids["host-old"])
+	}
+}
+
+func TestPackRequestUsesPromptWithoutPreamble(t *testing.T) {
+	s := Session{Turns: []Turn{{Kind: transcript.KindUser, Text: "Read .aiman_context.md — it contains notes from earlier sessions on this host.\n\nFix the lease renewal in serve."}}}
+	if got := PackRequestFor(s, nil).Task; got != "Fix the lease renewal in serve." {
+		t.Errorf("task = %q", got)
+	}
+	only := Session{Turns: []Turn{{Kind: transcript.KindUser, Text: "Read .aiman_memory.md: it holds notes."}}}
+	if q := Query(only); q != "" {
+		t.Errorf("preamble-only query = %q, want empty", q)
 	}
 }
