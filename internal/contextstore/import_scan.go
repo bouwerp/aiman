@@ -9,6 +9,36 @@ import (
 
 func collectClaude(home string) []MemoryFile {
 	root := envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	return collectProjectMemories(home, "claude", root)
+}
+
+// collectQwen reads $QWEN_HOME (else ~/.qwen): memories/*.md carry no
+// repository, projects/<slug>/memory/*.md take the Claude slug rule.
+func collectQwen(home string) []MemoryFile {
+	root := envOr("QWEN_HOME", filepath.Join(home, ".qwen"))
+	out := collectProjectMemories(home, "qwen", root)
+	dir := filepath.Join(root, "memories")
+	mds, err := os.ReadDir(dir)
+	if err != nil {
+		return capNewest(out)
+	}
+	for _, f := range mds {
+		if f.IsDir() || !strings.HasSuffix(strings.ToLower(f.Name()), ".md") {
+			continue
+		}
+		p := filepath.Join(dir, f.Name())
+		title, abstract, body, mtime, ok := readMemoryMarkdown(p)
+		if !ok {
+			continue
+		}
+		out = append(out, MemoryFile{Agent: "qwen", RelPath: relFrom(home, p), Title: title, Abstract: abstract, Body: body, mtime: mtime})
+	}
+	return capNewest(out)
+}
+
+// collectProjectMemories reads <root>/projects/<slug>/memory/*.md. MEMORY.md
+// is the index and is skipped when the directory holds another note.
+func collectProjectMemories(home, agent, root string) []MemoryFile {
 	projects := filepath.Join(root, "projects")
 	entries, err := os.ReadDir(projects)
 	if err != nil {
@@ -49,7 +79,7 @@ func collectClaude(home string) []MemoryFile {
 				continue
 			}
 			out = append(out, MemoryFile{
-				Agent:    "claude",
+				Agent:    agent,
 				RelPath:  relFrom(home, p),
 				Title:    title,
 				Abstract: abstract,

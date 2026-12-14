@@ -47,6 +47,12 @@ type fileMeta struct {
 	Evidence   string `yaml:"evidence,omitempty"`
 	Session    string `yaml:"session,omitempty"`
 	Created    string `yaml:"created"`
+	// Paths, Symbols and Issue are note content. Taint is a copy of the
+	// provenance row for people reading the file; readers never trust it.
+	Paths   []string `yaml:"paths,omitempty"`
+	Symbols []string `yaml:"symbols,omitempty"`
+	Issue   string   `yaml:"issue,omitempty"`
+	Taint   string   `yaml:"taint,omitempty"`
 }
 
 // Files is a markdown directory store under root (typically ~/.aiman/context).
@@ -88,6 +94,12 @@ func (s *Files) indexFailed(err error) {
 // Reindex brings the index up to date from file mtimes. It reads only files
 // newer than the stored high-water mark and drops ids whose files are gone.
 func (s *Files) Reindex(ctx context.Context) (updated, removed int, err error) {
+	return s.reindex(ctx, nil, nil)
+}
+
+// reindex is Reindex with two hooks: changed runs after each re-read note is
+// upserted, gone after each id whose file is gone is removed.
+func (s *Files) reindex(ctx context.Context, changed func(domain.ContextEntry) error, gone func(id string) error) (updated, removed int, err error) {
 	if s.ix == nil {
 		return 0, 0, nil
 	}
@@ -132,6 +144,11 @@ func (s *Files) Reindex(ctx context.Context) (updated, removed int, err error) {
 			if err := s.ix.Upsert(ctx, e, abs, info.ModTime()); err != nil {
 				return err
 			}
+			if changed != nil {
+				if err := changed(e); err != nil {
+					return err
+				}
+			}
 			updated++
 			return nil
 		})
@@ -148,6 +165,11 @@ func (s *Files) Reindex(ctx context.Context) (updated, removed int, err error) {
 		if err := s.ix.Remove(ctx, id); err != nil {
 			return updated, removed, err
 		}
+		if gone != nil {
+			if err := gone(id); err != nil {
+				return updated, removed, err
+			}
+		}
 		removed++
 	}
 	if maxMtime.After(high) {
@@ -159,40 +181,53 @@ func (s *Files) Reindex(ctx context.Context) (updated, removed int, err error) {
 }
 
 func (s *Files) Put(ctx context.Context, e domain.ContextEntry) (stored domain.ContextEntry, err error) {
+	return s.put(ctx, e, "")
+}
+
+func (s *Files) put(ctx context.Context, e domain.ContextEntry, taintCopy string) (stored domain.ContextEntry, err error) {
 	start := time.Now()
 	n := 0
 	defer func() { s.observe("put", start, err, n) }()
-	e, err = normalize(e)
+	e, p, mtime, n, err := s.writeFile(e, taintCopy)
 	if err != nil {
 		return domain.ContextEntry{}, err
-	}
-	p := absPath(s.root, e)
-	if err = os.MkdirAll(path.Dir(p), 0o700); err != nil {
-		return domain.ContextEntry{}, fmt.Errorf("creating context dir: %w", err)
-	}
-	body, err := encode(e)
-	if err != nil {
-		return domain.ContextEntry{}, err
-	}
-	n = len(body)
-	tmp := p + ".tmp"
-	if err = os.WriteFile(tmp, body, 0o600); err != nil {
-		return domain.ContextEntry{}, fmt.Errorf("writing %s: %w", tmp, err)
-	}
-	if err = os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp)
-		return domain.ContextEntry{}, fmt.Errorf("renaming %s: %w", p, err)
 	}
 	if s.indexOK() {
-		mtime := time.Now()
-		if info, statErr := os.Stat(p); statErr == nil {
-			mtime = info.ModTime()
-		}
 		if indexErr := s.ix.Upsert(ctx, e, p, mtime); indexErr != nil {
 			s.indexFailed(indexErr)
 		}
 	}
 	return e, nil
+}
+
+// writeFile normalizes e and writes its file. It returns the stored entry,
+// the file path, its mtime and the bytes written. It does not touch the index.
+func (s *Files) writeFile(e domain.ContextEntry, taintCopy string) (domain.ContextEntry, string, time.Time, int, error) {
+	e, err := normalize(e)
+	if err != nil {
+		return domain.ContextEntry{}, "", time.Time{}, 0, err
+	}
+	p := absPath(s.root, e)
+	if err = os.MkdirAll(path.Dir(p), 0o700); err != nil {
+		return domain.ContextEntry{}, "", time.Time{}, 0, fmt.Errorf("creating context dir: %w", err)
+	}
+	body, err := encodeWithTaint(e, taintCopy)
+	if err != nil {
+		return domain.ContextEntry{}, "", time.Time{}, 0, err
+	}
+	tmp := p + ".tmp"
+	if err = os.WriteFile(tmp, body, 0o600); err != nil {
+		return domain.ContextEntry{}, "", time.Time{}, 0, fmt.Errorf("writing %s: %w", tmp, err)
+	}
+	if err = os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return domain.ContextEntry{}, "", time.Time{}, 0, fmt.Errorf("renaming %s: %w", p, err)
+	}
+	mtime := time.Now()
+	if info, statErr := os.Stat(p); statErr == nil {
+		mtime = info.ModTime()
+	}
+	return e, p, mtime, len(body), nil
 }
 
 func (s *Files) Get(ctx context.Context, id string) (found *domain.ContextEntry, err error) {
@@ -565,6 +600,11 @@ func absPath(root string, e domain.ContextEntry) string {
 }
 
 func encode(e domain.ContextEntry) ([]byte, error) {
+	return encodeWithTaint(e, "")
+}
+
+// encodeWithTaint writes the note with a frontmatter copy of its taint.
+func encodeWithTaint(e domain.ContextEntry, taintCopy string) ([]byte, error) {
 	validUntil := ""
 	if !e.ValidUntil.IsZero() {
 		validUntil = e.ValidUntil.UTC().Format(time.RFC3339)
@@ -591,6 +631,10 @@ func encode(e domain.ContextEntry) ([]byte, error) {
 		Evidence:   e.Evidence,
 		Session:    e.SessionID,
 		Created:    e.CreatedAt.UTC().Format(time.RFC3339),
+		Paths:      e.Paths,
+		Symbols:    e.Symbols,
+		Issue:      e.Issue,
+		Taint:      taintCopy,
 	}
 	y, err := yaml.Marshal(meta)
 	if err != nil {
@@ -661,6 +705,9 @@ func decode(raw []byte) (domain.ContextEntry, error) {
 		Confidence: confidence,
 		Evidence:   meta.Evidence,
 		CreatedAt:  created,
+		Paths:      meta.Paths,
+		Symbols:    meta.Symbols,
+		Issue:      strings.TrimSpace(meta.Issue),
 	}, nil
 }
 

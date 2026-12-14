@@ -33,8 +33,8 @@ func TestFinishWaitsOutTransientWorkerLookup(t *testing.T) {
 	if got.Status != StatusRunning || got.PointerReleased {
 		t.Fatalf("run after a lookup error %+v, want it still running", got)
 	}
-	if jobs, puts := r.jobs.all(), r.ctx.all(); len(jobs) != 0 || len(puts) != 0 {
-		t.Fatalf("jobs %+v puts %+v before the worker could be read", jobs, puts)
+	if notes, puts := r.notes.all(), r.ctx.all(); len(notes) != 0 || len(puts) != 0 {
+		t.Fatalf("notes %+v puts %+v before the worker could be read", notes, puts)
 	}
 
 	r.sessions.setGetErr("w1", nil)
@@ -77,8 +77,8 @@ func TestFinishAppliesOnCancelledContext(t *testing.T) {
 	if got.Status != StatusComplete || !got.Applied {
 		t.Fatalf("run %+v", got)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || len(jobs[0].Candidates) != 1 {
-		t.Fatalf("jobs %+v", jobs)
+	if notes := r.notes.all(); len(notes) != 1 {
+		t.Fatalf("notes %+v", notes)
 	}
 	if puts := r.ctx.all(); len(puts) != 1 || puts[0].Body != validChildHandover() {
 		t.Fatalf("puts %+v", puts)
@@ -117,8 +117,8 @@ func TestMemoryJobIDIsRunID(t *testing.T) {
 	run := r.waitRunning(t, id)
 	writeOutputs(t, run.Dir, validChildHandover(), childMemories)
 	r.waitCleaned(t, id)
-	if jobs := r.jobs.all(); len(jobs) != 1 || jobs[0].ID != id {
-		t.Fatalf("jobs %+v, want one with the run id", jobs)
+	if notes := r.notes.all(); len(notes) != 1 || notes[0].RunID != id {
+		t.Fatalf("notes %+v, want one with the run id", notes)
 	}
 }
 
@@ -154,9 +154,6 @@ func TestJoinReplacesMechanical(t *testing.T) {
 	puts := r.ctx.all()
 	if len(puts) != 1 || puts[0].Body != newerBody || puts[0].Abstract != "newer abstract" || puts[0].Title != "Handover: w1b" {
 		t.Fatalf("puts %+v, want the newer mechanical", puts)
-	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || jobs[0].Source != newerBody || jobs[0].Label != "w1b" {
-		t.Fatalf("jobs %+v", jobs)
 	}
 	if run, _ := r.store.Get(id); run.MechanicalSHA != "sha-2" {
 		t.Fatalf("mechanical sha %q", run.MechanicalSHA)
@@ -304,8 +301,8 @@ func TestFinishGivesUpOnPermanentWorkerLookup(t *testing.T) {
 	if notes := r.steer.all(); len(notes) != 1 || notes[0].text != "restart pointer" {
 		t.Fatalf("steer %+v, want the held pointer once", notes)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || jobs[0].ID != id || jobs[0].Source != mechanicalBody || len(jobs[0].Candidates) != 0 {
-		t.Fatalf("jobs %+v, want one mechanical job", jobs)
+	if notes := r.notes.all(); len(notes) != 0 {
+		t.Fatalf("notes %+v, want none (no candidates)", notes)
 	}
 	if puts := r.ctx.all(); len(puts) != 1 || puts[0].Body != mechanicalBody {
 		t.Fatalf("puts %+v", puts)
@@ -344,8 +341,8 @@ func TestTransientLookupRecoversBeforeBound(t *testing.T) {
 	if notes := r.steer.all(); len(notes) != 1 || notes[0].text != "restart pointer" {
 		t.Fatalf("steer %+v", notes)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || len(jobs[0].Candidates) != 1 {
-		t.Fatalf("jobs %+v", jobs)
+	if notes := r.notes.all(); len(notes) != 1 {
+		t.Fatalf("notes %+v", notes)
 	}
 }
 
@@ -388,8 +385,5 @@ func TestResumeEndsRunningRunPastBound(t *testing.T) {
 	}
 	if notes := r.steer.all(); len(notes) != 1 {
 		t.Fatalf("steer %+v", notes)
-	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || jobs[0].ID != "run-live" || jobs[0].Source != mechanicalBody {
-		t.Fatalf("jobs %+v", jobs)
 	}
 }

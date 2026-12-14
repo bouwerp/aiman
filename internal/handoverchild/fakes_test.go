@@ -13,7 +13,6 @@ import (
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/handover"
 	"github.com/bouwerp/aiman/internal/infra/config"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 )
 
 type fakeSessions struct {
@@ -210,25 +209,25 @@ func (f *fakeContext) all() []domain.ContextEntry {
 	return append([]domain.ContextEntry(nil), f.puts...)
 }
 
-type fakeJobs struct {
+type fakeNotes struct {
 	mu   sync.Mutex
-	jobs []memoryjob.Job
+	puts []NoteRequest
 }
 
-func (f *fakeJobs) Enqueue(ctx context.Context, j memoryjob.Job) error {
+func (f *fakeNotes) PutNote(ctx context.Context, r NoteRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.jobs = append(f.jobs, j)
+	f.puts = append(f.puts, r)
 	return nil
 }
 
-func (f *fakeJobs) all() []memoryjob.Job {
+func (f *fakeNotes) all() []NoteRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]memoryjob.Job(nil), f.jobs...)
+	return append([]NoteRequest(nil), f.puts...)
 }
 
 // fakeClock only moves when a test advances it, so timeouts are deterministic.
@@ -261,7 +260,7 @@ type rig struct {
 	steer    *fakeSteer
 	ledger   *fakeLedger
 	ctx      *fakeContext
-	jobs     *fakeJobs
+	notes    *fakeNotes
 	clock    *fakeClock
 	worker   domain.Session
 	base     string
@@ -289,7 +288,7 @@ func newRig(t *testing.T) *rig {
 		steer:    &fakeSteer{},
 		ledger:   &fakeLedger{},
 		ctx:      &fakeContext{},
-		jobs:     &fakeJobs{},
+		notes:    &fakeNotes{},
 		clock:    &fakeClock{t: time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)},
 		worker:   worker,
 		base:     filepath.Join(root, "handovers"),
@@ -307,7 +306,7 @@ func (r *rig) newManager() *Manager {
 		Steer:     r.steer,
 		Ledger:    r.ledger,
 		Context:   r.ctx,
-		Jobs:      r.jobs,
+		Notes:     r.notes,
 		Installed: func(a string) bool { return a == "claude" },
 		Candidates: func(worker string) []config.PreferredAgent {
 			return []config.PreferredAgent{{Agent: "codex"}, {Agent: worker}}

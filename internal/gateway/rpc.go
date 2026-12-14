@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+
+	"github.com/bouwerp/aiman/internal/server"
 )
 
 type rpcBody struct {
@@ -38,6 +40,13 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params := body.Params
+	if !principalFrom(r.Context()).host {
+		var err error
+		if params, err = deviceContextParams(body.Method, params); err != nil {
+			writeJSONError(w, http.StatusBadRequest, body.ID, server.CodeInvalidParams, err.Error())
+			return
+		}
+	}
 	if len(params) == 0 {
 		params = json.RawMessage("{}")
 	}
@@ -66,6 +75,9 @@ func (s *Server) admitDevice(w http.ResponseWriter, r *http.Request, body rpcBod
 	}
 	if p.device.AllowDestructive {
 		return true
+	}
+	if !admitContextPut(w, body) {
+		return false
 	}
 	if !admitSessionLimits(w, body) {
 		return false

@@ -124,24 +124,30 @@ function report(ctx: Ctx | undefined, payload: Record<string, unknown>): void {
 
 export default function (pi: PiAPI): void {
   let stopSteer: (() => void) | null = null;
+  const reminder = memoryReminder(async (text: string) => {
+    await pi.sendMessage?.({ customType: "aiman-notes", content: text, display: false }, { deliverAs: "nextTurn" });
+  });
   pi.on("session_start", (_e, ctx) => {
     report(ctx, { state: "idle" });
     // Notes go in through Pi's steer queue, which Pi drains between tool calls.
     stopSteer ??= startSteer(async (text: string) => {
       await pi.sendMessage?.({ customType: "aiman-steer", content: text, display: true }, { deliverAs: "steer" });
     });
-    // Shared memory: the recall waits for the next prompt and starts no turn.
+    // Notes: the pack waits for the next prompt and starts no turn.
     void memoryRecall(async (text: string) => {
-      await pi.sendMessage?.({ customType: "aiman-memory", content: text, display: false }, { deliverAs: "nextTurn" });
+      await pi.sendMessage?.({ customType: "aiman-notes", content: text, display: false }, { deliverAs: "nextTurn" });
     });
   });
+  pi.on("tool_call", (e) => reminder.tool(e));
   pi.on("session_info_changed", (e, ctx) => report(ctx, e?.name ? { title: e.name } : {}));
-  pi.on("agent_start", (_e, ctx) => report(ctx, { state: "working" }));
+  pi.on("agent_start", (_e, ctx) => {
+    report(ctx, { state: "working" });
+    reminder.turn();
+  });
   // agent_end is not final: retries, compaction and queued messages can start
   // another run. agent_settled fires once nothing else will run.
   pi.on("agent_settled", (_e, ctx) => {
     report(ctx, { state: "idle" });
-    void memoryHook("Stop");
   });
   pi.on("ui_prompt_start", (e, ctx) =>
     report(ctx, { state: "waiting_input", message: e?.title || e?.kind || "" }));
@@ -151,7 +157,6 @@ export default function (pi: PiAPI): void {
   pi.on("session_shutdown", (e, ctx) => {
     stopSteer?.();
     stopSteer = null;
-    void memoryHook("SessionEnd");
     if (e?.reason === "quit") {
       report(ctx, { ended: true, state: "idle" });
     }

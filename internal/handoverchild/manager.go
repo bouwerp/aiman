@@ -23,7 +23,6 @@ import (
 	"github.com/bouwerp/aiman/internal/handover"
 	"github.com/bouwerp/aiman/internal/infra/agent"
 	"github.com/bouwerp/aiman/internal/infra/config"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 )
 
 // HandoverRefreshedNote is queued for a restart or agent_switch worker once a
@@ -79,12 +78,22 @@ type ContextWriter interface {
 	Put(ctx context.Context, e domain.ContextEntry) (domain.ContextEntry, error)
 }
 
-// Jobs queues a memory-candidate job. *memoryjob.Queue satisfies it.
-type Jobs interface {
-	Enqueue(ctx context.Context, j memoryjob.Job) error
+// NoteRequest is one handover candidate to store as a note. Serve applies the
+// worker's taint (SessionID names it even when the worker is gone) and
+// redaction.
+type NoteRequest struct {
+	SessionID, RunID, Repo, Group, Issue string
+	Candidate                            domain.MemoryCandidate
+	Source                               domain.NoteSource
+	Tier                                 domain.NoteTier
 }
 
-// Deps are the manager's collaborators. Steer, Ledger, Context and Jobs may
+// NoteWriter stores one candidate as a note.
+type NoteWriter interface {
+	PutNote(ctx context.Context, r NoteRequest) error
+}
+
+// Deps are the manager's collaborators. Steer, Ledger, Context and Notes may
 // be nil.
 type Deps struct {
 	Store     *Store
@@ -93,7 +102,7 @@ type Deps struct {
 	Steer     Steer
 	Ledger    Ledger
 	Context   ContextWriter
-	Jobs      Jobs
+	Notes     NoteWriter
 	Installed func(string) bool
 	// Candidates lists child agents in preference order for a worker agent,
 	// each with the model and effort its tier entry names;
@@ -655,13 +664,13 @@ func readOutputs(dir string) outputs {
 }
 
 // applyTimeout bounds one finish attempt. The attempt runs on its own context
-// so a Close mid-finish still writes the note and queues the memory job.
+// so a Close mid-finish still writes the note and puts the candidate notes.
 const applyTimeout = 30 * time.Second
 
 // finish applies the run's outcome, records it, and cleans up. Only a
 // complete run contributes outputs; every other status falls back to the
 // mechanical handover. A gone worker gets no file and no steer, but the note
-// and the memory job still go out. It reports false when the worker could not
+// and the candidate notes still go out. It reports false when the worker could not
 // be read or the outcome could not be saved, and the caller retries. Past the
 // lookup bound an unreadable worker fails the run instead of retrying. Every
 // step before the save is safe to repeat.
@@ -702,21 +711,7 @@ func (m *Manager) finish(ctx context.Context, id string, status Status, errText 
 		body = strings.TrimPrefix(r.Mechanical, domain.AimanScaffoldHeader)
 	}
 	m.putNote(actx, r, worker, present, body)
-	if m.d.Jobs != nil {
-		// The run id makes a retried enqueue a no-op.
-		if err := m.d.Jobs.Enqueue(actx, memoryjob.Job{
-			ID:         r.ID,
-			SessionID:  r.SessionID,
-			Reason:     r.Reason,
-			Group:      r.Group,
-			Repo:       r.Repo,
-			Label:      r.Label,
-			Source:     body,
-			Candidates: out.candidates,
-		}); err != nil {
-			log.Printf("handoverchild: run %s: memory job: %v", r.ID, err)
-		}
-	}
+	m.putCandidates(actx, r, out.candidates)
 
 	r, ok := m.update(id, func(x *Run) {
 		x.Status, x.Error, x.Applied, x.Candidates = status, errText, applied, len(out.candidates)
@@ -1017,4 +1012,22 @@ func shortHex() string {
 	var b [2]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// putCandidates stores each candidate as a cold handover note. One failed put
+// is logged; the rest still go. A put the run id makes again replaces the note,
+// so a retried finish stores each once.
+func (m *Manager) putCandidates(ctx context.Context, r Run, cands []domain.MemoryCandidate) {
+	if m.d.Notes == nil {
+		return
+	}
+	for _, c := range cands {
+		err := m.d.Notes.PutNote(ctx, NoteRequest{
+			SessionID: r.SessionID, RunID: r.ID, Repo: r.Repo, Group: r.Group, Issue: r.IssueKey,
+			Candidate: c, Source: domain.NoteSourceHandover, Tier: domain.NoteTierCold,
+		})
+		if err != nil {
+			log.Printf("handoverchild: run %s: note %q: %v", r.ID, c.Title, err)
+		}
+	}
 }

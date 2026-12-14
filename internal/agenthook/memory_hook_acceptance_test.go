@@ -19,10 +19,10 @@ package agenthook
 // The hook command each agent runs is `<home>/.aiman/hooks/memory-hook.sh
 // <vendor> <Event>`, one group per event, matching every source or tool:
 //
-//	Claude ~/.claude/settings.json   SessionStart, PreCompact, Stop, SessionEnd
-//	Codex  ~/.codex/hooks.json       SessionStart, PreCompact, Stop, SessionEnd
-//	Qwen   ~/.qwen/settings.json     SessionStart, PreCompact, Stop, SessionEnd
-//	Grok   ~/.grok/hooks/aiman.json  SessionStart, Stop, SessionEnd
+//	Claude ~/.claude/settings.json   SessionStart
+//	Codex  ~/.codex/hooks.json       SessionStart
+//	Qwen   ~/.qwen/settings.json     SessionStart
+//	Grok   ~/.grok/hooks/aiman.json  SessionStart
 //
 // None for Copilot, Cursor, agy, Muse or Kilo. The Pi extension and the
 // OpenCode plugin (piExtension, OpenCodePluginSource) run
@@ -85,10 +85,10 @@ var memHookVendorFiles = []struct {
 	vendor, path string
 	events       []string
 }{
-	{"claude", ".claude/settings.json", []string{"SessionStart", "PreCompact", "Stop", "SessionEnd"}},
-	{"codex", ".codex/hooks.json", []string{"SessionStart", "PreCompact", "Stop", "SessionEnd"}},
-	{"qwen", ".qwen/settings.json", []string{"SessionStart", "PreCompact", "Stop", "SessionEnd"}},
-	{"grok", ".grok/hooks/aiman.json", []string{"SessionStart", "Stop", "SessionEnd"}},
+	{"claude", ".claude/settings.json", []string{"SessionStart"}},
+	{"codex", ".codex/hooks.json", []string{"SessionStart"}},
+	{"qwen", ".qwen/settings.json", []string{"SessionStart"}},
+	{"grok", ".grok/hooks/aiman.json", []string{"SessionStart"}},
 }
 
 var memHookAgentDirs = []string{".claude", ".codex", ".qwen", ".grok"}
@@ -394,7 +394,7 @@ func TestMemoryHookOutputVendorShapes(t *testing.T) {
 // Static checks that hold without node.
 func TestMemoryHookPluginSources(t *testing.T) {
 	for name, src := range map[string]string{"pi": piExtension, "opencode": OpenCodePluginSource} {
-		for _, word := range []string{"memory", "hook", "--vendor", "text", "--event", "SessionStart", "Stop", "SessionEnd"} {
+		for _, word := range []string{"memory", "hook", "--vendor", "text", "--event", "SessionStart"} {
 			if !regexp.MustCompile(`["']` + regexp.QuoteMeta(word) + `["']`).MatchString(src) {
 				t.Errorf("%s source lacks the argument %q", name, word)
 			}
@@ -409,8 +409,8 @@ func TestMemoryHookPluginSources(t *testing.T) {
 			t.Errorf("%s source runs aiman on the event thread", name)
 		}
 	}
-	if !strings.Contains(piExtension, `"aiman-memory"`) {
-		t.Error(`pi extension does not send the recall as customType "aiman-memory"`)
+	if !strings.Contains(piExtension, `"aiman-notes"`) {
+		t.Error(`pi extension does not send the recall as customType "aiman-notes"`)
 	}
 	if !regexp.MustCompile(`opts\.memory\s*===\s*false`).MatchString(OpenCodePluginSource) {
 		t.Error("opencode plugin does not honour options.memory === false")
@@ -484,16 +484,14 @@ const ctx = {
 };
 ` + memHookWait + `
 for (const h of handlers["session_start"] || []) h({ type: "session_start", reason: "startup" }, ctx);
-await until(() => /aiman-memory/.test(read()), 3000);
+await until(() => /aiman-notes/.test(read()), 3000);
 await sleep(300);
 fs.appendFileSync(log, "mark settled\n");
 for (const h of handlers["agent_start"] || []) h({ type: "agent_start" }, ctx);
 for (const h of handlers["agent_settled"] || []) h({ type: "agent_settled" }, ctx);
-await until(() => /--event Stop/.test(read()), 3000);
 await sleep(300);
 fs.appendFileSync(log, "mark shutdown\n");
 for (const h of handlers["session_shutdown"] || []) h({ type: "session_shutdown", reason: "quit" }, ctx);
-await until(() => /--event SessionEnd/.test(read()), 3000);
 await sleep(300);
 process.exit(0);
 `
@@ -528,11 +526,9 @@ await sleep(500);
 fs.appendFileSync(log, "mark settled\n");
 emit({ type: "session.execution.started", properties: { sessionID: "ses_mem1" } });
 emit({ type: "session.execution.succeeded", properties: { sessionID: "ses_mem1" } });
-await until(() => /--event Stop/.test(read()), 3000);
 await sleep(300);
 fs.appendFileSync(log, "mark shutdown\n");
 if (typeof cleanup === "function") cleanup();
-await until(() => /--event SessionEnd/.test(read()), 3000);
 await sleep(300);
 process.exit(0);
 `
@@ -609,14 +605,11 @@ func checkMemPluginRun(t *testing.T, run memPluginRun, sendOK func(string) bool)
 	if len(sends) != 1 || !strings.Contains(sends[0], "run make ci before every commit") || !sendOK(sends[0]) {
 		t.Fatalf("session start: sends %v, want the recalled text delivered once", sends)
 	}
-	if calls := memLines(run.settled, "memory "); len(calls) != 1 || !strings.Contains(calls[0], "--vendor text --event Stop") {
-		t.Fatalf("turn settled: calls %v, want one --event Stop", calls)
+	if calls := memLines(run.settled, "memory "); len(calls) != 0 {
+		t.Fatalf("turn settled: calls %v, want none", calls)
 	}
-	if s := memLines(run.settled, "send "); len(s) != 0 {
-		t.Fatalf("a retain delivered text to the agent: %v", s)
-	}
-	if calls := memLines(run.shutdown, "memory "); len(calls) != 1 || !strings.Contains(calls[0], "--vendor text --event SessionEnd") {
-		t.Fatalf("shutdown: calls %v, want one --event SessionEnd", calls)
+	if calls := memLines(run.shutdown, "memory "); len(calls) != 0 {
+		t.Fatalf("shutdown: calls %v, want none", calls)
 	}
 }
 
@@ -624,7 +617,7 @@ func TestMemoryHookPiExtension(t *testing.T) {
 	node := requireNodeTS(t)
 	run := runMemPlugin(t, node, []string{"--experimental-strip-types", "--no-warnings"},
 		piExtension, "aiman-native-session.mts", piMemoryHarness, true)
-	checkMemPluginRun(t, run, func(line string) bool { return strings.Contains(line, `"customType":"aiman-memory"`) })
+	checkMemPluginRun(t, run, func(line string) bool { return strings.Contains(line, `"customType":"aiman-notes"`) })
 }
 
 func TestMemoryHookOpenCodePlugin(t *testing.T) {

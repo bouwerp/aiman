@@ -2,8 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,9 +19,9 @@ func startContextServer(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := contextstore.NewFiles(shortTempDir(t))
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := New(ln, nil, nil, nil, store, nil, "test")
+	srv := New(ln, nil, nil, nil, nil, nil, "test")
+	srv.SetNotes(openTestNotes(t))
 	go func() { _ = srv.Serve(ctx) }()
 	t.Cleanup(cancel)
 	return SocketPath(dir)
@@ -104,7 +104,7 @@ func TestContextPutGetListFindPack(t *testing.T) {
 		t.Fatalf("find type = %q", findRes.Type)
 	}
 	hit := findRes.Hits[0]
-	if len(hit) != 6 || hit["id"] == "" || hit["type"] != "fact" || hit["title"] != "Auth cookie" || hit["abstract"] == "" || hit["age"] == "" || hit["status"] != "unverified" {
+	if hit["id"] == "" || hit["type"] != "fact" || hit["title"] != "Auth cookie" || hit["abstract"] == "" || hit["age"] == "" || hit["tier"] != "warm" || hit["taint"] != "clean" {
 		t.Fatalf("find hit = %#v", hit)
 	}
 	for _, key := range []string{"body", "ns", "key", "created", "session"} {
@@ -147,7 +147,7 @@ func TestContextPutGetListFindPack(t *testing.T) {
 	if err := json.Unmarshal(raw, &statsRes); err != nil {
 		t.Fatal(err)
 	}
-	if statsRes.Type != "context_stats" || statsRes.Stats.Notes < 1 || statsRes.Stats.Ops["put"].Count < 1 {
+	if statsRes.Type != "context_stats" || statsRes.Stats.Notes < 1 || statsRes.Stats.Ops["get"].Count < 1 {
 		t.Fatalf("stats %s", raw)
 	}
 }
@@ -187,7 +187,6 @@ func TestContextPutTypedOverSocket(t *testing.T) {
 		"title":       "Auth decision",
 		"group":       "WTB-1",
 		"type":        "decision",
-		"supersedes":  "old-1",
 		"valid_until": "2030-01-01",
 	})
 	if err != nil {
@@ -203,7 +202,7 @@ func TestContextPutTypedOverSocket(t *testing.T) {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Note.Type != "decision" || res.Note.Supersedes != "old-1" {
+	if res.Note.Type != "decision" {
 		t.Fatalf("note = %+v", res.Note)
 	}
 	if res.Note.ValidUntil != "2030-01-01T00:00:00Z" {
@@ -232,52 +231,8 @@ func TestContextFindRankedHits(t *testing.T) {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Hits) != 2 || res.Hits[0]["type"] != "decision" {
+	if len(res.Hits) != 2 {
 		t.Fatalf("hits = %#v", res.Hits)
-	}
-}
-
-func TestContextVerifyRecordsSourceHash(t *testing.T) {
-	sock := startContextServer(t)
-	put, err := Call(sock, "context.put", map[string]any{"title": "Verify me", "body": "body"})
-	if err != nil || put.Error != nil {
-		t.Fatalf("put: %v %+v", err, put.Error)
-	}
-	var putRes struct {
-		ID string `json:"id"`
-	}
-	raw, _ := json.Marshal(put.Result)
-	if err := json.Unmarshal(raw, &putRes); err != nil || putRes.ID == "" {
-		t.Fatalf("put result %s: %v", raw, err)
-	}
-	path := filepath.Join(t.TempDir(), "source.md")
-	if err := os.WriteFile(path, []byte("source"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	verify, err := Call(sock, "context.verify", map[string]any{"id": putRes.ID, "source": "file:" + path})
-	if err != nil || verify.Error != nil {
-		t.Fatalf("verify: %v %+v", err, verify.Error)
-	}
-	var res struct {
-		Note ContextNote `json:"note"`
-	}
-	raw, _ = json.Marshal(verify.Result)
-	if err := json.Unmarshal(raw, &res); err != nil {
-		t.Fatal(err)
-	}
-	if !res.Note.Verified || res.Note.SourceHash == "" || res.Note.VerifiedAt == "" {
-		t.Fatalf("verified note = %+v", res.Note)
-	}
-}
-
-func TestContextPutRejectsVerified(t *testing.T) {
-	sock := startContextServer(t)
-	resp, err := Call(sock, "context.put", map[string]any{"title": "Nope", "verified": true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.Error == nil || !strings.Contains(resp.Error.Message, "context verify") {
-		t.Fatalf("want verified rejection, got %+v", resp.Error)
 	}
 }
 
@@ -299,7 +254,22 @@ func TestContextPutUngroupedFallsBackToRepo(t *testing.T) {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Note.Namespace != domain.ContextNSRepo || res.Note.Key != "owner__repo" {
-		t.Fatalf("note filed under %s/%s, want repo/owner__repo", res.Note.Namespace, res.Note.Key)
+	if res.Note.Namespace != domain.ContextNSRepo || res.Note.Key != "owner/repo" {
+		t.Fatalf("note filed under %s/%s, want repo/owner/repo", res.Note.Namespace, res.Note.Key)
 	}
+}
+
+func openTestNotes(t *testing.T) *contextstore.Notes {
+	t.Helper()
+	dir := shortTempDir(t)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "notes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	n, err := contextstore.OpenNotes(context.Background(), contextstore.NotesOptions{Root: filepath.Join(dir, "context"), DB: db})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

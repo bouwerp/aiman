@@ -1,5 +1,7 @@
 # shared-memory: spec
 
+> **Retired.** memory-notes P5 removed the Hindsight engine, the broker, the `memory.*` RPCs (except the `aiman memory hook` and `aiman memory eval` commands) and the memory-candidate jobs. Shared memory is now notes: see `docs/specs/memory-notes.md`. Serve retires an old engine once at start (`remotesvc.RetireMemoryEngine`, memory-notes section 19). This file is kept as history and no longer describes the code.
+
 The approved design is "shared-memory: One memory for every agent, built on Hindsight" (rev 3, a copy is `.aiman_design_memory.md` in the coordinator's worktree). This file is the contract for the six pieces M1 to M6. Each piece builds exactly what its section says. When a piece needs a change here, it escalates to the coordinator. It does not change this file.
 
 Operator answers (design decision 14):
@@ -150,6 +152,7 @@ func Health(ctx context.Context, baseURL, key string) error
 - `db`: image `PostgresImage`, `env_file` `<dir>/db.env`, `environment` `POSTGRES_USER: hindsight` and `POSTGRES_DB: hindsight`, volume `aiman-memory-pg:/var/lib/postgresql/data`, a `pg_isready` health check. No `ports`.
 - `api` and `worker` `depends_on` `db` with `condition: service_healthy`. `api` has a health check on `/health/live` (no auth needed, no database) so `up --wait` works.
 - No `restart` policy on any service. The unit restarts the whole project.
+- Every service has `pull_policy: missing` (A1, 14): the reconciler runs `docker compose pull` before it starts or restarts the unit, so `up` never pulls under the unit's start timeout.
 - Memory and CPU limits (the real bound, see 3.6): `api` `mem_limit: 1200m`, `cpus: "1.0"`; `worker` `mem_limit: 1300m`, `cpus: "1.0"`; `db` `mem_limit: 500m`, `cpus: "0.5"`. The sum is 3000 MiB, under 3G.
 - Every literal `$` in a value is written as `$$` (`sandbox.EscapeInterpolation` or the same rule).
 - The file never holds the key, the database password, the LLM key or a `DATABASE_URL`.
@@ -195,9 +198,9 @@ M1 adds `KindMemory` to every switch in `remotesvc.go` (put the values in `memor
 - `internal/server/handlers_host_daemons.go`: `daemonKinds` gains `"memory"`, so `host.logs` and `host.restart` accept it.
 - `internal/selfupdate/operation.go`: `OpRestartMemory = "restart-memory"` in `operations`.
 
-The serve update script does not restart the engine. The engine binary is `docker`, not aiman; a new aiman release with new digests asks the operator to run `aiman host restart memory`. `memory.status` (M2) reports a digest mismatch.
+The serve update script does not restart the engine. Since A1, serve's engine reconciler (14) installs, starts, upgrades and restarts the unit: a new aiman release with new digests writes a different `compose.yaml`, and the reconciler pulls, then restarts. `memory.status` (M2) still reports a digest mismatch.
 
-`memory.enabled` false (the default) means serve never installs or starts the unit. `aiman memory engine install` (M1, operator, on the host) runs `StartScript(KindMemory)` after a check that `docker compose version` answers. M3 adds the operator commands around it.
+Memory is on unless `memory.enabled` is false (A1, 14.1). With memory on, serve manages the unit itself (14.3) on a host with user systemd and Docker compose, through its own systemctl path, never `StartScript`. `memory.enabled: false` makes serve stop and disable the unit and keep the volume. On a host without user systemd serve installs nothing (`no_systemd`); there `aiman memory engine install` (M1, operator, on the host) still runs `StartScript(KindMemory)` after a check that `docker compose version` answers. M3 adds the operator commands around it.
 
 ### 3.7 Command (`cmd/aiman/memory_engine.go`)
 
@@ -236,7 +239,7 @@ type MemoryLLMConfig struct {
     Model    string `yaml:"model,omitempty"`
 }
 
-func (m MemoryConfig) EnabledOrDefault() bool            // unset is false
+func (m MemoryConfig) EnabledOrDefault() bool            // unset is true; only an explicit false is off (A1, 14.1)
 func (m MemoryConfig) LLMProviderOrDefault() string       // "" is anthropic
 func (m MemoryConfig) LLMModelOrDefault() string          // "" is claude-haiku-5-5
 func (m MemoryConfig) RetainEveryOrDefault() time.Duration // Go duration; unparseable or below 1m keeps 10m
@@ -359,7 +362,7 @@ States:
 | `failed` | `queued` | `next_at` has passed: 1m after the first failure, 5m after the second |
 | `failed` | `dropped` | at once on the third failure |
 
-- Gate: the engine answers `GET /health` with 200. For a row whose strategy is not `notes` (it spends LLM tokens) also: `LLM()` is `ok`, and today's spend is below the cap. Notes need neither.
+- Gate: the engine answers `GET /health` with 200. Every row, notes included (each still starts consolidation, dedup and a page refresh, which spend LLM tokens), also needs `LLM()` `ok` and today's spend below the cap.
 - `Drain(ctx)` is one pass, run by serve every 10s: (1) poll each `sent` row with `GET /v1/default/banks/{bank}/operations/{op}`; (2) requeue `failed` rows whose `next_at` passed; (3) evaluate the gates and move rows between `queued` and `held`; (4) for each bank with no `sent` row, create the bank if needed (4.1) and send its oldest `queued` row. At most one `sent` row per bank at a time.
 - Send: `POST /v1/default/banks/{bank}/memories` with `{"items": [item], "async": true, "operation_id": <uuid>}`. The broker makes the UUID, stores it in `op` before the POST, and polls that id. The item holds `content`, `document_id`, `tags`, `entities`, `observation_scopes` (4.2), `update_mode: "append"` for turns, `strategy: "notes"` for notes, and `metadata` (`{"cut": "true"}` for a cut delta).
 - The health result is cached for 5s by the broker's clock.
@@ -398,7 +401,11 @@ Read from `hindsight-docs/static/openapi.json` (API version 1.3.2). Every reques
 | page | `GET /v1/default/banks/{id}/pages/{page_id}` | | `id`, `name`, `body`, `timestamp` |
 | forget | `PATCH /v1/default/banks/{id}/memories/{memory_id}` | `state: "invalidated"`, `reason` | 404 is not found |
 | bank stats | `GET /v1/default/banks/{id}/stats` | | `total_documents`, `total_nodes` |
-| LLM spend | `GET /v1/default/banks/{id}/llm-requests/stats?call_type=llm&period=1d` | | `buckets[].time`, `buckets[].tokens.total` |
+| LLM spend | `GET /v1/default/banks/{id}/llm-requests/stats?call_type=llm&period=1d` | | `trunc`, `buckets[].time`, `buckets[].tokens.total`, `buckets[].tokens.thoughts` |
+
+LLM-spend stats: each bucket's `time` is its start, truncated to `trunc` (`hour` for `period=1d`) and written in Python isoformat (`2026-12-11T08:00:00+00:00`); `tokens.total` is input plus output and excludes `thoughts`. Read rule (`Client.LLMTokensSince`): a bucket counts when it overlaps `[since, now]`, that is when `time` plus one `trunc` is after `since`, and it adds `total + thoughts`. A bucket that starts before `since` still holds the calls made after it, so the count may include up to an hour before `since`, which errs toward the cap. Trace rows are flushed within 0.5 s and kept `retention_days` (1), so there is no lag to wait for and `since` must be under a day old. `internal/memory/testdata/llm_stats_1d.json` is a captured answer.
+
+Recall cost: the api reranks fused candidates with the local cross-encoder `hindsight-ai/hs-rerank-1` on CPU, which is nearly all of a recall's time. The compose file's recall block (`internal/memory/engine/compose.go`) sets `HINDSIGHT_API_RERANKER_MAX_CANDIDATES=30`, `HINDSIGHT_API_RERANKER_MAX_TOKENS_PER_CANDIDATE=128` and `HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true` on the api, and gives the api 2 CPUs.
 
 Enums: recall `types` is `world`, `experience`, `observation`; `tags_match` is `any`, `all`, `any_strict`, `all_strict`, `exact`; `budget` is `low`, `mid`, `high`; `update_mode` is `replace` or `append` (append needs `document_id`). The fake in `internal/memory/memorytest` refuses anything outside this table.
 
@@ -500,7 +507,7 @@ var (
 
 ## 5. RPCs (M2)
 
-Every method but `memory.status` answers `unavailable` with `data.reason: "off"` while no broker is set (`memory.enabled` false or the engine not configured); that check comes before any other. `memory.recall`, `memory.reflect`, `memory.pages` and `memory.forget` answer `unavailable` with `data.reason: "down"` when the engine is not healthy. `memory.retain` and `memory.retain_turns` never answer `down`: they queue, and the row waits `held`. `context.*` never answers `unavailable` for these reasons: it falls back to the files (8.2).
+Every method but `memory.status` answers `unavailable` with `data.reason: "off"` while no broker is set (`memory.enabled` false, or Docker compose missing at serve start, 14.5); that check comes before any other. `memory.recall`, `memory.reflect`, `memory.pages` and `memory.forget` answer `unavailable` with `data.reason: "down"` when the engine is not healthy. `memory.retain` and `memory.retain_turns` never answer `down`: they queue, and the row waits `held`. `context.*` never answers `unavailable` for these reasons: it falls back to the files (8.2).
 
 Who is calling: `sessionScopeOf` decides. An operator call is `Caller{Operator: true}`. A session call with no identity is `session_scope`. Otherwise the caller's row, and for a hidden helper its parent's row.
 
@@ -512,7 +519,7 @@ Who is calling: `sessionScopeOf` decides. An operator call is `Caller{Operator: 
 | `memory.reflect` | `{question, repo?}` | `{"type":"memory_reflect","answer","cited":[ids]}` | operator, or a visible session (or hidden helper, read-only) on its own banks; `memory_budget` when spent. Not on the gateway device list |
 | `memory.pages` | `{repo?, page?}` | list `{"type":"memory_pages","pages":[{id,bank,name,updated_at}]}`; read `{"type":"memory_page","page":{id,bank,name,text,updated_at}}` | any in-scope caller; `repo` operator only. Device read method |
 | `memory.forget` | `{bank, id}` | `{"type":"memory_forgotten","bank","id"}` | operator only (`needs_operator`, also for a holder process that names no caller); gateway destructive; a bank that is not `host` or `repo:…` `invalid_params`; unknown id `not_found` |
-| `memory.status` | `{}` | `{"type":"memory_status","enabled","engine":{"healthy","version","image_digest","digest_ok"},"llm":"ok"\|"missing_key"\|"none","queue":{"queued","held","sent","failed"},"today":{"tokens","cap"},"banks":[{id,documents,facts}],"recall_failed_24h"}` | any caller; answers `enabled: false` with no broker. Device read method |
+| `memory.status` | `{}` | `{"type":"memory_status","enabled","engine":{"healthy","version","image_digest","digest_ok","state","error"},"llm":"ok"\|"missing_key"\|"none","queue":{"queued","held","sent","failed"},"today":{"tokens","cap"},"banks":[{id,documents,facts}],"recall_failed_24h"}` | any caller; answers `enabled: false` with no broker. `engine.state` (`disabled`, `no_systemd`, `no_docker`, `waiting`, `pulling`, `starting`, `running`, `failing`, or `""` with no reconciler) and `engine.error` (one line, redacted) come from serve's engine reconciler and are present with or without a broker (A1, 14.5). Device read method |
 
 Error codes: `unavailable` (with `data.reason`), `memory_budget` (new, `CodeMemoryBudget = "memory_budget"`), `invalid_params`, `needs_operator`, `session_scope`, `not_found`. Every method is on `aiman rpc`'s allowlist (`rpcMethods`) and in `api/openapi.yaml`.
 
@@ -837,7 +844,7 @@ Tests: `go test ./internal/ui -run 'MemoryPage'`.
 
 ```yaml
 memory:
-  enabled: false            # default off; turn on once memory.status is healthy
+  enabled: true             # default on (A1); false stops the engine and keeps its data
   llm:
     provider: anthropic     # anthropic or none
     model: claude-haiku-5-5 # through Pi's Anthropic key
@@ -859,11 +866,711 @@ memory:
 6. The mission is set as `retain_mission` and `reflect_mission`, not `observations_mission`, which replaces Hindsight's built-in consolidation rules (4.1).
 7. `issue:` and `session:` rank hints are applied by the broker to `scores.final` (× 1.2 and × 1.1); Hindsight's recall has no boost parameter (4.2).
 8. `memory.retain` and `memory.retain_turns` never answer `unavailable` with reason `down`; they queue and wait `held`, as the design's state diagram says (5).
-9. Rows with the `notes` strategy pass the LLM-key and budget gates, since chunks mode spends no LLM token (4.6).
+9. (Superseded by 21.) Rows with the `notes` strategy passed the LLM-key and budget gates.
 10. `context.pack` cuts the text greedily on whole lines (`memoryPackText`). A long overview page can use the whole `recall_budget * 4` runes and leave no `## Recalled` lines. The budget is not split between the page and the recall (8.4).
 11. The TUI accepts a handover memory candidate with `context.put` as the operator. With memory on, the note retains with tag `kind:note`, not `kind:handover` (4.3, 8.3).
 12. The memory hook writes no file. Create and restart write `.aiman_memory.md` (8.5); the design's flow shows the hook writing it.
+13. Memory is on unless `memory.enabled` is false, and serve installs, upgrades and restarts the engine (A1, design `.aiman_design_memory_auto.md` decisions 1 and 16). The shared-memory design had memory off by default and the operator installing the unit. The pressure gate still does not count the engine (A2 declined).
+14. B3's host source also lists ended sessions (`internal/memory/eval/ledger_source.go`). Serve's `sessions` table holds only live rows, because `dropSession` deletes ended ones. The source reads `session.created` rows of the ledger whose id is not in `sessions` (repo, branch, agent; hidden roles, review and workspace sessions skipped), finds the worktree at `<root>/<repo name>@<branch with / as ->` under serve's git root and every remote root, and takes each transcript in that directory as one session (Claude `~/.claude/projects/<slug>/*.jsonl`, Codex and Pi by the cwd in the file). Start is the file's first timestamp. Dedupe is by vendor session id and live rows win. `aiman memory eval --dry-run` prints per-repo counts before and after the split and starts no engine or judge.
+15. A unit file the reconciler cannot write (14.3 rule 4) leaves the state `waiting` with error `unit file: <error>`; 14.3 names no state for it. A preflight read error says `MemAvailable unknown below 4.0G: <error>` or `docker root free unknown below 8.0G: <error>`, and the thresholds print as `4.0G` and `8.0G`.
+16. Before its first `Step` the reconciler's state is `""`, so `memory.status` answers `engine.state: ""` for the first moments after serve starts.
+17. B3c: the eval's operation ids are UUIDs (`uuid.NewString()`, as the broker's): Hindsight 1.3.2 answers 422 `operation_id must be a valid UUID` to anything else, which failed every eval retain. `EngineReport.RetainErrors` keeps the first 5 retain failures per engine (redacted, one line, 300 bytes) and the text report prints them under the table. `--max-train N` retains only the newest N sessions before the split and `--max-queries N` stops after N evaluated sessions (`Config.MaxTrain`, `Config.MaxQueries`; 0 is all); `--dry-run` ignores both. The judge runs with `eval.JudgeEnv`: no `AIMAN_*`, `CLAUDECODE`, `CLAUDE_PID` or `CLAUDE_CODE_*` session, child, bridge, messaging or entrypoint variable, so no aiman hook fires as the session running the eval.
+18. A4: `aiman memory auth grok` runs Hindsight's login with `--entrypoint /usr/bin/env <image> python3 -m hindsight_api.engine.providers.xai_oauth_auth login`, not `--entrypoint python3`, so the argv holds the module command whole (15.5).
+19. A4: provider resolution reads the host logins with `engine.ReadHostLogins(home, now)` (a read-only pass, no copy touched) before `ResolveProvider`, then runs one `Mirror` pass with the resolved provider. A `Mirror` pass with nothing named would remove the copy the running engine reads. The engine package also exports `ReadPick`, `WritePick`, `ReadClaudeToken` and `Own.Has`.
+20. A4: the reconciler's `Engine` seam and the 5-minute mirror loop share one resolver (`memoryLLM` in `cmd/aiman/memory_serve.go`); the broker's `llm` and `memory.status`'s three keys read its last result, so a lapsed token shows `expired` within one pass (at most 5 minutes). An explicit login provider whose only host login lapsed runs as `none` and reports `llm: expired`.
+21. A4: `aiman memory status` prints `llm: <provider> (<source>), <state>` and one `login <provider>:` line per login; an older serve without the keys keeps `llm: <state>`.
+
+18. B4: the spend read counts a bucket that overlaps `since` (4.8). It compared the bucket's start with `since`, and Hindsight truncates the start to the hour, so the current hour's spend never counted after a mid-hour `since`: the eval, which reads from its run start, always saw 0. The broker, reading from local midnight, lost only the hour that holds midnight in a zone whose midnight is not on a UTC hour. Thoughts tokens now count.
+19. B4: recall is tuned for the 3 s hook budget (4.8). With Hindsight's default of 300 rerank candidates on 1 CPU, a bank of 300 notes recalled in 31.4 s p50 and 34.7 s p95; 30 candidates cut at 128 tokens, bucket batching and 2 api CPUs measured 1.42 s p50 and 1.70 s p95 warm. The first recall after the api starts loads the reranker and took 3.3 s; Hindsight 1.3.2 has no preload setting. The cap also limits a recall to 30 results.
+20. B4 measured that deviation 9 does not hold: a `notes` retain spends no extraction tokens, but each one still starts consolidation (`consolidation`, `consolidation_dedup`) and a page refresh, which do. 300 notes cost about 1.7M Haiku tokens of consolidation, while the queue lets notes past the cap.
+21. B5 closes 20: notes pass the same key and daily-cap gate as turns, so `aiman memory import` spends tokens and is held by the cap. `Broker.Recall` asks the host and repo banks in parallel and merges in bank order. The reconciler sends one warm-up recall (host bank, fixed query, result ignored) the first time a health check passes after each start, because the api loads its reranker lazily (3.3s). `aiman memory eval --max-retain-tokens N` (default 2,000,000, 0 no limit) stops retaining into an engine once `LLMTokensSince(run start)` passes N; the rest count as `SKIPPED`, not failed.
 
 ## 12. Open items
 
 - Resolved by M2's tests: the Hindsight paths and field names are confirmed against the 1.3.2 OpenAPI document and pinned in 4.8.
+
+## 13. Engine interface, FTS5 adapter and eval (B1 to B3)
+
+Design: `.aiman_design_memory_auto.md`, section "Engine interface and FTS5 comparison" and Breakdown rows B1, B2, B3. B1 makes the engine replaceable. B2 adds a second engine. B3 measures both on this host's transcripts. None of the three changes serve's wiring or config: serve still builds the broker with the Hindsight `*Client`.
+
+### 13.1 B1: `memory.Engine` (`internal/memory/engine_iface.go`)
+
+The broker calls only this interface. The method list is every call the broker, `read.go`, `drain.go` and `retain.go` make on `*Client` today, exported:
+
+```go
+type Engine interface {
+    Capabilities() Caps
+    Health(ctx context.Context) error                         // GET /health
+    Version(ctx context.Context) (string, error)              // api_version
+    Banks(ctx context.Context) ([]string, error)              // every bank id
+    CreateBank(ctx context.Context, bank string) error        // was createBank (mission, config, overview page)
+    Retain(ctx context.Context, bank, op string, item RetainItem) error // was retain; op is the broker's id
+    Operation(ctx context.Context, bank, op string) (string, error)     // was operation
+    Recall(ctx context.Context, bank string, q RecallQuery) ([]Hit, error) // was recall
+    Reflect(ctx context.Context, bank, query string, tags []string) (ReflectResult, error) // was reflect
+    PageTree(ctx context.Context, bank string) ([]Page, error)          // was pageTree
+    ReadPage(ctx context.Context, bank, id string) (Page, error)        // was page
+    Forget(ctx context.Context, bank, id string) error                  // was invalidate
+    BankStats(ctx context.Context, bank string) (BankStatus, error)     // was bankStats
+    LLMTokensSince(ctx context.Context, bank string, since time.Time) (int, error) // was llmTokensSince
+}
+
+// Caps says which optional parts an engine has.
+type Caps struct {
+    Reflect  bool // Reflect answers
+    Overview bool // CreateBank makes a repo bank's overview page; recall type "page" reads it
+    Pages    bool // PageTree and ReadPage answer (memory.pages)
+    Spend    bool // LLMTokensSince counts real LLM tokens
+}
+
+// RetainItem is one retain item. It keeps the JSON tags of today's retainItem:
+// queue rows store it as JSON, and rows queued before B1 must still decode.
+type RetainItem struct {
+    Content           string            `json:"content"`
+    DocumentID        string            `json:"document_id,omitempty"`
+    UpdateMode        string            `json:"update_mode,omitempty"` // "", "replace" or "append"
+    Strategy          string            `json:"strategy,omitempty"`
+    Tags              []string          `json:"tags,omitempty"`
+    Entities          []Entity          `json:"entities,omitempty"`
+    ObservationScopes [][]string        `json:"observation_scopes,omitempty"`
+    Metadata          map[string]string `json:"metadata,omitempty"`
+}
+type Entity struct { Text string `json:"text"` }
+
+// RecallQuery is one bank's recall (4.7, 4.8).
+type RecallQuery struct {
+    Query     string
+    Types     []string // world, experience, observation; empty is all
+    MaxTokens int      // 0 is no cut
+    Tags      []string
+    TagsMatch string   // any, all, any_strict, all_strict, exact; "" is any
+}
+
+// Hit is one recalled memory. Score is the engine's final score.
+type Hit struct {
+    ID, Text, Type string
+    Tags           []string
+    MentionedAt    time.Time
+    Score          float64
+}
+
+var ErrUnsupported = errors.New("the memory engine does not support this") // unavailable, data.reason "unsupported"
+```
+
+Rules:
+
+- `*Client` implements `Engine` with the requests of 4.8, unchanged. `var _ Engine = (*Client)(nil)` is in `engine_iface.go`. `(*Client).Capabilities()` is all true. The unexported methods are renamed to the exported ones; no wrapper stays.
+- Not found: every engine answers an unknown bank, memory or page with an error that satisfies `errors.Is(err, ErrNotFound)`. `*Client` does this through `httpError.Is`: a 404 matches `ErrNotFound`. The broker's `isNotFound` becomes `errors.Is(err, ErrNotFound)`. `Operation` keeps its rule: an unknown op answers `"not_found", nil`.
+- `Options` gains `Engine Engine`. `Client *Client` stays, so callers and tests that set it do not change. `NewBroker` uses `Engine` when it is set, else `Client`. With neither it fails. This is the least disruptive choice: serve and every M2 test keep `Client`.
+- The broker reads `Capabilities()` at each call. When a capability is false:
+  - `Reflect` false: `Broker.Reflect` answers `ErrUnsupported` after the scope and parameter checks and before the health and budget checks. It never calls `Engine.Reflect`.
+  - `Pages` false: `Broker.Pages` answers `ErrUnsupported` after the scope checks. It never calls `PageTree` or `ReadPage`.
+  - `Overview` false: `Broker.Recall` with type `page` adds no page item and calls neither `PageTree` nor `ReadPage`. It is not an error, because the hook path always asks for `page`.
+  - `Spend` false: the broker never calls `LLMTokensSince`. Today's spend is 0, `overBudget` is false, and `Status.Today.Tokens` is 0.
+- serve's `memErr` (`internal/server/handlers_memory_v2.go`, owned by B1 for this one case) maps `ErrUnsupported` to `unavailable` with `data.reason: "unsupported"`.
+- No behaviour change for Hindsight: every M2 to M5 test passes unchanged.
+
+Files: `internal/memory/engine_iface.go` (new), `client.go`, `broker.go`, `read.go`, `drain.go`, `retain.go`, `scope.go` (`rank` takes a `Hit`), `types.go` (`Options.Engine`, `ErrUnsupported`), `internal/server/handlers_memory_v2.go` (`memErr`).
+
+Tests: `go test ./internal/memory -run TestEngineInterface` (`internal/memory/engine_iface_acceptance_test.go`), and the existing `go test ./internal/memory/... ./internal/server -run Memory`.
+
+### 13.2 B2: FTS5 adapter (`internal/memory/fts`)
+
+A memory engine in one SQLite file, with no LLM and no network. Not wired into serve or config yet.
+
+```go
+package fts
+
+const ChunkTokens = 256        // most tokens in one chunk
+const Version = "fts5-1"       // Version() answer
+const MaxHits = 100            // most hits of one Recall
+
+type Options struct {
+    Now func() time.Time // nil is time.Now; the retain time and the recency age
+}
+func Open(path string) (*Store, error)                // OpenWith(path, Options{})
+func OpenWith(path string, o Options) (*Store, error) // makes the file and its tables
+func (s *Store) Close() error
+// *Store implements memory.Engine; var _ memory.Engine = (*Store)(nil).
+
+func Tokens(s string) int                 // token estimate: ceil(runes / 4)
+func Chunk(text string, maxTokens int) []string
+func Query(q string) string               // the sanitised FTS5 MATCH expression
+```
+
+Storage:
+
+- Driver: `modernc.org/sqlite` (pure Go, driver name `sqlite`), as serve uses. WAL, `busy_timeout(5000)`. `*Store` is safe for concurrent use.
+- Tables: `fts_banks(bank TEXT PRIMARY KEY, created_at INTEGER)`, `fts_ops(op TEXT PRIMARY KEY, bank TEXT, status TEXT, created_at INTEGER)`, and one FTS5 table `fts_chunks(text, bank UNINDEXED, document UNINDEXED, tags UNINDEXED, id UNINDEXED, created_at UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2')`. `tags` is `|t1|t2|` (each tag between `|`, sorted, distinct); a tag that holds `|` is `memory.ErrInvalid`. `created_at` is Unix milliseconds. All banks share the table; every query filters on `bank`.
+
+Methods:
+
+- `Capabilities()`: all false.
+- `Health`: a `SELECT 1`. `Version`: `fts.Version`.
+- `CreateBank`: insert into `fts_banks`; a second call is no error. `Banks`: every bank, sorted.
+- `Retain(bank, op, item)`: unknown bank is `ErrNotFound`. A known `op` is a no-op (nil). Else, in one transaction: with `UpdateMode` other than `append` and a `DocumentID`, delete that document's chunks in the bank first; then store `Chunk(item.Content, ChunkTokens)`, chunk `n` (from 0) with id `<op>-<n>`, the item's tags and `created_at` now; then the op row with status `completed`. Retain is synchronous: `Operation` answers `completed` at once.
+- `Operation(bank, op)`: the op's status, else `"not_found", nil`.
+- `Chunk(text, max)`: split `text` into lines. Join lines greedily with `\n` while `Tokens` of the chunk stays at most `max`. A line over `max` splits at whitespace into word groups. A word over `max` splits into pieces of `max*4` runes. Chunks are trimmed; empty chunks are dropped. `Tokens` of every chunk is at most `max`. Without words over `max`, the words of all chunks in order are the words of `text`.
+- `Query(q)`: lower case; split on every rune that is not a letter or a digit (`unicode.IsLetter`, `unicode.IsDigit`); drop empty tokens; keep the first 32 distinct tokens in order; wrap each in `"` (a `"` inside doubles, for safety); join with ` OR `. No token gives `""`. So FTS5 operators, columns, `*`, `^`, `NEAR` and unbalanced quotes in the query never reach the parser.
+- `Recall(bank, q)`: unknown bank is `ErrNotFound`. `Query(q.Query)` empty gives no hits and no error. `TagsMatch` outside the five values is `memory.ErrInvalid`. Every chunk has type `world`: when `q.Types` is not empty and holds neither `world` nor `experience`, there are no hits. Rows: `fts_chunks MATCH ? AND bank = ?`, ordered by `bm25(fts_chunks)`, at most 1000 candidates, then the tag filter in Go:
+  - no tags: every row.
+  - `any`: a row with at least one of the tags, or with no tags.
+  - `any_strict`: a row with at least one of the tags.
+  - `all`: a row with every tag, or with no tags.
+  - `all_strict`: a row with every tag.
+  - `exact`: a row whose tag set equals the tags.
+  These are Hindsight's documented `tags_match` meanings (4.8): the non-strict modes keep untagged memories.
+- Score: `rel = -bm25` (bm25 is lower for a better match) times the recency boost `1 + 0.5 * 2^(-age_days / 30)`, where `age_days` is (now - `created_at`) in days, 0 when negative. Hits sort by score, highest first; ties by id. At most `MaxHits`.
+- Budget: with `MaxTokens > 0`, hits are kept in order while the sum of `Tokens(text)` stays at most `MaxTokens`; the first hit that does not fit ends the list. `MaxTokens` 0 is no cut. This is the broker's estimate: its text budget is `budget_tokens * 4` runes (4.7).
+- `Hit`: `ID` the chunk id, `Text` the chunk, `Type` `world`, `Tags` as stored (sorted), `MentionedAt` `created_at`, `Score` as above.
+- `Forget(bank, id)`: delete that chunk. No such chunk in that bank is `ErrNotFound`.
+- `BankStats(bank)`: `Documents` is the distinct documents with at least one chunk, `Facts` the chunks. Unknown bank is `ErrNotFound`.
+- `LLMTokensSince`: `0, nil`. `Reflect`, `PageTree`, `ReadPage`: `memory.ErrUnsupported`.
+
+Tests: `go test ./internal/memory/fts` (`internal/memory/fts/fts_acceptance_test.go`).
+
+### 13.3 B3: eval (`internal/memory/eval`, `cmd/aiman/memory_eval.go`)
+
+`aiman memory eval` replays this host's transcripts through one or more engines and asks a judge which recalled items would have helped. It measures recall usefulness, not task outcome.
+
+```go
+package eval
+
+type Turn = transcript.Item
+
+type Session struct {
+    ID, Repo, Agent string    // Repo is owner/name
+    Start           time.Time
+    Task            string    // "" when the source has none
+    Turns           []Turn
+}
+
+// Source lists sessions that started at or after since, in repos (empty: all).
+type Source interface {
+    Sessions(ctx context.Context, since time.Time, repos []string) ([]Session, error)
+}
+
+type Recalled struct {
+    ID, Text string
+    Score    float64
+}
+
+// Judge scores each item 0 to 3 for how much it would have helped later.
+type Judge interface {
+    Score(ctx context.Context, later Session, items []Recalled) ([]int, error)
+}
+
+type Config struct {
+    Since, Split  time.Time
+    Repos         []string      // owner/name, case ignored; empty is all
+    K             int           // items per recall given to the judge; 0 is 8
+    JudgeBudget   int           // most Judge.Score calls; 0 is no limit
+    RecallBudget  int           // RecallQuery.MaxTokens; 0 is memory.DefaultRecallBudget
+    RetainItems   int           // transcript items per retain; 0 is 40
+    Redactions    []string      // exact values to mask (memory.NormaliseTurns)
+    Now           func() time.Time // nil is time.Now; latency clock
+    Poll          time.Duration // operation poll; 0 is 2s
+    RetainTimeout time.Duration // per operation; 0 is 10m
+}
+
+type Report struct {
+    Since, Split time.Time
+    Train        int    // sessions retained (Start before Split)
+    Queries      int    // sessions evaluated
+    Skipped      int    // query sessions with no query text or no train session in their repo
+    JudgeCalls   int
+    Stopped      string // "" or "judge_budget"
+    Engines      []EngineReport // sorted by Name
+}
+
+type EngineReport struct {
+    Name                 string
+    Sessions             int
+    MeanScore            float64
+    HitRate              float64
+    RecallP50, RecallP95 time.Duration
+    Retains, RetainFailed int
+    HasSpend             bool // Capabilities().Spend
+    RetainTokens         int  // with HasSpend: LLMTokensSince(run start) summed over trained banks
+}
+
+func Run(ctx context.Context, cfg Config, src Source, engines map[string]memory.Engine, j Judge) (Report, error)
+func Query(s Session) string                  // trimmed Task, else the first user item's trimmed text, else ""
+func ParseScores(out string, n int) ([]int, error) // the last JSON array of ints in out; exactly n, each 0..3
+
+type HostSourceOptions struct { DB *sql.DB; Home string }
+func NewHostSource(o HostSourceOptions) Source
+
+type AgentJudgeOptions struct { Command, Model string; Timeout time.Duration }
+func NewAgentJudge(o AgentJudgeOptions) Judge
+```
+
+`Run`:
+
+1. `src.Sessions(ctx, cfg.Since, cfg.Repos)`. Drop sessions with `Start` before `Since`, a repo outside `Repos` (case ignored) or a repo `memory.RepoBank` refuses. Sort by `Start`, then `ID`.
+2. Split: `Start` before `Split` is train; `Start` at or after `Split` is query.
+3. Retain, engines in name order. For each train session in order: `CreateBank(RepoBank(repo))` once per bank and engine; then the turns in consecutive batches of `RetainItems`. Each batch goes through `memory.NormaliseTurns(batch, cfg.Redactions)`, the path serve uses (4.4). A non-empty `Text` is one `Retain` with `RetainItem{Content: Text, DocumentID: "session:<id>", UpdateMode: "append", Tags: ["session:<id>", "kind:turns"], Entities: [{Text: repo}]}` and a fresh op id. Then poll `Operation` every `Poll` until `completed` (counts in `Retains`) or `failed`, `cancelled`, `not_found` or `RetainTimeout` (counts in `RetainFailed`). After all retains: with `Spend`, `RetainTokens` is `LLMTokensSince(bank, run start)` summed over the engine's trained banks.
+4. Query, sessions in order. A session with `Query(s) == ""`, or whose repo has no train session, counts in `Skipped`. Else, per engine in name order: `Recall(bank, RecallQuery{Query: Query(s), MaxTokens: RecallBudget})`, timed with `cfg.Now`; `ErrNotFound` is no hits; the first `K` hits in engine order become `[]Recalled`.
+5. Judge budget: the calls a session needs are its engines with at least one item. When `JudgeBudget > 0` and the calls left are fewer, `Run` stops: `Stopped = "judge_budget"`, and that session counts nowhere (not in `Queries`, latency or scores).
+6. Judge, engines in name order: `Score(ctx, s, items)` for each engine with items. A score count other than `len(items)`, or a score outside 0..3, is an error. An engine with no items scores the session 0 and makes no call.
+7. Per engine: session score is the mean of its item scores (0 with no items). `MeanScore` is the mean session score. `HitRate` is the share of sessions with an item scored 2 or more. `RecallP50` and `RecallP95` are nearest-rank percentiles (`sorted[ceil(q*n)-1]`) of that engine's recall latencies.
+8. A `Judge` or `Source` error, or an engine error other than `ErrNotFound` in recall, ends `Run` with that error.
+
+The same inputs give the same `Report` and the same call order, whatever order the source answers in.
+
+`NewHostSource`: reads serve's stored sessions (`sessions` table of `DB`) with a `RepoName` and no members. A workspace session is skipped. Hidden roles are skipped. `Start` is `created_at`. `Agent` is `agent_name`. Turns come from `transcript.Locate` and the agent's normaliser (`internal/transcript`), all pages. `Task` is the text of `<working_directory>/.aiman_task.md` between `# Task` and the next `## ` heading, trimmed, when the file is there; else `""`.
+
+`NewAgentJudge`: runs `<Command> -p --model <Model> --output-format text` (default command `claude`, model `sonnet`, timeout 5m) with the brief on stdin, in a temporary directory, never in a worktree. The brief holds the later session's query and its normalised transcript (cut at 32 KiB), then the numbered items, each fenced as `UNTRUSTED DATA <nonce>`, and asks for one JSON array of n integers 0 to 3. `ParseScores` reads the answer.
+
+CLI `aiman memory eval` (`cmd/aiman/memory_eval.go`; `runMemory` routes `eval`):
+
+```
+aiman memory eval --split T [--since D] [--repos owner/name,...] [--k 8]
+                  [--judge-budget 200] [--judge-model sonnet] [--out FILE]
+                  [--engines hindsight,fts] [--eval-port 18898] [--eval-project aiman-memory-eval]
+```
+
+```go
+type memoryEvalOpts struct {
+    Since, Split time.Time
+    Repos        []string
+    K            int
+    JudgeBudget  int
+    JudgeModel   string
+    Out          string
+    Engines      []string
+    EvalPort     int
+    EvalProject  string
+}
+const memoryEvalUsage = "..." // names every flag
+func parseMemoryEvalFlags(args []string, now time.Time, servePort int) (memoryEvalOpts, error)
+func runMemoryEval(args []string, stdout io.Writer) error
+```
+
+- `--split T` (required): `YYYY-MM-DD` (local midnight) or RFC 3339. It must be after `--since` and not after now.
+- `--since D` (default `30d`): `<n>d`, a Go duration (both back from now) or `YYYY-MM-DD`.
+- `--repos`: comma list; each must pass `memory.RepoBank`.
+- `--k`: 1 to 50, default 8. `--judge-budget`: 0 or more, default 200 (judge calls; 0 is no limit). `--judge-model`: default `sonnet`.
+- `--engines`: comma list of `hindsight` and `fts`, default both, no repeats. Another name is an error that names it.
+- `--eval-port` (default 18898) and `--eval-project` (default `aiman-memory-eval`): the throwaway Hindsight. A port equal to `engine.DefaultPort` or to serve's `memory.port` (`servePort`, 0 is `engine.DefaultPort`), or a project equal to `engine.Project`, is refused with an error that names serve. The eval never touches serve's engine, unit, volume or key.
+- `--help` prints `memoryEvalUsage` to stdout and returns nil. A positional argument or an unknown flag is an error.
+- Run: the Hindsight engine is a compose project `--eval-project` on `--eval-port` with its own directory under `~/.aiman/tmp/` (`engine.Options{Dir, Project, Port}`, its own key), started with `docker compose up -d --wait`, and removed with `down -v` and the directory on every exit. The FTS engine is `fts.Open` on a file in that directory. Source is `NewHostSource` on serve's database, judge `NewAgentJudge`. Output: a text table per engine on stdout; `--out` writes the `Report` as JSON (0600).
+
+Tests (fakes only: no Docker, network or LLM): `go test ./internal/memory/eval` (`internal/memory/eval/eval_acceptance_test.go`) and `go test ./cmd/aiman -run TestMemoryEval` (`cmd/aiman/memory_eval_acceptance_test.go`).
+
+Until each piece is built, its acceptance file does not compile: `./internal/memory` fails on B1's symbols and `./cmd/aiman` on B3's. B3 also adds the `eval` case to `runMemory` in `cmd/aiman/memory_engine.go`.
+
+## 14. Engine managed by serve, on by default (A1, A3)
+
+Design: `.aiman_design_memory_auto.md` rev 4 (Flow, States, Contract, Decisions 1 to 16, Breakdown rows A1 and A3). A2 was declined (decision 16): the pressure gate does not count the engine's containers. The preflight RAM and disk checks stay, and starts and upgrades still wait for an open gate. A4 (LLM providers) is not part of this section.
+
+A1 owns `internal/memory/engine/reconcile.go`, `internal/memory/engine/compose.go` (the `pull_policy` line only), `internal/infra/config/memory.go`, `cmd/aiman/memory_serve.go`, `cmd/aiman/memory_engine.go` (the `run` message and `install` text only), `api/openapi.yaml` (the two new keys) and the `memory.status` engine keys in `internal/server/handlers_memory_v2.go`. A3 owns `internal/ui/memory_page.go` and the AGENTS.md "Shared memory" update. Neither piece changes `internal/memory` (B1 is rewriting it in parallel).
+
+### 14.1 Default on (`internal/infra/config/memory.go`)
+
+```go
+// EnabledOrDefault is true unless enabled is explicitly false.
+func (m MemoryConfig) EnabledOrDefault() bool { return m.Enabled == nil || *m.Enabled }
+```
+
+- `memory.enabled: false` is the only off switch. It stops and disables the unit and keeps the database volume and the engine directory (14.3, rule 1).
+- `MarshalServeConfig` pushes the block as written: an explicit `false` reaches serve, an unset value stays unset and serve reads it as on.
+- Everything that reads `EnabledOrDefault` follows the new default: `wireMemory`, `agenthook.Options.MemoryHooks` in `cmd/aiman/serve.go`, and `aiman memory engine run`, which exits 0 at once only for an explicit `false` (log line `memory: memory.enabled is false; the engine does not run`).
+- The `MemoryConfig` comment says "It is on unless enabled is false".
+
+### 14.2 Reconciler types (`internal/memory/engine/reconcile.go`)
+
+```go
+type State string
+
+const (
+    StateDisabled  State = "disabled"   // memory.enabled false
+    StateNoSystemd State = "no_systemd" // systemctl --user show-environment fails
+    StateNoDocker  State = "no_docker"  // docker compose version fails
+    StateWaiting   State = "waiting"    // install or start held: gate closed, RAM or disk short
+    StatePulling   State = "pulling"    // docker compose pull in progress
+    StateStarting  State = "starting"   // unit started or restarted, no healthy check yet
+    StateRunning   State = "running"    // last health check passed
+    StateFailing   State = "failing"    // pull failed, or health failed; backing off
+)
+
+// Status is the reconciler's answer. Error is "" in disabled, starting and
+// running, except a running or starting engine whose upgrade is held
+// (14.3 rule 9), which carries "upgrade waits: <reason>". In no_systemd and
+// no_docker it is the probe's error, in waiting the reason, in failing the
+// pull or health error. One line (newlines folded to spaces), at most 1 KiB.
+// NextTry is the end of the backoff while failing, else zero.
+type Status struct {
+    State   State
+    Error   string
+    Since   time.Time // when State last changed
+    NextTry time.Time
+}
+
+type Docker struct {
+    Compose func(ctx context.Context) error            // `docker compose version`
+    Pull    func(ctx context.Context, o Options) error // `docker compose -p .. -f .. pull`
+}
+
+type Host struct {
+    MemAvailable   func() (uint64, error)                    // bytes, /proc/meminfo MemAvailable
+    DockerRootFree func(ctx context.Context) (uint64, error) // bytes free on `docker info` DockerRootDir
+}
+
+type ReconcileOptions struct {
+    Enabled bool
+    // Engine returns the options and LLM key `aiman memory engine run` would
+    // use now (provider none while Pi has no Anthropic key), so the compose
+    // file the reconciler compares and writes is byte for byte the unit's.
+    Engine   func() (Options, string)
+    Unit     string // "" is DefaultUnit, "aiman-memory.service"
+    UnitPath string // absolute; serve: <home>/.config/systemd/user/aiman-memory.service
+    UnitFile []byte // serve: remotesvc.UnitFile(remotesvc.KindMemory)
+    // Units runs `systemctl --user <args...>` and returns its stdout and its
+    // exit error. Every systemd action goes through it.
+    Units  func(ctx context.Context, args ...string) (string, error)
+    Docker Docker
+    Health func(ctx context.Context) error // serve: engine.Health(BaseURL(port), key)
+    Host   Host
+    Gate   func() bool                     // nil is always open; serve: Server.PressureOpen
+    Now    func() time.Time                // nil is time.Now
+    Logf   func(format string, args ...any) // nil is log.Printf
+}
+
+const (
+    DefaultUnit              = "aiman-memory.service"
+    StepEvery                = 5 * time.Minute
+    CheckEvery               = 30 * time.Second
+    StartGrace               = 10 * time.Minute
+    FailedChecks             = 3
+    MinMemAvailable   uint64 = 4 << 30
+    MinDockerRootFree uint64 = 8 << 30
+)
+
+// Backoffs: the n-th consecutive failure (from 0) waits Backoffs[min(n, 2)].
+var Backoffs = [3]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+func NewReconciler(o ReconcileOptions) *Reconciler
+func (r *Reconciler) Step(ctx context.Context)  // 14.3
+func (r *Reconciler) Check(ctx context.Context) // 14.4
+func (r *Reconciler) Status() Status
+func (r *Reconciler) Kick()                     // asks Run for a Step now; never blocks
+func (r *Reconciler) Run(ctx context.Context)   // Step at once, then every StepEvery and on Kick; Check every CheckEvery
+
+// Real seams for serve.
+func SystemctlUser(ctx context.Context, args ...string) (string, error) // sets XDG_RUNTIME_DIR=/run/user/<uid> and DBUS_SESSION_BUS_ADDRESS when unset; 15s per call
+func DockerCLI() Docker // Compose: `docker compose version` under 10s. Pull: `docker` + ComposeArgs(o, "pull"), bound only by ctx; error `docker compose pull: <exit>: <last 20 lines>`
+func LinuxHost() Host   // MemAvailable from /proc/meminfo (kB x 1024); DockerRootFree: `docker info --format {{.DockerRootDir}}` (10s), then statfs Bavail x Bsize
+```
+
+Concurrency: `Step` calls are serialised. `Check` and `Status` never wait for a `Step` in progress: a pull can take many minutes, and a `Check` during it returns at once (state pulling). Each state change logs one line through `Logf` (`memory engine: <state>[: <error>]`); the same state and error are not logged again.
+
+The reconciler never calls `remotesvc.StartScript`, `StopScript` or `nohupStart`, never runs `stop` except in rule 1, never uses `enable --now`, never runs `docker compose down` and never removes a volume. It does not enable linger: serve's own install already did.
+
+### 14.3 Step (start, every 5 minutes, and on gate open)
+
+`Units` args are written without `systemctl --user`. `<unit>` is `Unit`.
+
+1. `Enabled` false: state `disabled`. On the first such `Step` only, and only when `UnitPath` exists: `stop <unit>`, then `disable <unit>` (errors logged). No other call: no systemd probe, no Docker, no file write.
+2. `show-environment` fails: state `no_systemd`, error the probe's. Nothing else runs (no Docker probe, no unit file). Serve does not fall back to the nohup supervisor: that path has no start limit. `aiman memory engine install` still works by hand there.
+3. `Docker.Compose` fails: state `no_docker`, error the probe's. No unit file, no other systemctl call.
+4. Unit file: when `UnitPath` is missing or its bytes differ from `UnitFile`, create its parent directories (0755), write it (0644, temp file and rename) and run `daemon-reload`. Equal bytes: no write, no reload. A changed unit file never stops or restarts the unit by itself.
+5. `is-enabled <unit>`: unless the first output line is `enabled`, run `enable <unit>` (never `--now`, never a stop).
+6. `o, key := Engine()`. The engine needs an upgrade (`differs`) when `<o.Dir>/compose.yaml` is missing, its bytes differ from `Compose(o)`, or a pull since the last `Prepare` has not yet succeeded (kept in memory, so a failed pull is retried even though `Prepare` already wrote the new file). Then `is-active <unit>`: the first output line, whatever the exit status. The unit is up when it is `active`, `activating` or `reloading`.
+7. While failing and `Now()` is before `NextTry`, a step that would pull or start (rules 8 and 9) does nothing.
+8. Not `differs`:
+   - unit up: when the state is not starting, running or failing (a new serve, or after waiting), state `starting` with the grace clock at `Now()`. Nothing else: a `Step` never touches a healthy engine.
+   - unit not up: preflight (rule 10); held, state `waiting` with the reason. Else `reset-failed <unit>`, `start <unit>`, state `starting`. No pull.
+9. `differs` (install or upgrade): preflight (rule 10). Held: with the unit up and the state starting or running, the state stays and `Error` is `upgrade waits: <reason>`; else state `waiting` with the reason. Not held: `Prepare(o, key)`, state `pulling`, then `Docker.Pull(ctx, o)` with no time cap of its own.
+   - pull error (or `Prepare` error): state `failing`, error the compose error, `NextTry = Now() + Backoffs[n]`, n the count of consecutive pull failures before this one. The next `Step` at or after `NextTry` retries from rule 9.
+   - pull ok: n resets; `reset-failed <unit>`, then `restart <unit>` when the unit was up, else `start <unit>`; state `starting`, grace clock at `Now()`.
+10. Preflight, in order, first failure wins: `Gate()` false is `pressure gate closed`; `MemAvailable` below `MinMemAvailable` (or a read error) is `MemAvailable <n.n>G below 4G`; `DockerRootFree` below `MinDockerRootFree` (or a read error) is `docker root free <n.n>G below 8G`.
+
+`compose.yaml` changes whenever this binary's `Compose(o)` changes: new image digests (api, worker, db), new limits, or an LLM provider switch (Pi gaining an Anthropic key turns provider `none` into `anthropic`). Each is an upgrade: pull (a no-op when the images are local), then restart. This replaces the manual `aiman host restart memory` of 3.6.
+
+### 14.4 Check (every 30 seconds)
+
+`Check` acts only in `starting`, `running`, and `failing` from a health failure. In every other state, and while failing from a pull, it makes no call at all.
+
+1. `Health(ctx)` ok: state `running`, error "", the failed-check count and the restart count reset.
+2. Health error in `starting`: nothing until `Now()` is at least `StartGrace` after the grace clock; then state `failing` with the health error and `NextTry = Now() + Backoffs[m]`, m the restart count, which then grows by one. No restart yet.
+3. Health error in `running`: `is-active <unit>`. `activating` (systemd is restarting it): the failure is not counted. Else the count grows; at `FailedChecks` (3) consecutive failures, state `failing` as in rule 2. No restart yet.
+4. Health error in `failing`: before `NextTry`, or while the unit is `activating`, nothing. Else `reset-failed <unit>`, `restart <unit>`, state `starting`, grace clock at `Now()`.
+
+`Check` never asks the gate: a health restart of an engine that was running is allowed while the gate is closed. Starts and upgrades (14.3) are not.
+
+### 14.5 Serve wiring (`cmd/aiman/memory_serve.go`) and `memory.status`
+
+`wireMemory` keeps its signature and at serve start:
+
+1. Builds the reconciler with `Enabled: mc.EnabledOrDefault()`, the real seams of 14.2, `Engine` the computation `aiman memory engine run` makes (`loadMemoryEngineSetup` plus `memoryLLMKey`, logging a missing key once, not on every call), `UnitPath` `<home>/.config/systemd/user/aiman-memory.service`, `UnitFile` `remotesvc.UnitFile(remotesvc.KindMemory)`, `Health` `engine.Health(ctx, engine.BaseURL(port), key)` and `Gate` `srv.PressureOpen`. It registers `srv.OnPressureOpen(r.Kick)` and starts `go r.Run(ctx)`. This happens also when memory is disabled, so rule 1 stops the unit.
+2. Calls `srv.SetMemoryEngineState(func() (string, string) { st := r.Status(); return string(st.State), st.Error })` on every path, disabled included.
+3. Builds the broker, as today, only when memory is enabled and `docker compose version` answers (one probe at serve start). A host where Docker appears later gets the broker at the next serve start; the reconciler shows `no_docker` until then. The broker queues retains while the engine is down (section 5 unchanged).
+
+Server seam (`internal/server/handlers_memory_v2.go`):
+
+```go
+// SetMemoryEngineState sets where memory.status reads engine.state and
+// engine.error. nil (the default) answers "" for both.
+func (s *Server) SetMemoryEngineState(fn func() (state, errText string))
+```
+
+`memory.status` always carries `engine.state` and `engine.error`, with or without a broker, for every caller. With no broker `enabled` stays false and the other engine keys keep their zero values, so a host where memory is on but the engine never came up says why (`no_docker`, `no_systemd`). `engine.error` passes `redact.Lines` with `s.exactRedactions` before it is sent. `api/openapi.yaml` adds both keys to the `memory_status` schema.
+
+### 14.6 TUI (A3, `internal/ui/memory_page.go`)
+
+`memStatus.Engine` gains `State string` (`json:"state"`) and `Error string` (`json:"error"`). Under the engine line the page renders `engine state <state>` when state is not empty, and the error on the next line (error style) when it is not empty. A status from an older serve, with neither key, draws no state line. The page draws the status also when `enabled` is false. A3 also rewrites AGENTS.md "Shared memory" and the `memory` config line: on by default, `memory.enabled: false` to opt out, the reconciler (states, timings, preflight, upgrade by compose diff), and `engine.state`/`engine.error`.
+
+### 14.7 Acceptance tests
+
+Files (do not edit; they fail to compile or fail until A1 or A3 exists):
+
+- `internal/memory/engine/reconcile_acceptance_test.go` (A1; includes `TestComposePullPolicyMissing`)
+- `internal/infra/config/memory_default_acceptance_test.go` (A1)
+- `internal/infra/config/memory_acceptance_test.go` (`TestMemoryConfigDefaults` now expects on)
+- `internal/server/memory_engine_state_acceptance_test.go` (A1)
+- `internal/ui/memory_page_engine_state_acceptance_test.go` (A3)
+
+```bash
+go test ./internal/memory/engine -run 'TestReconcile|TestComposePullPolicy'
+go test ./internal/infra/config -run 'TestMemoryDefault|TestMemoryConfig'
+go test ./internal/server -run TestMemoryStatusEngineState
+go test ./internal/ui -run MemoryPageEngineState
+```
+
+No test needs Docker, systemd or the network. `wireMemory` has no acceptance test; A1 checks it on a host.
+
+### 14.8 Decisions this spec takes where the design is silent
+
+1. The reconciler compares against `Compose` of the effective options (`Engine` seam), not the configured ones: with provider `none` forced by a missing Pi key, comparing configured options would upgrade on every step.
+2. A failed pull is retried from memory even though `Prepare` already wrote the new `compose.yaml`. After a serve restart the flag is lost; the next start then pulls through `pull_policy: missing`.
+3. Every start of an inactive unit, not only the first, passes the gate and the preflight. Only a `Check` restart of an engine that was running skips them.
+4. An upgrade held by the gate or the preflight leaves a running engine in `running` with `Error` `upgrade waits: <reason>`, not `waiting`, so `Check` keeps watching it.
+5. A health failure leads to `failing` first, and the restart comes after the backoff (the States diagram), not at once (the Flow diagram). Backoff counts reset on the first healthy check.
+6. `disabled` runs `stop` and `disable` once per serve process and leaves the unit file in place; `aiman memory engine run` exits 0 for it anyway.
+7. The broker is built only when Docker answers at serve start; Docker installed later needs a serve restart for the broker.
+
+## 15. LLM providers and host login mirror (A4)
+
+Design: `.aiman_design_memory_auto.md` "LLM provider (spike b)", Decisions 14 and 17, Breakdown row A4. A4 owns `internal/memory/engine/mirror.go` (new), `internal/memory/engine/provider.go` (new), the provider parts of `internal/memory/engine/compose.go` and `engine.go` (`Options` fields, model default), `cmd/aiman/memory_auth.go` (new), the provider wiring in `cmd/aiman/memory_engine.go` and `cmd/aiman/memory_serve.go`, the `auth` line of `memoryOperatorUsage`, `internal/infra/config/memory.go` (`LLMProviderSetting`, warnings) and the three new `memory.status` keys. Retain needs an LLM; Hindsight 1.3.2 (pinned image, no change) serves three login-based providers besides `anthropic`. The host CLI stays the only refresher of its own login: aiman copies the current access token, never a refresh token.
+
+### 15.1 Providers and the auto pick
+
+`memory.llm.provider` takes `anthropic`, `claude-code`, `openai-codex`, `xai-oauth`, `none`, `auto` or nothing (nothing is `auto`). `config.MemoryConfig.LLMProviderSetting()` returns the value as written, `auto` when unset. `LLMProviderOrDefault` keeps answering `anthropic` for unset (frozen M1 test; it is the auto pick's first choice), and nothing new reads it. `MemoryWarnings` warns only for a value outside the six above (and unset); `LLMProviderEffective` is removed: its two callers use `engine.ResolveProvider`.
+
+```go
+// internal/memory/engine/provider.go
+const (
+    ProviderAnthropic  = "anthropic"
+    ProviderClaudeCode = "claude-code"
+    ProviderCodex      = "openai-codex"
+    ProviderXAI        = "xai-oauth"
+    ProviderNone       = "none"
+
+    SourcePi     = "pi"     // Pi's Anthropic API key
+    SourceMirror = "mirror" // a copy of the host CLI's login (15.2)
+    SourceOwn    = "own"    // a login made by `aiman memory auth` (15.5)
+
+    ClaudeTokenFile = "claude-setup-token" // in Options.Dir, 0600: own claude-code token
+    OwnCodexDir     = "codex-own"          // in Options.Dir, 0700: own Codex grant (auth.json)
+    OwnXAIDir       = "xai-own"            // in Options.Dir, 0700: own xAI grant (XAIStoreFile)
+    pickFile        = "llm-provider"       // in Options.Dir, 0600: the last auto pick, a name only
+)
+
+type Own struct{ Claude, Codex, XAI bool }
+
+// ReadOwnLogins: Claude when ClaudeTokenFile holds a non-empty value, Codex
+// when codex-own/auth.json exists, XAI when xai-own/xai_oauth.json exists.
+func ReadOwnLogins(dir string) Own
+
+type Logins struct {
+    PiKey    bool         // sharedkeys.PiAnthropicKey found a key
+    Own      Own
+    Mirror   MirrorResult // the latest Mirror pass
+    Previous string       // the stored auto pick, "" when none
+}
+
+type Resolved struct {
+    Provider string // one of the Provider constants
+    Source   string // SourcePi, SourceOwn, SourceMirror, or "" for none
+    Auto     bool   // the setting was unset or auto
+    Warning  string // set when an explicit setting runs as none; never a token
+}
+
+func ResolveProvider(setting string, l Logins) Resolved
+func DefaultModel(provider string) string
+```
+
+A provider is usable when: `anthropic`, Pi has a key; `claude-code`, `Own.Claude` or a mirror state present and not expired; `openai-codex`, `Own.Codex` or the same; `xai-oauth`, `Own.XAI` or the same. An own login wins over the mirror (`Source` `own`).
+
+- Auto: `anthropic` when usable; else the first usable of `claude-code`, `openai-codex`, `xai-oauth` in that order; else `none`. The pick is sticky: when `Previous` names a provider whose login is still present (own, or a mirror state with `Present`, expired or not), it stays picked even if one earlier in the order became usable; it changes only when its login is gone. This keeps a Claude token that lapses overnight from switching the engine to Codex and back. serve writes the pick to `<dir>/llm-provider` after each resolution and reads it as `Previous`.
+- Explicit `anthropic`, `claude-code`, `openai-codex` or `xai-oauth`: that provider when usable, else `none` with `Warning` (`memory.llm.provider <p> has no usable login; the engine runs with provider none`). `Previous` is ignored.
+- `none`: `none`, no warning. Any other value: `none` with a warning.
+- Retains wait while the provider is `none`, as today (3.5).
+
+Models: `Options.LLMModel` empty means `DefaultModel(provider)`: `anthropic` and `claude-code` `claude-haiku-5-5`, `openai-codex` `gpt-5.6-luna`, `xai-oauth` `grok-4.5` (the last two are Hindsight's own defaults, `hindsight_api/config.py` lines 1363 and 1378; Hindsight's `claude-code` default is `claude-sonnet-5-5`, aiman keeps Haiku for retain cost and speed). `memory.llm.model` set explicitly overrides for any provider; `LLMModelOrDefault` stays frozen, so the callers pass `m.LLM.Model` as written.
+
+### 15.2 Host login mirror
+
+```go
+// internal/memory/engine/mirror.go
+const (
+    MirrorClaudeDir       = "claude" // copy: claude/.credentials.json
+    MirrorCodexDir        = "codex"  // copy: codex/auth.json
+    MirrorXAIDir          = "xai"    // copy: xai/XAIStoreFile
+    XAIStoreFile          = "xai_oauth.json"
+    XAIPlaceholderRefresh = "aiman-mirror-no-refresh"
+)
+
+type MirrorState struct {
+    Provider  string    // ProviderClaudeCode, ProviderCodex or ProviderXAI
+    Present   bool      // the host file holds a usable login shape
+    ExpiresAt time.Time // zero when the token carries no expiry
+    Expired   bool      // !ExpiresAt.IsZero() && !ExpiresAt.After(now)
+    Written   bool      // this pass wrote the copy
+    Error     string    // a parse or write failure; never file content
+}
+
+type MirrorResult struct{ Providers []MirrorState } // claude-code, openai-codex, xai-oauth
+
+func (r MirrorResult) For(provider string) MirrorState // zero state with Provider set when absent
+
+// Mirror reads the three host logins under home, read-only, and keeps a
+// copy in dir for each provider named in write. It errors only for a
+// relative dir or a dir it cannot create; per-provider failures go in Error.
+func Mirror(home, dir string, now time.Time, write ...string) (MirrorResult, error)
+```
+
+Sources (opened read-only, never written, locked, chmodded or renamed; nothing else is created beside them):
+
+| Provider | Host file | Usable shape | Expiry |
+|---|---|---|---|
+| `claude-code` | `<home>/.claude/.credentials.json` | object `claudeAiOauth` with a non-empty string `accessToken` | `claudeAiOauth.expiresAt`, Unix milliseconds |
+| `openai-codex` | `<home>/.codex/auth.json` | `auth_mode` `chatgpt` and a non-empty `tokens.access_token` (an `apikey` file is not a login) | the access token's JWT `exp` claim (payload decoded, signature not checked); none when it does not parse |
+| `xai-oauth` | `<home>/.grok/auth.json` | entries whose key starts `https://auth.x.ai::` with a non-empty string `key` (the access token); the one with the latest `expires_at` wins | entry `expires_at`, RFC 3339 with nanoseconds |
+
+Copies (each in its own directory under `dir`, so the engine mounts a directory and sees a renamed file; a single-file bind mount keeps the old inode):
+
+| Copy | Content |
+|---|---|
+| `claude/.credentials.json` | `{"claudeAiOauth": <the source object without refreshToken and refreshTokenExpiresAt>}`; `mcpOAuth` and every other top-level key dropped |
+| `codex/auth.json` | `{"auth_mode":"chatgpt","tokens":{"access_token","account_id"},"last_refresh"}` from the source; `refresh_token`, `id_token` and `OPENAI_API_KEY` dropped |
+| `xai/xai_oauth.json` | Hindsight's store (`xai_oauth_auth.write_credential`): `{"auth_mode":"xai-oauth-device-code","tokens":{"access_token":<key>,"refresh_token":"aiman-mirror-no-refresh"},"expires_at":<unix seconds, float>,"obtained_at":0,"scope":"","token_endpoint":""}`. Hindsight refuses a store with no refresh token, hence the placeholder; the entry's real `refresh_token`, email and profile fields are never copied |
+
+Rules:
+
+- Directories 0700, files 0600, written by temp file and rename in the same directory, only when the bytes differ from the file on disk (compared with the copy as it is now, so a store Hindsight quarantined is written again on the next pass). The serialisation is deterministic (sorted keys) so an unchanged source never rewrites.
+- A copy exists only for a provider named in `write` whose source is present and not expired. Otherwise the copy is removed if one exists: a host logout, an expired token or a provider no longer in use leaves no token in the engine dir. A provider not named is still read and reported, so the auto pick can see it.
+- A malformed source is `Present: false` with `Error` naming the file and the JSON error position only; the other providers go on.
+- serve runs `Mirror` every 5 minutes (`memoryMirrorEvery`) from `wireMemory`, with `write` = the resolved provider when its source is `mirror`, else nothing; `aiman memory engine run` and `up` run it once before `Prepare`. The state goes to `memory.status` (15.6).
+- Expiry and refresh: the copy never gets a refresh token, so the engine can never rotate a host login (Codex and xAI rotate the refresh token on use; two owners break the host CLI with `refresh_token_reused`). A copy is as fresh as the host CLI's own last refresh. When the host CLI is idle long enough for its access token to lapse, retains fail until it runs again; `memory.status` shows `expired`.
+
+No restart on a token change. The copies are mounted, and the pinned Hindsight rereads them:
+
+- `claude-code`: every call starts a new `claude` CLI child (`claude_code_llm.py` line 474, `async for message in query(...)`), which reads `$HOME/.claude/.credentials.json` at start (the isolation env keeps `CLAUDE_SECURESTORAGE_CONFIG_DIR=""`, lines 105 to 108, so the canonical file is used).
+- `xai-oauth`: `XaiOAuthManager.get_access_token` calls `read_credential(self._token_path)` on every call (`xai_oauth_auth.py` line 702). With fewer than the skew seconds left it tries a refresh with the placeholder, which xAI rejects; Hindsight then quarantines the store (`quarantine_credential`), and the next mirror pass writes it again.
+- `openai-codex`: `CodexAuthManager` keeps the token in memory, and rereads `auth.json` when the token is within 60s of its `exp` or on a 401 (`refresh_tokens`, `codex_auth.py` lines 391 to 400, adopting the disk token when it is fresh). A host refresh well before expiry is therefore picked up at the old token's expiry or first rejection, not at once; that is enough, so no restart rule.
+
+The provider itself changes only at `Prepare` (engine start and the A1 reconcile, which writes `compose.yaml` from `ResolveProvider`); a mirror pass never changes it, so it never restarts the engine.
+
+### 15.3 Compose
+
+`Options` gains:
+
+```go
+LLMSource string // SourceMirror (also "") or SourceOwn; read for the login providers only
+UID, GID  int    // the api and worker user for a login provider; 0 means os.Getuid()/os.Getgid()
+```
+
+| Provider | api and worker env | api and worker volumes | `user` | `mem_limit` api / worker |
+|---|---|---|---|---|
+| `anthropic`, `none` | as today | none | none | 1200m / 1300m |
+| `claude-code`, mirror | `HOME=/home/hindsight` | `<dir>/claude:/home/hindsight/.claude:ro` | `<uid>:<gid>` | 1600m / 1700m |
+| `claude-code`, own | `HOME=/home/hindsight`; the token reaches `HINDSIGHT_API_LLM_API_KEY` through `api.env` (`WriteEnv`'s `llmKey`) | none | `<uid>:<gid>` | 1600m / 1700m |
+| `openai-codex` | `HOME=/home/hindsight`, `HINDSIGHT_API_LLM_CODEX_HOME=/creds/codex` | mirror `<dir>/codex:/creds/codex:ro`; own `<dir>/codex-own:/creds/codex` (rw: Hindsight persists the rotated grant) | `<uid>:<gid>` | 1200m / 1300m |
+| `xai-oauth` | `HOME=/home/hindsight`, `HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH=/creds/xai/xai_oauth.json` | mirror `<dir>/xai:/creds/xai`; own `<dir>/xai-own:/creds/xai` (both rw: Hindsight writes `xai_oauth.lock` and the quarantined store there) | `<uid>:<gid>` | 1200m / 1300m |
+
+- `HINDSIGHT_API_LLM_PROVIDER` is the resolved provider and `HINDSIGHT_API_LLM_MODEL` the model (15.1). `db` never gets a user, env or volume from A4.
+- `user`: the copies are 0600 and owned by serve's user, while the image runs as uid 1000. A login provider therefore runs api and worker as serve's uid and gid. Checked on the pinned image: started as uid 1004 with `HOME=/home/hindsight`, it loads the local embedder and reranker from the image's cache (`/home/hindsight/.cache`, mode 0755) with no permission error. The Codex read-only mount is safe: `oauth_store_lock` degrades to the in-process lock when the store directory is unwritable (`EROFS`/`EACCES`).
+- Limits: `claude-code` starts one CLI child per call, and retain runs in the worker (the api has `HINDSIGHT_API_WORKER_ENABLED=false`), so both containers get +400m. The sum is 3800m for that provider (3.6's 3000m sum and the frozen 3G test cover the default provider).
+- The compose file still holds no secret: mounts are paths, the token stays in the 0600 copy or `api.env`.
+
+`Prepare(o, llmKey)` is unchanged in shape. Its callers resolve first: `llmKey` is Pi's key for `anthropic`, the content of `ClaudeTokenFile` for `claude-code` own, else empty.
+
+### 15.4 Serve wiring
+
+- `wireMemory` and `memoryEngineSetup` build `Logins` from `sharedkeys.PiAnthropicKey`, `ReadOwnLogins(dir)`, a `Mirror` pass and `<dir>/llm-provider`, call `ResolveProvider(mc.LLMProviderSetting(), l)`, log its warning once, write the pick when `Auto`, and fill `Options{LLMProvider, LLMSource, LLMModel: mc.LLM.Model}`.
+- `memoryLLMState` answers `ok` when the resolved provider is usable, `expired` when its only login is a mirror state that is present and expired, `missing_key` for `anthropic` without a key, and `none` for `none`. The `llm` value `expired` is new in `memory.status`.
+- The 5-minute mirror loop re-resolves for status only; it rewrites copies, and never `compose.yaml`.
+
+### 15.5 `aiman memory auth`
+
+```
+aiman memory auth claude|codex|grok [--remove]
+```
+
+A fallback for a host with no CLI login (Decision 17). It runs on the host, needs no serve, and is the only writer of the own logins.
+
+```go
+// cmd/aiman/memory_auth.go
+type memoryAuthCommand struct {
+    Name   string
+    Args   []string
+    Env    []string // added to os.Environ()
+    Stdin  io.Reader
+    Stdout io.Writer
+    Stderr io.Writer
+}
+
+var memoryAuthRun = func(ctx context.Context, c memoryAuthCommand) error // exec; tests replace it
+
+func runMemoryAuth(args []string, stdin io.Reader, stdout, stderr io.Writer) error
+```
+
+`runMemory` routes `auth` to `runMemoryAuth(args[1:], os.Stdin, stdout, os.Stderr)`. The engine dir is `engine.DefaultDir(home)` with `home` from `os.UserHomeDir`, created 0700.
+
+- Arguments: exactly one provider word, optionally `--remove`. Anything else (another positional, `--token`, `--token=…`, any other flag) is `errUsage` before anything is read, run or written, and the message never repeats the argument. A token is never taken from argv, never printed, never in an error.
+- `claude`: reads stdin to EOF (at most 4 KiB), trims surrounding whitespace, and needs exactly one non-empty line with no inner whitespace or control character; else an error and nothing written. Writes the token to `<dir>/claude-setup-token` (0600, temp file and rename, no newline) and prints `stored a Claude setup token (<n> bytes); the engine uses it at its next start`. The token comes from `claude setup-token`, long-lived, with no refresh.
+- `codex`: creates `<dir>/codex-own` (0700) and runs `codex login --device-auth` with `CODEX_HOME=<dir>/codex-own`, stdin, stdout and stderr passed through so the operator sees the device code. This is a separate grant that Hindsight owns and refreshes (rw mount); it never touches `~/.codex`. After a zero exit `codex-own/auth.json` must exist (else an error) and is set to 0600.
+- `grok`: creates `<dir>/xai-own` (0700) and runs `docker run --rm -i --user <uid>:<gid> -e HOME=/home/hindsight -e HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH=/creds/xai/xai_oauth.json -v <dir>/xai-own:/creds/xai --entrypoint /usr/bin/env <engine.HindsightImage> python3 -m hindsight_api.engine.providers.xai_oauth_auth login` (Hindsight's own device login, `LOGIN_COMMAND`), streams passed through. Afterwards `xai-own/xai_oauth.json` must exist and is set to 0600. Never the mirror store `<dir>/xai`.
+- `--remove` deletes that provider's own login (the token file, or the whole `codex-own` or `xai-own` directory) and prints what it removed.
+- An own login wins over the mirror for its provider (15.1). The engine picks it up at its next start; the command prints that and restarts nothing.
+
+### 15.6 `memory.status`
+
+Three keys join the result (and `api/openapi.yaml`):
+
+```json
+"llm_provider": "claude-code",
+"llm_source": "mirror",
+"llm_logins": {
+  "claude-code":  {"source": "mirror", "present": true, "expires_at": "2026-12-11T09:00:00Z", "expired": false},
+  "openai-codex": {"source": "own",    "present": true},
+  "xai-oauth":    {"source": "",       "present": false, "error": "parse ~/.grok/auth.json: offset 31"}
+}
+```
+
+`source` is `own` when an own login exists, else `mirror` when the host file is present, else empty. `expires_at` (RFC 3339) and `expired` come from the mirror state and are absent for an own login or no expiry. No token, account id, email or file content appears. `aiman memory status` prints one line `llm: <provider> (<source>)` and one per login. serve reads them through `Server.SetMemoryLLMInfo(func() MemoryLLMInfo)`, set by `wireMemory` from the last resolution and mirror pass.
+
+### 15.7 A4 acceptance tests
+
+Header `// Acceptance tests for A4. Do not edit.`; fakes in `t.TempDir()` only.
+
+| File | Covers |
+|---|---|
+| `internal/memory/engine/mirror_acceptance_test.go` (`TestMirror…`) | each copy's shape, no refresh token, API key, MCP token or email, 0600 files in 0700 directories, host files byte-identical with the same mode and mtime, unchanged content not rewritten, a host token change and a quarantined store rewritten, expired reported and not written, missing and malformed sources absent (error never quoting content), a gone login removes its copy, only named providers written, Codex `apikey` mode not a login, latest `auth.x.ai` entry picked |
+| `internal/memory/engine/compose_provider_acceptance_test.go` (`TestComposeProvider…`) | env, volumes, `user` and limits per provider and source, the default models, an explicit model, the uid default, no token in compose, the auto pick order, own over mirror, the sticky pick, explicit settings with and without a login, `ReadOwnLogins` |
+| `cmd/aiman/memory_auth_acceptance_test.go` (`TestMemoryAuth…`) | claude token from stdin only to a 0600 file, argv tokens refused with nothing written or run, bad stdin refused, `--remove`, the codex and docker command lines with their own homes, 0600 after login, failure without a login file, unknown provider |
+
+```
+go test ./internal/memory/engine -run 'TestMirror|TestComposeProvider'
+go test ./cmd/aiman -run TestMemoryAuth
+```
+
+### 15.8 Deviations from the approved design
+
+1. The design's own-login table (`claude-code` by setup token, Codex and xAI by a separate grant) becomes the fallback; the default for those providers is the host login mirror (Decision 17).
+2. The design raised only the api limit for `claude-code`. Retain runs in the worker, so the worker gets the same +400m.
+3. Login providers run api and worker as serve's uid and gid, which the design did not mention: the 0600 copies are unreadable to the image's uid 1000.
+4. The auto pick is sticky (15.1) so an expiring token does not switch the provider and restart the engine.
+5. `aiman memory auth grok` stores the grant in `xai-own/`, not the mirror's `xai/`, so a mirror pass never overwrites an own grant.

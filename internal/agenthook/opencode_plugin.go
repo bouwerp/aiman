@@ -101,11 +101,6 @@ function stateOf(event) {
   }
 }
 
-function isTurnEnd(event) {
-  const t = event?.type;
-  return t === "session.execution.succeeded" || t === "session.execution.failed" || t === "session.execution.interrupted";
-}
-
 export default {
   id: "aiman",
   // OpenCode 2.4 calls setup(ctx) with the options on ctx.options; a second
@@ -127,10 +122,16 @@ export default {
             await ctx.session.prompt({ sessionID: last, text, delivery: "steer" });
           });
 
-    // Shared memory, on while ~/.aiman/hooks/memory-hook.sh exists. The recall
+    // Notes, on while ~/.aiman/hooks/memory-hook.sh exists. The pack
     // waits in the session's inbox for its next run (resume: false), so it
     // starts no reply of its own.
     const memoryOff = opts.memory === false;
+    const reminder = memoryReminder(async (text) => {
+      if (!last) {
+        throw new Error("no session yet");
+      }
+      await ctx.session.prompt({ sessionID: last, text, delivery: "queue", resume: false });
+    });
 
     const handle = (event) => {
       const session_id = sessionOf(event);
@@ -158,8 +159,12 @@ export default {
       if (out) {
         report({ ...identity, ...out });
       }
-      if (!memoryOff && isTurnEnd(event)) {
-        void memoryHook("Stop");
+      if (!memoryOff) {
+        if (event?.type === "session.execution.started") {
+          reminder.turn();
+        } else if (String(event?.type ?? "").includes("tool")) {
+          reminder.tool(event);
+        }
       }
     };
 
@@ -220,9 +225,6 @@ export default {
         report({ session_id: last, ended: true });
       }
       stopSteer();
-      if (!memoryOff) {
-        void memoryHook("SessionEnd");
-      }
       abort.abort();
       for (const d of disposers) {
         Promise.resolve(d.dispose?.()).catch(() => {});

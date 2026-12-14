@@ -88,7 +88,7 @@ func TestStartLaunchesPreferredAgent(t *testing.T) {
 	r.m.Close()
 	r.m = NewManager(Deps{
 		Store: r.store, Sessions: r.sessions, Terminal: r.term, Steer: r.steer, Ledger: r.ledger,
-		Context: r.ctx, Jobs: r.jobs,
+		Context: r.ctx, Notes: r.notes,
 		Installed: func(a string) bool { return a == "claude" || a == "grok" },
 		Candidates: func(worker string) []config.PreferredAgent {
 			return []config.PreferredAgent{{Agent: worker}, {Agent: "grok"}}

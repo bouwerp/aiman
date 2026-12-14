@@ -26,6 +26,11 @@ const (
 	ContextTypeHandover   ContextType = "handover"
 	ContextTypeReview     ContextType = "review"
 	ContextTypeSummary    ContextType = "summary"
+	ContextTypeUser       ContextType = "user"
+	ContextTypeFeedback   ContextType = "feedback"
+	ContextTypeProject    ContextType = "project"
+	ContextTypeReference  ContextType = "reference"
+	ContextTypeProcedure  ContextType = "procedure"
 )
 
 // ParseContextType is case-insensitive. An empty value reads as fact.
@@ -47,6 +52,16 @@ func ParseContextType(s string) (ContextType, bool) {
 		return ContextTypeReview, true
 	case "summary":
 		return ContextTypeSummary, true
+	case "user":
+		return ContextTypeUser, true
+	case "feedback":
+		return ContextTypeFeedback, true
+	case "project":
+		return ContextTypeProject, true
+	case "reference":
+		return ContextTypeReference, true
+	case "procedure":
+		return ContextTypeProcedure, true
 	default:
 		return "", false
 	}
@@ -114,16 +129,24 @@ type ContextEntry struct {
 	SourceHash string
 	Confidence ContextConfidence
 	Evidence   string
+	// Paths are repository-relative files the note is about; Symbols are
+	// code identifiers. Both feed search and the anchor check.
+	Paths   []string
+	Symbols []string
+	Issue   string
 }
 
 // ContextHit is the compact shape returned by context.find.
 type ContextHit struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Abstract string `json:"abstract"`
-	Age      string `json:"age"`
-	Status   string `json:"status"`
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Title    string   `json:"title"`
+	Abstract string   `json:"abstract"`
+	Paths    []string `json:"paths,omitempty"`
+	Age      string   `json:"age"`
+	Tier     string   `json:"tier,omitempty"`
+	Status   string   `json:"status"`
+	Taint    string   `json:"taint,omitempty"`
 }
 
 // ContextQuery selects notes. Empty fields are wildcards. Text filters

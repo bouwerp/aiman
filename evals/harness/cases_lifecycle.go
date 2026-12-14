@@ -332,17 +332,6 @@ func pointerQueued(h *Harness) bool {
 	})
 }
 
-func memoryJobCandidates(h *Harness) (jobs, candidates int, err error) {
-	list, err := h.MemoryJobs("s1")
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, j := range list {
-		candidates += len(j.Candidates)
-	}
-	return len(list), candidates, nil
-}
-
 func childFinished(h *Harness, status handoverchild.Status) bool {
 	for _, ev := range h.Events("s1") {
 		if ev.Kind != domain.EventHandoverChildFinished {
@@ -360,7 +349,7 @@ func childFinished(h *Harness, status handoverchild.Status) bool {
 
 // CaseHandoverChild runs a pre_compact handover child to completion: the
 // pointer is held while it runs, its handover replaces the mechanical file,
-// its candidates reach the memory job, and the pointer is then queued.
+// its candidates are stored as cold notes, and the pointer is then queued.
 func CaseHandoverChild() Case {
 	return Case{Name: "handover-child", Setup: func(h *Harness) error {
 		workingSession(h)
@@ -376,12 +365,12 @@ func CaseHandoverChild() Case {
 		r, done := h.WaitHandoverRun(run)
 		got, rerr := os.ReadFile(filepath.Join(h.Dir, "sessions", "s1", domain.AimanHandoverFileName))
 		applied := rerr == nil && string(got) == domain.AimanScaffoldHeader+childHandover
-		jobs, candidates, jerr := memoryJobCandidates(h)
+		notes := h.HandoverNotes("s1")
 		return append(metrics,
 			score("child_run_complete", done && r.Status == handoverchild.StatusComplete, fmt.Sprintf("run %q cleaned %v", r.Status, r.CleanedUp)),
 			score("child_handover_applied", applied, "worker handover is not the child's"),
-			score("memory_job_has_candidates", jerr == nil && jobs == 1 && candidates == 2,
-				fmt.Sprintf("%d jobs, %d candidates, %v", jobs, candidates, jerr)),
+			score("candidates_stored_as_cold_notes", len(notes) == 2 && notes[0].Tier == domain.NoteTierCold && notes[0].Source == domain.NoteSourceHandover,
+				fmt.Sprintf("%d notes", len(notes))),
 			score("compaction_pointer_queued", pointerQueued(h), "pointer was not released"),
 			score("child_finished_recorded", childFinished(h, handoverchild.StatusComplete), "handover.child_finished missing"),
 		)
@@ -389,7 +378,7 @@ func CaseHandoverChild() Case {
 }
 
 // CaseHandoverChildFallback lets a child time out: the mechanical file stays,
-// the pointer is released, and the memory job carries no candidates.
+// the pointer is released, and no candidate notes are stored.
 func CaseHandoverChildFallback() Case {
 	return Case{Name: "handover-child-fallback", Setup: func(h *Harness) error {
 		workingSession(h)
@@ -401,12 +390,11 @@ func CaseHandoverChildFallback() Case {
 		}
 		r, done := h.WaitHandoverRun(run)
 		got, rerr := os.ReadFile(filepath.Join(h.Dir, "sessions", "s1", domain.AimanHandoverFileName))
-		jobs, candidates, jerr := memoryJobCandidates(h)
+		notes := h.HandoverNotes("s1")
 		return append(metrics,
 			score("child_run_timed_out", done && r.Status == handoverchild.StatusTimedOut, fmt.Sprintf("run %q cleaned %v", r.Status, r.CleanedUp)),
 			score("mechanical_handover_kept", rerr == nil && bytes.Equal(got, mechanical), "worker handover changed"),
-			score("memory_job_without_candidates", jerr == nil && jobs == 1 && candidates == 0,
-				fmt.Sprintf("%d jobs, %d candidates, %v", jobs, candidates, jerr)),
+			score("no_candidate_notes", len(notes) == 0, fmt.Sprintf("%d notes", len(notes))),
 			score("compaction_pointer_queued", pointerQueued(h), "pointer was not released"),
 			score("child_finished_recorded", childFinished(h, handoverchild.StatusTimedOut), "handover.child_finished missing"),
 		)

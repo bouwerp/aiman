@@ -126,9 +126,6 @@ func (m *Model) selfUpdateBusy() []string {
 	if len(m.promptDraft) > 0 {
 		out = append(out, "a reply being sent")
 	}
-	if m.memoryCandidates.busy {
-		out = append(out, "memory candidate proposals")
-	}
 	if m.aiLoading {
 		out = append(out, "an AI summary")
 	}

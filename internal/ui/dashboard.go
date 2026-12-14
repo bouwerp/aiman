@@ -177,7 +177,6 @@ const (
 	viewStateReviveRemotePicker // pick which remote to scan for abandoned worktrees
 	viewStateReviveList         // list of abandoned worktrees found, with candidate agent(s)
 	viewStateReviveAgentPick    // short pick-list when a worktree has 2+ agent candidates
-	viewStateMemoryCandidates   // review memory notes proposed from handovers
 	viewStateLocalModels        // "Local models on <host>": host-owned local endpoints
 	viewStateAgentUpdates       // "Agents on <host>": versions and updates of agent CLIs
 	viewStateOverview           // the newest overview of one host's sessions
@@ -187,7 +186,7 @@ const (
 	viewStateFeedSettings       // Admin Menu → Feed
 	viewStateArtifactDefaults   // Admin Menu → Artifacts: default sharing of new artifacts per remote
 	viewStateShare              // `>` on a session: send a secret or file, list the inbox
-	viewStateMemory             // "Memory on <host>": status, search and forget through serve
+	viewStateMemory             // "Notes on <host>": note counts, search and forget through serve
 	viewStateResources          // "Resources on <host>": session memory limits through serve
 )
 
@@ -379,7 +378,7 @@ type Model struct {
 	localModels      *localModelsView               // "Local models on <host>" page state
 	share            *shareView                     // share menu of the selected session
 	artifactDefaults *artifactDefaultsView          // "Artifact sharing on <host>" page state
-	memPage          *memoryPageView                // "Memory on <host>" page state
+	memPage          *memoryPageView                // "Notes on <host>" page state
 	resPage          *resourcesPageView             // "Resources on <host>" page state
 	agentUpdates     *agentUpdatesView              // "Agents on <host>" page state
 	overview         *overviewView                  // Overview page state
@@ -408,7 +407,6 @@ type Model struct {
 	awsCredentials       AWSCredentialsModel
 	snapshotBrowser      SnapshotBrowserModel
 	scheduledPrompts     ScheduledPromptsModel
-	memoryCandidates     MemoryCandidatesModel
 	revive               ReviveWorktreeModel
 	revivePickCandidates []string // set when a revive-list selection has 2+ agent candidates, for viewStateReviveAgentPick
 	picker               RepoPickerModel
@@ -978,8 +976,7 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 		menuItem{title: "Agent defaults", desc: "Default model and thinking effort per agent", action: viewStateAgentDefaults},
 		menuItem{title: "Model tiers", desc: "Smart and worker agents and models, in order", action: viewStateAgentPreferred},
 		menuItem{title: "Shared context", desc: "Store size, lookups, and pack usage on remotes", action: viewStateContextStats},
-		menuItem{title: "Memory", desc: "Shared memory status, search and forget on a remote", action: viewStateMemory},
-		menuItem{title: "Memory candidates", desc: memoryMenuDesc(0), action: viewStateMemoryCandidates},
+		menuItem{title: "Notes", desc: "Shared notes: counts by tier, search and forget on a remote", action: viewStateMemory},
 		menuItem{title: "AI Settings", desc: "Enable local AI and configure Ollama model/host", action: viewStateAISettings},
 		menuItem{title: "Secrets", desc: "Manage env-var secrets for injection into sessions", action: viewStateSecretsSetup},
 		menuItem{title: "AWS Credentials", desc: "View and renew shared AWS credentials", action: viewStateAWSCredentials},
@@ -1012,7 +1009,6 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 		aiSetup:             NewAISetupModel(cfg),
 		secretsSetup:        NewSecretsSetupModel(db),
 		scheduledPrompts:    NewScheduledPromptsModel(db),
-		memoryCandidates:    NewMemoryCandidatesModel(cfg, intelligence),
 		doctorResults:       doctorResults,
 		viewport:            vp,
 		firstLoad:           make(map[string]bool),
@@ -3101,7 +3097,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case todoLoadedMsg, promptSentMsg, todoMutatedMsg, usageMsg, usageRollupMsg, usageLimitsMsg,
-		memoryJobsMsg, memoryProposalMsg, memorySavedMsg, memoryJobDoneMsg, ciStatusMsg, verifyStartedMsg:
+		ciStatusMsg, verifyStartedMsg:
 		// These results are global: a fetch, a reply, a failed to-do
 		// write, a usage report or a PR watch answer can finish after the user has left
 		// the session list. The rollup is the same path so $ stays
@@ -3235,9 +3231,6 @@ func (m *Model) dispatchSettingsUpdate(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return model, cmd, true
 	case viewStateAISettings:
 		model, cmd := m.handleAISetupUpdate(msg)
-		return model, cmd, true
-	case viewStateMemoryCandidates:
-		model, cmd := m.handleMemoryCandidatesUpdate(msg)
 		return model, cmd, true
 	case viewStateReviveRemotePicker:
 		model, cmd := m.handleReviveRemotePickerUpdate(msg)
@@ -3693,8 +3686,6 @@ func (m *Model) renderSettingsView() (string, bool) {
 		return m.usageView.viewString(), true
 	case viewStateAISettings:
 		return m.aiSetup.viewString(), true
-	case viewStateMemoryCandidates:
-		return m.memoryCandidates.viewString(), true
 	case viewStateReviveRemotePicker:
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.remotes.list.View()), true
 	case viewStateReviveList:
@@ -5694,14 +5685,6 @@ func (m *Model) handleMenuUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if i, ok := m.menu.SelectedItem().(menuItem); ok {
 				if i.action == viewStateMemory {
 					return m, m.enterMemoryPage()
-				}
-				if i.action == viewStateMemoryCandidates {
-					m.state = i.action
-					var cmds []tea.Cmd
-					for _, r := range config.UniqueRemotes(m.cfg.Remotes) {
-						cmds = append(cmds, fetchMemoryJobsCmd(m.cfg, r.Host))
-					}
-					return m, tea.Batch(cmds...)
 				}
 				if i.action == viewStateRemotes {
 					m.remotes = NewRemotesModel(m.cfg)

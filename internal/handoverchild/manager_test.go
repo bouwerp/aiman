@@ -69,10 +69,10 @@ func TestSuccess(t *testing.T) {
 		puts[0].Type != domain.ContextTypeHandover || puts[0].Namespace != domain.ContextNSGroup || puts[0].Key != "g" {
 		t.Fatalf("context puts %+v", puts)
 	}
-	jobs := r.jobs.all()
-	if len(jobs) != 1 || len(jobs[0].Candidates) != 1 || jobs[0].Source != validChildHandover() ||
-		jobs[0].SessionID != "w1" || jobs[0].Reason != "restart" || jobs[0].Repo != "o/r" || jobs[0].Group != "g" {
-		t.Fatalf("jobs %+v", jobs)
+	notes := r.notes.all()
+	if len(notes) != 1 || notes[0].SessionID != "w1" || notes[0].Repo != "o/r" || notes[0].Group != "g" ||
+		notes[0].Source != domain.NoteSourceHandover || notes[0].Tier != domain.NoteTierCold {
+		t.Fatalf("notes %+v", notes)
 	}
 	if notes := r.steer.all(); len(notes) != 1 || notes[0] != (steered{"w1", HandoverRefreshedNote}) {
 		t.Fatalf("steer %+v", notes)
@@ -151,9 +151,9 @@ func assertFallback(t *testing.T, r *rig) {
 	if got := r.workerFile(t); got != string(mechanicalRender()) {
 		t.Fatalf("worker handover changed:\n%s", got)
 	}
-	jobs := r.jobs.all()
-	if len(jobs) != 1 || len(jobs[0].Candidates) != 0 || jobs[0].Source != mechanicalBody {
-		t.Fatalf("jobs %+v", jobs)
+	notes := r.notes.all()
+	if len(notes) != 0 {
+		t.Fatalf("notes %+v", notes)
 	}
 	puts := r.ctx.all()
 	if len(puts) != 1 || puts[0].Body != mechanicalBody || puts[0].Abstract != "mechanical abstract" {
@@ -179,9 +179,9 @@ func TestInvalidHandoverValidCandidates(t *testing.T) {
 	if got := r.workerFile(t); got != string(mechanicalRender()) {
 		t.Fatalf("worker handover changed:\n%s", got)
 	}
-	jobs := r.jobs.all()
-	if len(jobs) != 1 || len(jobs[0].Candidates) != 1 || jobs[0].Source != mechanicalBody {
-		t.Fatalf("jobs %+v", jobs)
+	notes := r.notes.all()
+	if len(notes) != 1 {
+		t.Fatalf("notes %+v", notes)
 	}
 	if notes := r.steer.all(); len(notes) != 0 {
 		t.Fatalf("an unapplied handover queued %+v", notes)
@@ -197,8 +197,8 @@ func TestBadMemoriesGiveNoCandidates(t *testing.T) {
 	if !done.Applied || done.Candidates != 0 {
 		t.Fatalf("run %+v", done)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || len(jobs[0].Candidates) != 0 || jobs[0].Source != validChildHandover() {
-		t.Fatalf("jobs %+v", jobs)
+	if notes := r.notes.all(); len(notes) != 0 {
+		t.Fatalf("notes %+v", notes)
 	}
 }
 
@@ -277,8 +277,8 @@ func TestWorkerGoneAtFinish(t *testing.T) {
 	if puts := r.ctx.all(); len(puts) != 1 || puts[0].Body != validChildHandover() {
 		t.Fatalf("context %+v", puts)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || len(jobs[0].Candidates) != 1 {
-		t.Fatalf("jobs %+v", jobs)
+	if notes := r.notes.all(); len(notes) != 1 {
+		t.Fatalf("notes %+v", notes)
 	}
 }
 
@@ -287,7 +287,7 @@ func TestNoInstalledAgentFails(t *testing.T) {
 	r.m.Close()
 	r.m = NewManager(Deps{
 		Store: r.store, Sessions: r.sessions, Terminal: r.term, Steer: r.steer, Ledger: r.ledger,
-		Context: r.ctx, Jobs: r.jobs, Installed: func(string) bool { return false },
+		Context: r.ctx, Notes: r.notes, Installed: func(string) bool { return false },
 		Candidates: func(w string) []config.PreferredAgent { return []config.PreferredAgent{{Agent: w}} }, BaseDir: r.base, Now: r.clock.Now, Poll: time.Millisecond,
 	})
 	t.Cleanup(r.m.Close)
@@ -352,9 +352,6 @@ func TestResumeStarting(t *testing.T) {
 	if done.Status != StatusFailed {
 		t.Fatalf("run %+v", done)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 1 || jobs[0].Source != mechanicalBody {
-		t.Fatalf("jobs %+v", jobs)
-	}
 	if notes := r.steer.all(); len(notes) != 1 || notes[0].text != "compaction pointer" {
 		t.Fatalf("held pointer not released: %+v", notes)
 	}
@@ -380,8 +377,8 @@ func TestResumeFinishedNotCleaned(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("scratch left: %v", err)
 	}
-	if jobs := r.jobs.all(); len(jobs) != 0 {
-		t.Fatalf("a finished run enqueued again: %+v", jobs)
+	if notes := r.notes.all(); len(notes) != 0 {
+		t.Fatalf("a finished run stored notes again: %+v", notes)
 	}
 }
 

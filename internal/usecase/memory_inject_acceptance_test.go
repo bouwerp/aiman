@@ -129,25 +129,6 @@ func TestMemoryBackedInjectWithoutOverviewStillWrites(t *testing.T) {
 	}
 }
 
-func TestMemoryBackedInjectFallsBackToContextFile(t *testing.T) {
-	pack := "# Shared context\n\nNotes from earlier sessions on this host.\n\n- **Cookie** [fact] (`n1`): set it on the API host\n"
-	for name, source := range map[string]string{"files": "files", "older serve": ""} {
-		t.Run(name, func(t *testing.T) {
-			r := &injRemote{pack: injPack(t, pack, source)}
-			got := InjectSessionMemory(context.Background(), r, SessionPackRequest{Dir: "/wt", Group: "G1", Repos: []string{"owner/app"}, Task: "t"}, "Do it.")
-			if body := r.wrote["/wt/.aiman_context.md"]; !strings.Contains(body, "set it on the API host") {
-				t.Fatalf(".aiman_context.md = %q (wrote %v)", body, injKeys(r.wrote))
-			}
-			if _, ok := r.wrote["/wt/.aiman_memory.md"]; ok {
-				t.Error(".aiman_memory.md written for a files answer")
-			}
-			if !strings.HasPrefix(got, ContextPackPrompt) || strings.Contains(got, MemoryPackPrompt) {
-				t.Errorf("prompt %q", got)
-			}
-		})
-	}
-}
-
 func TestMemoryBackedInjectLeavesPromptAloneWithoutPack(t *testing.T) {
 	for name, r := range map[string]*injRemote{
 		"empty text":  {pack: injPack(t, "", "memory")},

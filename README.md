@@ -647,7 +647,7 @@ Press `m` to access, in order:
 | **General Settings** | Experimental and general feature flags |
 | **Agent defaults** | Per-agent launch model and thinking/reasoning effort |
 | **Shared context** | Store size, lookups, and pack usage per remote |
-| **Memory candidates** | Accept, edit or drop notes proposed from handovers |
+| **Notes** | Note counts by tier, search and forget per remote |
 | **AI Settings** | Enable the local model; Ollama host and model choice |
 | **Secrets** | Env-var secrets injected into new sessions |
 | **AWS Credentials** | Status, lifetime and renewal of delegated profiles; `L` signs in on the host with AWS SSO (serve's device flow) or console credentials (any account; paste the code); profile allowlist |
@@ -1061,7 +1061,7 @@ aiman context import [--agent all|claude,grok,codex,agy] [--group GROUP] [--repo
 
 `ls`/`find` return abstracts. `get` returns the body. Create and restart pack abstracts into `.aiman_context.md`. Archiving a session writes one note from the snapshot summary.
 
-Each handover also queues proposed memory notes on serve. Menu → **Memory candidates** lists them per remote: `a` accepts (saved under the session's group, else its repo), `e` edits, `d` drops. The handover child supplies the candidates. Ollama is only a fallback: it proposes for a job that arrived without candidates when `ai.enabled` is on, and otherwise that job is cleared.
+A handover child's proposed notes go straight into the worker's repo bank as cold notes; they rise only with use. Menu → **Notes** shows the counts per tier, searches and forgets notes per remote.
 
 `import` copies this host's agent memories into the store: Claude auto-memory under `~/.claude/projects/*/memory/`, Grok `~/.grok/memory/**/MEMORY.md`, Codex `~/.codex/memories/*.md`, and agy `walkthrough.md` files. Project notes go under the git origin slug when it can be inferred. Re-running overwrites the same ids. `--group` / `--repo` pin every imported note to that namespace.
 

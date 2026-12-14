@@ -1,30 +1,42 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/handover"
 	"github.com/bouwerp/aiman/internal/handoverchild"
-	"github.com/bouwerp/aiman/internal/memoryjob"
 	"github.com/bouwerp/aiman/internal/server"
 )
 
-// EnableHandovers attaches a memory-job queue and a real handoverchild.Manager
+// handoverNotes records the notes each harness's handover children stored.
+var handoverNotes sync.Map // *Harness -> *noteLog
+
+type noteLog struct {
+	mu   sync.Mutex
+	puts []handoverchild.NoteRequest
+}
+
+// EnableHandovers records the notes handover children store and attaches a real handoverchild.Manager
 // to the harness server. Children are created by FakeCreator through the same
 // session and terminal fakes the verifier uses, so a child never runs: the
 // case plays the child by writing its outputs with WriteHandoverOutputs. A
 // child counts as alive until cleanup stops it, so only the done marker or
 // timeout ends a run.
 func (h *Harness) EnableHandovers(timeout time.Duration) error {
-	jobs, err := memoryjob.Open(h.Repo.DB(), h.Repo.Reader())
-	if err != nil {
-		return err
-	}
-	h.srv.SetMemoryJobs(jobs)
+	log := &noteLog{}
+	handoverNotes.Store(h, log)
+	h.srv.SetHandoverNotePutter(func(_ context.Context, r handoverchild.NoteRequest) error {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		log.puts = append(log.puts, r)
+		return nil
+	})
 	if h.terminal == nil {
 		h.terminal = &evalTerminal{stopped: map[string]bool{}}
 	}
@@ -97,31 +109,23 @@ func (h *Harness) WriteHandoverOutputs(runID, md, memories string) error {
 	return nil
 }
 
-// MemoryJobs reads the pending memory jobs for one session through the socket.
-func (h *Harness) MemoryJobs(sessionID string) ([]memoryjob.Job, error) {
-	resp, err := h.Call("memory.jobs", nil)
-	if err != nil {
-		return nil, err
-	}
-	body, ok := resp.Result.(map[string]any)
+// HandoverNotes lists the candidate notes the session's handover children
+// stored.
+func (h *Harness) HandoverNotes(sessionID string) []handoverchild.NoteRequest {
+	v, ok := handoverNotes.Load(h)
 	if !ok {
-		return nil, fmt.Errorf("decode memory jobs: %T", resp.Result)
+		return nil
 	}
-	b, err := marshalJSON(body["jobs"])
-	if err != nil {
-		return nil, err
-	}
-	var all []memoryjob.Job
-	if err := unmarshalJSON(b, &all); err != nil {
-		return nil, err
-	}
-	var out []memoryjob.Job
-	for _, j := range all {
-		if j.SessionID == sessionID {
-			out = append(out, j)
+	log := v.(*noteLog)
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	var out []handoverchild.NoteRequest
+	for _, p := range log.puts {
+		if p.SessionID == sessionID {
+			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // SteerPending is the session's undelivered steering notes.
@@ -130,6 +134,7 @@ func (h *Harness) SteerPending(sessionID string) []server.SteerNote {
 }
 
 func (h *Harness) closeHandovers() {
+	handoverNotes.Delete(h)
 	if h.handovers != nil {
 		h.handovers.Close()
 	}
