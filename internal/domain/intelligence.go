@@ -38,9 +38,6 @@ type IntelligenceProvider interface {
 
 	// GenerateCommitMessage drafts a conventional commit message from a git diff.
 	GenerateCommitMessage(ctx context.Context, diff string) (string, error)
-
-	// ProposeMemories extracts durable, typed notes from a handover source.
-	ProposeMemories(ctx context.Context, source string) ([]MemoryCandidate, error)
 }
 
 // MaxMemoryCandidates caps one handover's proposals.

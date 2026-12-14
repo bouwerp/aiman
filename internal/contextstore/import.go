@@ -279,3 +279,9 @@ func ImportNotes(ctx context.Context, n *Notes, files []MemoryFile, dryRun bool)
 	}
 	return res, nil
 }
+
+// EntryFromMemory is the note `aiman context import` writes for f, with no
+// group or repo override (same ID, namespace, key, title, abstract, body).
+func EntryFromMemory(f MemoryFile) domain.ContextEntry {
+	return memoryEntry(f, "", "")
+}
