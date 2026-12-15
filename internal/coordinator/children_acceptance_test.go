@@ -284,8 +284,12 @@ func TestChildPassNeverEndsAGuess(t *testing.T) {
 	f.sample["c1"] = domain.AgentStateIdle
 	f.sample["c2"] = domain.AgentStateIdle
 	f.tracker.ChildPass(context.Background())
-	if len(f.finished) != 0 || len(f.retired) != 0 || len(f.steered) != 0 {
-		t.Fatalf("finished %v retired %v steered %+v", f.finished, f.retired, f.steered)
+	if len(f.finished) != 0 || len(f.retired) != 0 {
+		t.Fatalf("finished %v retired %v", f.finished, f.retired)
+	}
+	// quiet-info Q1: guesses are named once in the parent's children note.
+	if len(f.steered) != 1 {
+		t.Fatalf("steered %+v, want one children note naming both guesses", f.steered)
 	}
 	if f.verdicts["c1"].Verdict != VerdictFinishedGuess || f.verdicts["c2"].Verdict != VerdictFinishedGuess {
 		t.Fatalf("verdicts %+v", f.verdicts)

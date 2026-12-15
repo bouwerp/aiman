@@ -499,6 +499,9 @@ func runServe() error {
 		Steer: func(id, text string) {
 			srv.Steerer().Enqueue(server.SteerNote{SessionID: id, Author: domain.AuthorAiman, Text: text})
 		},
+		SteerQuiet: func(id, text string) {
+			srv.Steerer().Enqueue(server.SteerNote{SessionID: id, Author: domain.AuthorAiman, Text: text, Quiet: true})
+		},
 		Ledger:         srv.AppendLedger,
 		Retire:         srv.RetireConsult,
 		Finish:         landedChildFinisher(cfg, srv),
