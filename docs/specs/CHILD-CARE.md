@@ -2,7 +2,7 @@
 
 Design rev 3, approved by the operator 2026-12-05: https://aiman.fyi/a/chp62dpie7yyhseemvvq/
 
-aiman sorts every child session into one verdict each minute. It ends a child by itself only on a certain signal. A guessed finish gets a `finished?` badge that the operator clears with `X`. The coordinator gets one note per pass for children that are newly blocked, stalled or refused.
+aiman sorts every child session into one verdict each minute. It ends a child by itself only on a certain signal. A guessed finish gets a `finished?` badge that the operator clears with `X`, and one part in the coordinator's children note naming `aiman session terminate <name>`. The coordinator gets one note per pass for children that are newly blocked, stalled, guessed finished or refused.
 
 ## Piece A: classify and pass (`internal/coordinator/children.go`, `track.go`)
 
@@ -117,7 +117,7 @@ New fields:
 3. `finished` with `Care().Auto`:
    - `orphan_helper`: `Retire(child)`; no sample is needed. `keep_landed_children` does not apply.
    - `landed`: only when `Finish` is set. `Sample` must answer `idle` or `exited` (or the child's `AgentEnded`); any other answer, or an error, waits for the next pass. A refusal is retried no sooner than `FinishRetry` after it. A success records `child.finished` `{child, reason}` on the parent's ledger.
-4. Never terminates `finished_guess`.
+4. Never terminates `finished_guess`; it names the child once per class in the children note (`<name> finished? (<reason> <age>): terminate it with aiman session terminate <name> when its work is merged`).
 5. Notes, one per parent per pass: `[aiman] children: <part>; <part>. Run aiman session children for all.` A part is
    - `<name> blocked (question <age>)`,
    - `<name> stalled (<phrase> <age>)` with phrases `idle, no report`, `no output`, `agent ended, no report`,
