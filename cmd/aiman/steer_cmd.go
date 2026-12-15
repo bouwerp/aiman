@@ -56,7 +56,7 @@ func steerClaimHook(stdin io.Reader, stdout io.Writer, getenv func(string) strin
 	event := ""
 	if vendor != agenthook.SteerVendorText {
 		// An unknown vendor can never print; do not claim for it.
-		if _, err := agenthook.SteerHookOutput(vendor, "x"); err != nil {
+		if _, err := agenthook.SteerHookOutput(vendor, "", "x"); err != nil {
 			return 0
 		}
 		if payload, err := io.ReadAll(io.LimitReader(stdin, 1<<20)); err == nil {
@@ -85,7 +85,7 @@ func steerClaimHook(stdin io.Reader, stdout io.Writer, getenv func(string) strin
 		}
 		return 0
 	}
-	out, err := agenthook.SteerHookOutput(vendor, res.Text)
+	out, err := agenthook.SteerHookOutput(vendor, event, res.Text)
 	if err != nil || len(out) == 0 {
 		return 0
 	}
