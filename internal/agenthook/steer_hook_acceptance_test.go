@@ -13,7 +13,7 @@ package agenthook
 //
 //	const SteerHookMarker = "steer-hook.sh" // ~/.aiman/hooks/steer-hook.sh
 //	Options.SteerHooks bool                 // sessions.steer_hooks; false removes only aiman's steer groups
-//	func SteerHookOutput(vendor, text string) ([]byte, error)
+//	func SteerHookOutput(vendor, event, text string) ([]byte, error)
 //	    // claude, codex, grok: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":text}}
 //	    // copilot:             {"additionalContext":text}
 //	    // agy:                 {"injectSteps":[{"systemMessage":{"systemMessage":text}}]}
@@ -461,7 +461,7 @@ func TestSteerHookOutputVendorShapes(t *testing.T) {
 		{"agy", map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]any{"systemMessage": text}}}}},
 	} {
 		t.Run(c.vendor, func(t *testing.T) {
-			out, err := SteerHookOutput(c.vendor, text)
+			out, err := SteerHookOutput(c.vendor, "PostToolUse", text)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -474,16 +474,16 @@ func TestSteerHookOutputVendorShapes(t *testing.T) {
 			}
 		})
 	}
-	out, err := SteerHookOutput("text", text)
+	out, err := SteerHookOutput("text", "PostToolUse", text)
 	if err != nil || string(out) != text {
 		t.Fatalf("text = %q %v, want the text as it is", out, err)
 	}
 	for _, vendor := range []string{"claude", "codex", "grok", "copilot", "agy", "text"} {
-		if out, err := SteerHookOutput(vendor, ""); err != nil || len(out) != 0 {
+		if out, err := SteerHookOutput(vendor, "PostToolUse", ""); err != nil || len(out) != 0 {
 			t.Errorf("%s with empty text = %q %v, want empty output", vendor, out, err)
 		}
 	}
-	if _, err := SteerHookOutput("qwen", text); err == nil {
+	if _, err := SteerHookOutput("qwen", "PostToolUse", text); err == nil {
 		t.Error("an unknown vendor gave no error")
 	}
 }
