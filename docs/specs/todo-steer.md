@@ -9,7 +9,7 @@ Design: `.aiman_design_todo_steer.md` rev 3 (approved). Pieces: P1 quiet notes, 
 3. These ops do not wake: `OpState` to `done` or `dropped`; `OpState` from `active` to `pending`; `OpEdit`; `OpMove`; `OpRemove`; `OpRef`.
 4. `Diff` sets `Op.From` on each `OpState` to the old state of the item.
 5. `Steerer.flush` stores the to-do record of a window with `Quiet` set to `!Wakes()` of all the ops of that window.
-6. `flush` never sets `Quiet` on a text record. `EnqueuePeer` never sets `Quiet` on a peer record.
+6. A text record is quiet only when the caller set `SteerNote.Quiet`; `flush` writes quiet text, to-do and wake text as separate records in that order. `EnqueuePeer` never sets `Quiet` on a peer record.
 7. The `steer_notes.quiet` column is `INTEGER DEFAULT 0`. A row written before the column existed reads as not quiet, so it wakes.
 8. `deliver` reads `hasClaimPath(id)` at each pass.
 9. When `hasClaimPath` is true, `deliver` passes over quiet rows and types the next wake batch or peer batch. A quiet row in front of a typed wake batch goes along in that batch. A peer note is still typed alone.
@@ -49,7 +49,7 @@ Design: `.aiman_design_todo_steer.md` rev 3 (approved). Pieces: P1 quiet notes, 
    - A done-only change is stored quiet, is not typed while `hasClaimPath` is true, keeps its flag, and `Claim` takes it.
    - Each quiet kind is held. An add, a reopen and a change to active are typed.
    - A quiet row is typed when `hasClaimPath` is false, and when the path goes away between passes.
-   - A text note is never quiet and carries the quiet row in front of it.
+   - A text note is quiet only when the caller set `SteerNote.Quiet`, and carries the quiet row in front of it.
    - A quiet row goes along with a later wake batch in one typed text.
    - A peer note behind a quiet row is typed alone. The quiet row stays.
    - `Server.hasClaimPath`: true for `claude`; false for `grok`, `pi`, `codex`, `opencode`, `qwen`, no agent, an unknown session, and steer hooks off.

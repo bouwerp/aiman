@@ -63,6 +63,9 @@ type Tracker struct {
 	Report func(ctx context.Context, child domain.Session) (string, error)
 	// Steer queues a note for the parent's agent as aiman. nil drops it.
 	Steer func(parentID, text string)
+	// SteerQuiet queues a note that need not wake an idle agent. nil falls
+	// back to Steer.
+	SteerQuiet func(parentID, text string)
 	// Ledger appends a session_events row as aiman. nil drops it.
 	Ledger func(ctx context.Context, sessionID string, kind domain.EventKind, payload map[string]any)
 	// Retire stops and forgets a consult and removes its scratch directory.
