@@ -21,6 +21,9 @@ type SteerNote struct {
 	// From is the sending session of a peer note; empty otherwise.
 	From string `json:"from,omitempty"`
 	Text string `json:"text"`
+	// Quiet marks a free-text note that need not wake an idle agent. Only the
+	// caller sets it; EnqueuePeer ignores it.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // Peer note limits: the payload size, and the undelivered peer notes a target
@@ -110,7 +113,10 @@ type steerSession struct {
 	opAuthors  []domain.TodoAuthor
 	texts      []string
 	textAuthor domain.TodoAuthor
-	timer      *time.Timer
+	// quietTexts is the quiet free texts of the window, kept apart from texts.
+	quietTexts  []string
+	quietAuthor domain.TodoAuthor
+	timer       *time.Timer
 	// flushMu keeps a session's flushes in order without holding steerer.mu
 	// across store and target calls.
 	flushMu sync.Mutex
@@ -203,6 +209,14 @@ func (s *steerer) Enqueue(n SteerNote) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.sessionLocked(n.SessionID)
+	if n.Quiet {
+		if len(st.quietTexts) == 0 {
+			st.quietAuthor = n.Author
+		}
+		st.quietTexts = append(st.quietTexts, n.Text)
+		s.armLocked(n.SessionID, st)
+		return
+	}
 	if len(st.texts) == 0 {
 		st.textAuthor = n.Author
 	}
@@ -305,8 +319,7 @@ func (s *steerer) armLocked(id string, st *steerSession) {
 	st.timer = time.AfterFunc(s.window, func() { s.flush(id, st) })
 }
 
-// flush turns the buffered window into at most two persisted notes: one for
-// the to-do ops and one for the joined free texts.
+// flush turns the buffered window into at most three persisted notes.
 func (s *steerer) flush(id string, st *steerSession) {
 	st.flushMu.Lock()
 	defer st.flushMu.Unlock()
@@ -318,12 +331,17 @@ func (s *steerer) flush(id string, st *steerSession) {
 	}
 	ops, authors := st.ops, st.opAuthors
 	texts, textAuthor := st.texts, st.textAuthor
+	quietTexts, quietAuthor := st.quietTexts, st.quietAuthor
 	st.ops, st.opAuthors, st.texts, st.textAuthor, st.timer = nil, nil, nil, "", nil
+	st.quietTexts, st.quietAuthor = nil, ""
 	s.mu.Unlock()
 
 	now := s.now()
 	var recs []domain.SteerRecord
 	var errs []error
+	if len(quietTexts) > 0 {
+		recs = append(recs, domain.SteerRecord{SessionID: id, Author: quietAuthor, Text: strings.Join(quietTexts, "\n\n"), CreatedAt: now, Quiet: true})
+	}
 	if len(ops) > 0 {
 		list, err := s.target.todoList(id)
 		if err != nil {

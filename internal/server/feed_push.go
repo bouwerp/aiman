@@ -98,7 +98,7 @@ func (s *Server) FeedPusher(path string, minGap time.Duration) *feedpush.Pusher 
 			if s.steer == nil {
 				return errSteeringDisabled
 			}
-			s.steer.Enqueue(SteerNote{SessionID: sessionID, Author: domain.AuthorAiman, Text: text})
+			s.steer.Enqueue(SteerNote{SessionID: sessionID, Author: domain.AuthorAiman, Text: text, Quiet: true})
 			return nil
 		},
 		Record: s.FeedPushRecord,
