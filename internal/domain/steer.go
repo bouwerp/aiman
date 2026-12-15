@@ -14,4 +14,6 @@ type SteerRecord struct {
 	Text        string
 	CreatedAt   time.Time
 	DeliveredAt time.Time
+	// Quiet marks a to-do note that need not wake an idle agent.
+	Quiet bool
 }

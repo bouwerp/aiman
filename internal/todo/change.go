@@ -24,6 +24,8 @@ type Op struct {
 	State   domain.TodoState
 	ToIndex int
 	Ref     string
+	// From is the previous state of an OpState, set by Diff.
+	From domain.TodoState
 }
 
 // Change describes what a mutation did.
@@ -45,6 +47,24 @@ func (c Change) SteersAgent() bool {
 	for _, op := range c.Ops {
 		if op.Kind != OpRef {
 			return true
+		}
+	}
+	return false
+}
+
+// Wakes reports whether the change should reach an idle agent at once: a new
+// item, an item made active, or a closed item reopened. Everything else is
+// quiet and can wait for the agent's next prompt.
+func (c Change) Wakes() bool {
+	for _, op := range c.Ops {
+		switch op.Kind {
+		case OpAdd:
+			return true
+		case OpState:
+			if op.State == domain.TodoActive ||
+				(op.State == domain.TodoPending && (op.From == domain.TodoDone || op.From == domain.TodoDropped)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -84,7 +104,7 @@ func Diff(before, after domain.TodoList) []Op {
 			ops = append(ops, Op{Kind: OpEdit, ID: it.ID, Text: it.Text})
 		}
 		if old.State != it.State {
-			ops = append(ops, Op{Kind: OpState, ID: it.ID, State: it.State})
+			ops = append(ops, Op{Kind: OpState, ID: it.ID, State: it.State, From: old.State})
 		}
 		if old.Ref != it.Ref {
 			ops = append(ops, Op{Kind: OpRef, ID: it.ID, Ref: it.Ref})
