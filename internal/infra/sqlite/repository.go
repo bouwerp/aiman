@@ -233,6 +233,7 @@ func migrate(db *sql.DB) (*Repository, error) {
 	}
 	// "from" is the sender of a peer note; rows written before it stay NULL.
 	_, _ = db.Exec(`ALTER TABLE steer_notes ADD COLUMN "from" TEXT`)
+	_, _ = db.Exec(`ALTER TABLE steer_notes ADD COLUMN quiet INTEGER DEFAULT 0`)
 
 	if err := ensureUsageTables(db); err != nil {
 		return nil, fmt.Errorf("failed to create usage tables: %w", err)

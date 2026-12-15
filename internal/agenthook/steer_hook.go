@@ -26,6 +26,20 @@ const (
 // a check passes.
 var steerHookVendors = []string{SteerVendorClaude, SteerVendorCodex, SteerVendorGrok}
 
+// steerPromptVendors also claim queued notes on UserPromptSubmit, so notes
+// held while the operator typed ride along with the next prompt. Codex and
+// Grok join after a live check.
+var steerPromptVendors = []string{SteerVendorClaude}
+
+func steerPromptEnabled(vendor string) bool {
+	for _, v := range steerPromptVendors {
+		if v == vendor {
+			return true
+		}
+	}
+	return false
+}
+
 func steerVendorEnabled(vendor string) bool {
 	for _, v := range steerHookVendors {
 		if v == vendor {
@@ -79,12 +93,16 @@ exit 0
 `
 
 // SteerHookOutput is the stdout a vendor's hook prints to hand text to the
-// model. Empty text gives empty output, so the hook adds nothing.
-func SteerHookOutput(vendor, text string) ([]byte, error) {
+// model. event is the payload's hook_event_name (empty means PostToolUse).
+// Empty text gives empty output, so the hook adds nothing.
+func SteerHookOutput(vendor, event, text string) ([]byte, error) {
+	if event == "" {
+		event = "PostToolUse"
+	}
 	var doc any
 	switch vendor {
 	case SteerVendorClaude, SteerVendorCodex, SteerVendorGrok:
-		doc = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostToolUse", "additionalContext": text}}
+		doc = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": text}}
 	case SteerVendorCopilot:
 		doc = map[string]any{"additionalContext": text}
 	case SteerVendorAgy:
@@ -106,6 +124,20 @@ func toggleSteerHook(root map[string]any, event, vendor, command string, on bool
 		return upsertClaudeHook(root, event, command, "", SteerHookMarker)
 	}
 	return removeEventGroups(root, event, SteerHookMarker)
+}
+
+// toggleSteerHooks installs or removes the steer groups of one vendor: the
+// tool-call event, plus UserPromptSubmit for vendors in steerPromptVendors.
+func toggleSteerHooks(root map[string]any, toolEvent, vendor, command string, on bool) bool {
+	changed := toggleSteerHook(root, toolEvent, vendor, command, on)
+	if steerPromptEnabled(vendor) {
+		if toggleSteerHook(root, "UserPromptSubmit", vendor, command, on) {
+			changed = true
+		}
+	} else if removeEventGroups(root, "UserPromptSubmit", SteerHookMarker) {
+		changed = true
+	}
+	return changed
 }
 
 // removeEventGroups drops the groups under hooks[event] that run marker and

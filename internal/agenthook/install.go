@@ -166,7 +166,7 @@ func ensureClaude(home, command string, opts Options) (InstallResult, error) {
 		secrets := upsertMatchedPreToolUseHook(root, secretGuardMatcher, secretGuardPath(home), SecretGuardMarker)
 		jira := upsertGuardGroups(root, JiraGuardMarker, jiraGuardPath(home), JiraGuardMCPMatcher, jiraGuardBashMatcher)
 		memory := upsertMemoryGuardHooks(root, memoryGuardPath(home))
-		steer := toggleSteerHook(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
+		steer := toggleSteerHooks(root, "PostToolUse", SteerVendorClaude, steerHookCommand(home, SteerVendorClaude), opts.SteerHooks)
 		memoryHooks := toggleMemoryHooks(root, home, MemoryVendorClaude, opts.MemoryHooks)
 		status := false
 		if editStatusLine != nil {
