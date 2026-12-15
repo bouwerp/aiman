@@ -80,6 +80,9 @@ type steerTarget interface {
 	// which the gate compares agent reports against.
 	deliverSteer(ctx context.Context, id, text string) (time.Time, error)
 	todoList(id string) (domain.TodoList, error)
+	// hasClaimPath reports whether the session's agent takes queued notes
+	// itself at its next prompt, so a quiet note need not be typed.
+	hasClaimPath(id string) bool
 }
 
 // steerOpTimeout bounds each store or target call so a hung session or
@@ -326,7 +329,8 @@ func (s *steerer) flush(id string, st *steerSession) {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		recs = append(recs, domain.SteerRecord{SessionID: id, Author: authors[0], Text: todo.FormatSteerNote(authors, ops, list), CreatedAt: now})
+		quiet := !(todo.Change{Ops: ops}).Wakes()
+		recs = append(recs, domain.SteerRecord{SessionID: id, Author: authors[0], Text: todo.FormatSteerNote(authors, ops, list), CreatedAt: now, Quiet: quiet})
 	}
 	if len(texts) > 0 {
 		recs = append(recs, domain.SteerRecord{SessionID: id, Author: textAuthor, Text: strings.Join(texts, "\n\n"), CreatedAt: now})
@@ -525,6 +529,11 @@ func (s *steerer) deliver(ctx context.Context, id string) {
 		s.mu.Unlock()
 		return
 	}
+	free = typedCandidates(free, s.target.hasClaimPath(id))
+	if len(free) == 0 {
+		s.mu.Unlock()
+		return
+	}
 	batch := nextBatch(free)
 	lastDelivered := st.lastDelivered
 	s.mu.Unlock()
@@ -581,6 +590,24 @@ func (s *steerer) deliver(ctx context.Context, id string) {
 		return
 	}
 	s.finishDelivery(ctx, id, batch, at)
+}
+
+// typedCandidates drops the notes that must not be typed now. With a claim
+// path, quiet notes wait for the agent's next prompt unless a wake or peer
+// note is typed: a quiet note ahead of a wake batch goes along, and a peer
+// note is typed alone with the quiet notes left queued.
+func typedCandidates(free []queuedNote, claimPath bool) []queuedNote {
+	if !claimPath {
+		return free
+	}
+	i := slices.IndexFunc(free, func(q queuedNote) bool { return !q.rec.Quiet })
+	switch {
+	case i < 0:
+		return nil
+	case free[i].rec.Author == domain.AuthorPeer:
+		return free[i:]
+	}
+	return free
 }
 
 // nextBatch is the prefix of pending typed in one submit: a peer note alone,

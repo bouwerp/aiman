@@ -549,3 +549,5 @@ func TestMarkDoesNotUseTheExpiredDeliveryContext(t *testing.T) {
 		t.Fatalf("records = %+v, want the note marked delivered", recs)
 	}
 }
+
+func (f *fakeSteerTarget) hasClaimPath(string) bool { return false }
