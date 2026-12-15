@@ -280,6 +280,13 @@ func (t *Tracker) careAct(ctx context.Context, cfg CareConfig, now time.Time, pa
 		t.care.sent[child.ID] = v.Verdict
 		t.recordVerdict(ctx, parent.ID, child.ID, v)
 		return fmt.Sprintf("%s %s (%s)", name, v.Verdict, withAge(carePhrase(v.Reason), v.Since, now))
+	case VerdictFinishedGuess:
+		if !hasParent || t.Steer == nil || t.lastSent(ctx, parent.ID, child.ID) == v.Verdict {
+			return ""
+		}
+		t.care.sent[child.ID] = v.Verdict
+		t.recordVerdict(ctx, parent.ID, child.ID, v)
+		return fmt.Sprintf("%s finished? (%s): terminate it with aiman session terminate %s when its work is merged", name, withAge(carePhrase(v.Reason), v.Since, now), name)
 	case VerdictWorking:
 		if hasParent && t.lastSent(ctx, parent.ID, child.ID) != "" {
 			delete(t.care.sent, child.ID)
@@ -375,6 +382,14 @@ func carePhrase(reason string) string {
 		return "no output"
 	case ReasonDeadNoReport:
 		return "agent ended, no report"
+	case ReasonMergedPR:
+		return "PR merged"
+	case ReasonEndedReport:
+		return "agent ended, report written"
+	case ReasonReportIdle:
+		return "idle, report written"
+	case ReasonClosedByHand:
+		return "item closed by hand"
 	}
 	return reason
 }
