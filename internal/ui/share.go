@@ -361,6 +361,23 @@ func (v *shareView) clearSecret() {
 	v.value, v.secName, v.expiry, v.field = nil, "", 0, 0
 }
 
+// paste puts pasted text into the focused field. The value takes the bytes
+// as they are; a name, path or caption is one line, so line breaks and the
+// surrounding space a copy brings go, and a name is upper case.
+func (v *shareView) paste(text string) {
+	line := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(text))
+	switch {
+	case v.mode == shareSecretForm && v.field == 0:
+		v.secName += strings.ToUpper(line)
+	case v.mode == shareSecretForm && v.field == 1:
+		v.value = append(v.value, []byte(text)...)
+	case v.mode == shareFileForm && v.uploading == nil && v.ffield == 0:
+		v.path += line
+	case v.mode == shareFileForm && v.uploading == nil && v.ffield == 1:
+		v.caption += line
+	}
+}
+
 func (m *Model) handleShareUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	v := m.share
 	if v == nil {
@@ -368,8 +385,8 @@ func (m *Model) handleShareUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if p, ok := msg.(tea.PasteMsg); ok {
-		if v.mode == shareSecretForm && v.field == 1 {
-			v.value = append(v.value, []byte(p.Content)...)
+		if !v.busy {
+			v.paste(p.Content)
 		}
 		return m, nil
 	}
