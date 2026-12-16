@@ -42,7 +42,7 @@ func fs4Seed(t *testing.T, r *browseRig, now time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	r.seedSubs(t,
-		feedsources.Subscription{ID: "jira/wave", Kind: domain.FeedKindJira, Name: "wave", Account: "default", Enabled: true},
+		feedsources.Subscription{ID: "jira/wave", Kind: domain.FeedKindJira, Name: "wave", Account: "default", Enabled: true, Scope: feedsources.Scope{Projects: []string{"WAVE"}}},
 		feedsources.Subscription{ID: "github/notifications", Kind: domain.FeedKindGitHub, Name: "notifications", Account: "github.com", Enabled: true},
 	)
 	evs := r.add(t,
@@ -164,7 +164,7 @@ func TestPushQuietServer(t *testing.T) {
 	r := newBrowseRig(t)
 	ctx := context.Background()
 	now := time.Now()
-	r.seedSubs(t, feedsources.Subscription{ID: "jira/wave", Kind: domain.FeedKindJira, Name: "wave", Account: "default", Enabled: true})
+	r.seedSubs(t, feedsources.Subscription{ID: "jira/wave", Kind: domain.FeedKindJira, Name: "wave", Account: "default", Enabled: true, Scope: feedsources.Scope{Projects: []string{"WAVE"}}})
 	r.srv.EnableTodos(todo.NewFiles(t.TempDir()), r.repo)
 	for i := range 10 {
 		n := int64(2000 + i)
