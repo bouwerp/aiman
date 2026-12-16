@@ -27,7 +27,13 @@ func ensureFeedTables(db *sql.DB) error {
 			summary TEXT NOT NULL DEFAULT '',
 			error TEXT NOT NULL DEFAULT '',
 			started_at INTEGER NOT NULL,
-			ended_at INTEGER NOT NULL DEFAULT 0
+			ended_at INTEGER NOT NULL DEFAULT 0,
+			calls INTEGER NOT NULL DEFAULT 0,
+			tokens_in INTEGER NOT NULL DEFAULT 0,
+			tokens_out INTEGER NOT NULL DEFAULT 0,
+			tokens_cache INTEGER NOT NULL DEFAULT 0,
+			cost_usd REAL NOT NULL DEFAULT 0,
+			duration_ms INTEGER NOT NULL DEFAULT 0
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_feed_batches_state ON feed_batches(state);`,
 		// The action cards and thread holds were removed; older databases drop
@@ -50,6 +56,39 @@ func ensureFeedTables(db *sql.DB) error {
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
+			return err
+		}
+	}
+	return addFeedCostColumns(db)
+}
+
+// addFeedCostColumns adds the cost columns to a feed_batches table made
+// before they existed.
+func addFeedCostColumns(db *sql.DB) error {
+	have := map[string]bool{}
+	rows, err := db.Query(`PRAGMA table_info(feed_batches)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, c := range [][2]string{{"calls", "INTEGER"}, {"tokens_in", "INTEGER"}, {"tokens_out", "INTEGER"},
+		{"tokens_cache", "INTEGER"}, {"cost_usd", "REAL"}, {"duration_ms", "INTEGER"}} {
+		if have[c[0]] {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE feed_batches ADD COLUMN ` + c[0] + ` ` + c[1] + ` NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}
@@ -129,15 +168,17 @@ func (r *Repository) FeedHighWater(ctx context.Context) (int64, error) {
 
 // UpdateFeedBatch rewrites a batch's mutable fields.
 func (r *Repository) UpdateFeedBatch(ctx context.Context, b domain.FeedBatch) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE feed_batches SET state=?, attempts=?, agent=?, model=?, summary=?, error=?, started_at=?, ended_at=? WHERE id=?`,
-		string(b.State), b.Attempts, b.Agent, b.Model, b.Summary, b.Error, feedMS(b.StartedAt), feedMS(b.EndedAt), b.ID)
+	_, err := r.db.ExecContext(ctx, `UPDATE feed_batches SET state=?, attempts=?, agent=?, model=?, summary=?, error=?, started_at=?, ended_at=?,
+		calls=?, tokens_in=?, tokens_out=?, tokens_cache=?, cost_usd=?, duration_ms=? WHERE id=?`,
+		string(b.State), b.Attempts, b.Agent, b.Model, b.Summary, b.Error, feedMS(b.StartedAt), feedMS(b.EndedAt),
+		b.Calls, b.TokensIn, b.TokensOut, b.TokensCache, b.CostUSD, b.DurationMS, b.ID)
 	if err == nil {
 		r.changed(ChangeOther)
 	}
 	return err
 }
 
-const feedBatchCols = `id, event_ids, up_to_event_id, state, attempts, agent, model, summary, error, started_at, ended_at`
+const feedBatchCols = `id, event_ids, up_to_event_id, state, attempts, agent, model, summary, error, started_at, ended_at, calls, tokens_in, tokens_out, tokens_cache, cost_usd, duration_ms`
 
 type feedScanner interface{ Scan(dest ...any) error }
 
@@ -145,7 +186,7 @@ func scanFeedBatch(s feedScanner) (domain.FeedBatch, error) {
 	var b domain.FeedBatch
 	var ids, state string
 	var started, ended int64
-	if err := s.Scan(&b.ID, &ids, &b.UpToEventID, &state, &b.Attempts, &b.Agent, &b.Model, &b.Summary, &b.Error, &started, &ended); err != nil {
+	if err := s.Scan(&b.ID, &ids, &b.UpToEventID, &state, &b.Attempts, &b.Agent, &b.Model, &b.Summary, &b.Error, &started, &ended, &b.Calls, &b.TokensIn, &b.TokensOut, &b.TokensCache, &b.CostUSD, &b.DurationMS); err != nil {
 		return b, err
 	}
 	if err := json.Unmarshal([]byte(ids), &b.EventIDs); err != nil {
@@ -266,7 +307,8 @@ type FeedBatchPage struct {
 // FeedBatchesPage lists batches newest first, those with an id below before
 // when it is positive.
 func (r *Repository) FeedBatchesPage(ctx context.Context, limit int, before int64) ([]FeedBatchPage, error) {
-	q := `SELECT b.id, b.event_ids, b.up_to_event_id, b.state, b.attempts, b.agent, b.model, b.summary, b.error, b.started_at, b.ended_at
+	q := `SELECT b.id, b.event_ids, b.up_to_event_id, b.state, b.attempts, b.agent, b.model, b.summary, b.error, b.started_at, b.ended_at,
+		b.calls, b.tokens_in, b.tokens_out, b.tokens_cache, b.cost_usd, b.duration_ms
 		FROM feed_batches b`
 	var args []any
 	if before > 0 {
@@ -286,7 +328,8 @@ func (r *Repository) FeedBatchesPage(ctx context.Context, limit int, before int6
 		var ids, state string
 		var started, ended int64
 		b := &p.FeedBatch
-		if err := rows.Scan(&b.ID, &ids, &b.UpToEventID, &state, &b.Attempts, &b.Agent, &b.Model, &b.Summary, &b.Error, &started, &ended); err != nil {
+		if err := rows.Scan(&b.ID, &ids, &b.UpToEventID, &state, &b.Attempts, &b.Agent, &b.Model, &b.Summary, &b.Error, &started, &ended,
+			&b.Calls, &b.TokensIn, &b.TokensOut, &b.TokensCache, &b.CostUSD, &b.DurationMS); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(ids), &b.EventIDs); err != nil {

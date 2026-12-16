@@ -32,6 +32,8 @@ func NewJobRunner(o agentjob.Options) func(ctx context.Context, j agentjob.Job) 
 type runResult struct {
 	Reply        Reply
 	Agent, Model string
+	// Usage sums every run of the batch, also when the batch fails.
+	Usage JobUsage
 }
 
 // runBatch writes the batch directory and runs the agent on it. A reply that
@@ -51,8 +53,10 @@ func (m *Manager) runBatch(ctx context.Context, in BatchInput) (runResult, error
 		Dir:     dir,
 		Brief:   jobBrief,
 		Timeout: m.o.RunTimeout,
+		Output:  agentjob.OutputJSON,
 	}
 	var parseErr error
+	var spent JobUsage
 	for range 2 {
 		if parseErr != nil {
 			job.Brief = jobBrief + "\nYour last reply could not be read: " + parseErr.Error() +
@@ -60,9 +64,18 @@ func (m *Manager) runBatch(ctx context.Context, in BatchInput) (runResult, error
 		}
 		res, err := m.o.RunJob(ctx, job)
 		if err != nil {
-			return runResult{}, err
+			return runResult{Usage: spent}, err
 		}
-		r, err := ParseReply(res.Stdout)
+		text, u, err := ParseJobOutput(res.Agent, res.Model, res.Stdout, m.o.Prices)
+		if res.Agent == "" {
+			text, u, err = ParseJobOutput(job.Agent, jobModel(res, job), res.Stdout, m.o.Prices)
+		}
+		u.Duration = res.Duration
+		spent = spent.Add(u)
+		var r Reply
+		if err == nil {
+			r, err = ParseReply(text)
+		}
 		if err == nil {
 			agent, model := res.Agent, res.Model
 			if agent == "" {
@@ -71,11 +84,11 @@ func (m *Manager) runBatch(ctx context.Context, in BatchInput) (runResult, error
 			if model == "" {
 				model = job.Model
 			}
-			return runResult{Reply: r, Agent: agent, Model: model}, nil
+			return runResult{Reply: r, Agent: agent, Model: model, Usage: spent}, nil
 		}
 		parseErr = err
 	}
-	return runResult{}, fmt.Errorf("unreadable reply: %w", parseErr)
+	return runResult{Usage: spent}, fmt.Errorf("unreadable reply: %w", parseErr)
 }
 
 func newNonce() string {
@@ -84,4 +97,11 @@ func newNonce() string {
 		return strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	return hex.EncodeToString(b)
+}
+
+func jobModel(res agentjob.JobResult, job agentjob.Job) string {
+	if res.Model != "" {
+		return res.Model
+	}
+	return job.Model
 }
