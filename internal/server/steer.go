@@ -21,6 +21,9 @@ type SteerNote struct {
 	// From is the sending session of a peer note; empty otherwise.
 	From string `json:"from,omitempty"`
 	Text string `json:"text"`
+	// Quiet marks a free-text note that need not wake an idle agent. Only the
+	// caller sets it; EnqueuePeer ignores it.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // Peer note limits: the payload size, and the undelivered peer notes a target
@@ -80,6 +83,9 @@ type steerTarget interface {
 	// which the gate compares agent reports against.
 	deliverSteer(ctx context.Context, id, text string) (time.Time, error)
 	todoList(id string) (domain.TodoList, error)
+	// hasClaimPath reports whether the session's agent takes queued notes
+	// itself at its next prompt, so a quiet note need not be typed.
+	hasClaimPath(id string) bool
 }
 
 // steerOpTimeout bounds each store or target call so a hung session or
@@ -107,7 +113,10 @@ type steerSession struct {
 	opAuthors  []domain.TodoAuthor
 	texts      []string
 	textAuthor domain.TodoAuthor
-	timer      *time.Timer
+	// quietTexts is the quiet free texts of the window, kept apart from texts.
+	quietTexts  []string
+	quietAuthor domain.TodoAuthor
+	timer       *time.Timer
 	// flushMu keeps a session's flushes in order without holding steerer.mu
 	// across store and target calls.
 	flushMu sync.Mutex
@@ -200,6 +209,14 @@ func (s *steerer) Enqueue(n SteerNote) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.sessionLocked(n.SessionID)
+	if n.Quiet {
+		if len(st.quietTexts) == 0 {
+			st.quietAuthor = n.Author
+		}
+		st.quietTexts = append(st.quietTexts, n.Text)
+		s.armLocked(n.SessionID, st)
+		return
+	}
 	if len(st.texts) == 0 {
 		st.textAuthor = n.Author
 	}
@@ -302,8 +319,7 @@ func (s *steerer) armLocked(id string, st *steerSession) {
 	st.timer = time.AfterFunc(s.window, func() { s.flush(id, st) })
 }
 
-// flush turns the buffered window into at most two persisted notes: one for
-// the to-do ops and one for the joined free texts.
+// flush turns the buffered window into at most three persisted notes.
 func (s *steerer) flush(id string, st *steerSession) {
 	st.flushMu.Lock()
 	defer st.flushMu.Unlock()
@@ -315,18 +331,24 @@ func (s *steerer) flush(id string, st *steerSession) {
 	}
 	ops, authors := st.ops, st.opAuthors
 	texts, textAuthor := st.texts, st.textAuthor
+	quietTexts, quietAuthor := st.quietTexts, st.quietAuthor
 	st.ops, st.opAuthors, st.texts, st.textAuthor, st.timer = nil, nil, nil, "", nil
+	st.quietTexts, st.quietAuthor = nil, ""
 	s.mu.Unlock()
 
 	now := s.now()
 	var recs []domain.SteerRecord
 	var errs []error
+	if len(quietTexts) > 0 {
+		recs = append(recs, domain.SteerRecord{SessionID: id, Author: quietAuthor, Text: strings.Join(quietTexts, "\n\n"), CreatedAt: now, Quiet: true})
+	}
 	if len(ops) > 0 {
 		list, err := s.target.todoList(id)
 		if err != nil {
 			errs = append(errs, err)
 		}
-		recs = append(recs, domain.SteerRecord{SessionID: id, Author: authors[0], Text: todo.FormatSteerNote(authors, ops, list), CreatedAt: now})
+		quiet := !(todo.Change{Ops: ops}).Wakes()
+		recs = append(recs, domain.SteerRecord{SessionID: id, Author: authors[0], Text: todo.FormatSteerNote(authors, ops, list), CreatedAt: now, Quiet: quiet})
 	}
 	if len(texts) > 0 {
 		recs = append(recs, domain.SteerRecord{SessionID: id, Author: textAuthor, Text: strings.Join(texts, "\n\n"), CreatedAt: now})
@@ -525,6 +547,11 @@ func (s *steerer) deliver(ctx context.Context, id string) {
 		s.mu.Unlock()
 		return
 	}
+	free = typedCandidates(free, s.target.hasClaimPath(id))
+	if len(free) == 0 {
+		s.mu.Unlock()
+		return
+	}
 	batch := nextBatch(free)
 	lastDelivered := st.lastDelivered
 	s.mu.Unlock()
@@ -581,6 +608,24 @@ func (s *steerer) deliver(ctx context.Context, id string) {
 		return
 	}
 	s.finishDelivery(ctx, id, batch, at)
+}
+
+// typedCandidates drops the notes that must not be typed now. With a claim
+// path, quiet notes wait for the agent's next prompt unless a wake or peer
+// note is typed: a quiet note ahead of a wake batch goes along, and a peer
+// note is typed alone with the quiet notes left queued.
+func typedCandidates(free []queuedNote, claimPath bool) []queuedNote {
+	if !claimPath {
+		return free
+	}
+	i := slices.IndexFunc(free, func(q queuedNote) bool { return !q.rec.Quiet })
+	switch {
+	case i < 0:
+		return nil
+	case free[i].rec.Author == domain.AuthorPeer:
+		return free[i:]
+	}
+	return free
 }
 
 // nextBatch is the prefix of pending typed in one submit: a peer note alone,

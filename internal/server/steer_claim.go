@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/infra/agent"
 )
 
 // steerLeaseTTL is how long a claimed batch stays invisible to other claims
@@ -467,7 +468,29 @@ func (s *Server) SetSteerDir(root string) { s.steerDir = root }
 
 // SetSteerHooks turns steer.claim on or off, from sessions.steer_hooks. It is
 // on until called.
-func (s *Server) SetSteerHooks(on bool) { s.steerHooksOff.Store(!on) }
+func (s *Server) SetSteerHooks(on bool) {
+	s.steerHooksOff.Store(!on)
+	if !on && s.steer != nil {
+		// Quiet notes held for a claim path must now be typed.
+		s.steer.Kick("")
+	}
+}
+
+// steerPromptClaimVendors are the agents whose prompt hook claims queued
+// notes. P2 owns agenthook.steerPromptVendors; keep the two in step.
+var steerPromptClaimVendors = map[string]bool{"claude": true}
+
+// hasClaimPath reports whether the session's agent claims notes at its next
+// prompt: steer hooks are on and the agent is in the prompt-claim set.
+func (s *Server) hasClaimPath(id string) bool {
+	if s.steerHooksOff.Load() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sess, ok := s.steerSession(ctx, id)
+	return ok && steerPromptClaimVendors[agent.BaseOf(sess.AgentName)]
+}
 
 // recordSteerHookDelivery writes the ledger row of an acked claim: ids, via,
 // event and bytes, never the text.

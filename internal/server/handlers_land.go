@@ -274,7 +274,27 @@ func (s *Server) recordLanded(ctx context.Context, child, parent domain.Session,
 	s.AppendLedger(ctx, child.ID, domain.EventChildLanded, payload)
 	s.AppendLedger(ctx, parent.ID, domain.EventChildLanded, payload)
 	s.Steerer().Enqueue(SteerNote{SessionID: parent.ID, Author: domain.AuthorAiman,
-		Text: fmt.Sprintf("[aiman] child %s landed on %s at %s. Run git pull --ff-only.", sessionLabel(child), target, shortSHA(sha))})
+		Text:  fmt.Sprintf("[aiman] child %s landed on %s at %s. Run git pull --ff-only.", sessionLabel(child), target, shortSHA(sha)),
+		Quiet: s.siblingWorking(ctx, child, parent)})
+}
+
+// siblingWorking reports whether another visible child of parent has the
+// stored child-care verdict working, so the landed note need not wake it.
+func (s *Server) siblingWorking(ctx context.Context, child, parent domain.Session) bool {
+	list, err := s.repo.List(ctx)
+	if err != nil {
+		return false
+	}
+	verdicts := s.childVerdicts()
+	for _, o := range list {
+		if o.ParentID != parent.ID || o.ID == child.ID || o.Role.Hidden() {
+			continue
+		}
+		if v, ok := verdicts[o.ID]; ok && v.Verdict == coordinator.VerdictWorking {
+			return true
+		}
+	}
+	return false
 }
 
 // LandedLocal reports whether the child's latest child.landed merge is on

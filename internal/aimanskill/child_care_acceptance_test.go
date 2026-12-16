@@ -18,7 +18,9 @@ func TestChildCareSkillText(t *testing.T) {
 		{"on an [aiman] children: note", `\[aiman\] children:`},
 		{"before it reports a piece done", `(?is)aiman session children[^.]*before[^.]*(done|report)`},
 		{"aiman ends only a landed child or an orphan helper", `(?is)(landed|tracker)[^.]*(orphan|parent is gone)`},
-		{"a guessed finish is the operator's X", `(?is)finished\?[^.]*\bX\b`},
+		{"a guessed finish is cleared by the coordinator or the operator's X", `(?is)finished\?[^.]*\bX\b`},
+		{"the coordinator terminates a finished? child whose work is merged", `(?is)finished\?[^.]*merged[^.]*aiman session terminate`},
+		{"the coordinator ends no task with a child still running", `(?is)terminate every child you started[^.]*merged or abandoned`},
 	}
 	for _, c := range checks {
 		if !regexp.MustCompile(c.re).MatchString(Text) {
