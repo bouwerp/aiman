@@ -28,7 +28,13 @@ type Pusher struct {
 	Send   func(ctx context.Context, sessionID, text string) error
 	// Record runs after a successful Send with the ids the note shows; nil skips it.
 	Record func(ctx context.Context, sessionID string, ids []int64) error
-	Now    func() time.Time
+	// Deliver, when set, sends the note in place of Send and returns its
+	// steering note id.
+	Deliver func(ctx context.Context, sessionID, text string) (int64, error)
+	// RecordPush, when set, runs in place of Record with the note id and the
+	// note's shown events.
+	RecordPush func(ctx context.Context, sessionID string, p Pushed) error
+	Now        func() time.Time
 
 	mu      sync.Mutex
 	loaded  bool
@@ -131,18 +137,17 @@ func (p *Pusher) Step(ctx context.Context, hits []Hit) (int, error) {
 		if last, err := time.Parse(time.RFC3339, p.state.LastSent[s]); err == nil && t.Sub(last) < p.MinGap {
 			continue
 		}
-		text, ids := render(pend)
-		if err := p.Send(ctx, s, text); err != nil {
+		text, shown := render(pend)
+		note, err := p.send(ctx, s, text)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("push to %s: %w", s, err))
 			continue
 		}
 		sent++
 		delete(p.pending, s)
 		p.state.LastSent[s] = t.UTC().Format(time.RFC3339)
-		if p.Record != nil {
-			if err := p.Record(ctx, s, ids); err != nil {
-				errs = append(errs, fmt.Errorf("record push to %s: %w", s, err))
-			}
+		if err := p.record(ctx, s, note, shown); err != nil {
+			errs = append(errs, fmt.Errorf("record push to %s: %w", s, err))
 		}
 	}
 	if sent > 0 {
@@ -153,13 +158,37 @@ func (p *Pusher) Step(ctx context.Context, hits []Hit) (int, error) {
 	return sent, errors.Join(errs...)
 }
 
+// send delivers a note through Deliver when set, else Send.
+func (p *Pusher) send(ctx context.Context, sessionID, text string) (int64, error) {
+	if p.Deliver != nil {
+		return p.Deliver(ctx, sessionID, text)
+	}
+	return 0, p.Send(ctx, sessionID, text)
+}
+
+// record runs RecordPush when set, else Record.
+func (p *Pusher) record(ctx context.Context, sessionID string, note int64, shown []Hit) error {
+	if p.RecordPush != nil {
+		return p.RecordPush(ctx, sessionID, pushedOf(note, shown))
+	}
+	if p.Record == nil {
+		return nil
+	}
+	ids := make([]int64, len(shown))
+	for i, h := range shown {
+		ids[i] = h.Event.ID
+	}
+	return p.Record(ctx, sessionID, ids)
+}
+
 // Note renders one note from a session's pending hits.
 func Note(hits []Hit) string {
 	text, _ := render(hits)
 	return text
 }
 
-func render(hits []Hit) (string, []int64) {
+// render returns the note text and the hits it shows, newest first.
+func render(hits []Hit) (string, []Hit) {
 	sorted := slices.Clone(hits)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Event.ID > sorted[j].Event.ID })
 	shown := sorted
@@ -167,18 +196,16 @@ func render(hits []Hit) (string, []int64) {
 		shown = shown[:maxLines]
 	}
 	lines := make([]string, len(shown))
-	ids := make([]int64, len(shown))
 	strs := make([]string, len(shown))
 	for i, h := range shown {
 		lines[i] = cleanTitle(h.Event.Title)
-		ids[i] = h.Event.ID
 		strs[i] = strconv.FormatInt(h.Event.ID, 10)
 	}
 	body := strings.Join(lines, "; ")
 	if more := len(sorted) - len(shown); more > 0 {
 		body += fmt.Sprintf("; and %d more", more)
 	}
-	return "[aiman] feed: " + body + ". Details: aiman feed show " + strings.Join(strs, ", ") + ".", ids
+	return "[aiman] feed: " + body + ". Details: aiman feed show " + strings.Join(strs, ", ") + ".", shown
 }
 
 // cleanTitle drops control and format characters, collapses white space and

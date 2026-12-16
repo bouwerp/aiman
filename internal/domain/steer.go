@@ -2,6 +2,10 @@ package domain
 
 import "time"
 
+// SteerKindFeed marks a feed push note: typed alone at a prompt, never leased
+// by a hook claim and never joined with other text.
+const SteerKindFeed = "feed"
+
 // SteerRecord is a queued steering note for a session: a change to the
 // agent's to-do list or a free-text prompt, kept until it is delivered.
 type SteerRecord struct {
@@ -16,4 +20,6 @@ type SteerRecord struct {
 	DeliveredAt time.Time
 	// Quiet marks a to-do note that need not wake an idle agent.
 	Quiet bool
+	// Kind is SteerKindFeed for a feed push note, empty for every other note.
+	Kind string `json:"kind,omitempty"`
 }

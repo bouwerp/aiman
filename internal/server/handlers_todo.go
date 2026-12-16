@@ -52,6 +52,7 @@ func (noopSteerer) Enqueue(SteerNote)                    {}
 func (noopSteerer) Status(string) SteerStatus            { return SteerStatus{} }
 func (noopSteerer) Delivered(int64) (time.Time, bool)    { return time.Time{}, false }
 func (noopSteerer) EnqueuePeer(SteerNote) (int64, error) { return 0, errSteeringDisabled }
+func (noopSteerer) EnqueueFeed(SteerNote) (int64, error) { return 0, errSteeringDisabled }
 
 // Steerer is the steering queue for in-process callers. It is a no-op until
 // EnableTodos runs.
