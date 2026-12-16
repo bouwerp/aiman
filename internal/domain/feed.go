@@ -182,6 +182,13 @@ type FeedBatch struct {
 	Error       string         `json:"error,omitempty"`
 	StartedAt   time.Time      `json:"started_at"`
 	EndedAt     time.Time      `json:"ended_at,omitempty"`
+	// What the batch's agent calls spent, retries included.
+	Calls       int     `json:"calls,omitempty"`
+	TokensIn    int64   `json:"tokens_in,omitempty"`
+	TokensOut   int64   `json:"tokens_out,omitempty"`
+	TokensCache int64   `json:"tokens_cache,omitempty"`
+	CostUSD     float64 `json:"cost_usd,omitempty"`
+	DurationMS  int64   `json:"duration_ms,omitempty"`
 }
 
 // FeedThreadKeySlack is the thread key of a Slack message: its thread's

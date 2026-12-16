@@ -10,6 +10,7 @@ import (
 
 	"github.com/bouwerp/aiman/internal/agentjob"
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/usage"
 )
 
 // EventReader is feed.db as serve reads it.
@@ -61,6 +62,8 @@ type ManagerOptions struct {
 	Exact func() []string
 	// OnBatch reports a batch change (hub event).
 	OnBatch func(domain.FeedBatch)
+	// Prices prices Codex runs; nil is usage.DefaultPrices().
+	Prices usage.PriceTable
 	// OnInsights reports that a batch stored n > 0 insights (hub event).
 	OnInsights func(batch int64, n int)
 	Log        func(format string, args ...any)
@@ -264,6 +267,7 @@ func (m *Manager) process(ctx context.Context, b domain.FeedBatch, raw []domain.
 	if err == nil {
 		var res runResult
 		res, err = m.runBatch(ctx, in)
+		b = addBatchUsage(b, res.Usage)
 		if err == nil {
 			b.Agent, b.Model = res.Agent, res.Model
 			if n := m.storeInsights(context.WithoutCancel(ctx), b, res.Reply, raw, knownGroups(in.Context)); n > 0 && m.o.OnInsights != nil {
@@ -348,4 +352,15 @@ func (m *Manager) batchChanged(b domain.FeedBatch) {
 	if m.o.OnBatch != nil {
 		m.o.OnBatch(b)
 	}
+}
+
+// addBatchUsage adds what a run spent to the batch's cost fields.
+func addBatchUsage(b domain.FeedBatch, u JobUsage) domain.FeedBatch {
+	b.Calls += u.Calls
+	b.TokensIn += u.TokensIn
+	b.TokensOut += u.TokensOut
+	b.TokensCache += u.TokensCache
+	b.CostUSD += u.CostUSD
+	b.DurationMS += u.Duration.Milliseconds()
+	return b
 }

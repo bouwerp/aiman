@@ -19,7 +19,7 @@ type agentSpec struct {
 	// mount answers the host path to mount read-only, its container path,
 	// and the binary to run inside.
 	mount func(bin string) (host, container, exe string)
-	args  func(exe, model, effort, workdir string, cred Credential) []string
+	args  func(exe, model, effort, workdir, output string, cred Credential) []string
 	env   []string
 }
 
@@ -32,10 +32,10 @@ var agents = map[string]agentSpec{
 		mount: func(bin string) (string, string, string) {
 			return bin, agentDir + "/claude", agentDir + "/claude"
 		},
-		args: func(exe, model, effort, _ string, cred Credential) []string {
+		args: func(exe, model, effort, _, output string, cred Credential) []string {
 			// Read, Grep and Glob are the only tools; dontAsk denies anything
 			// that would prompt; no MCP servers, no session files.
-			a := []string{exe, "-p", "--output-format", "text", "--tools", "Read,Grep,Glob",
+			a := []string{exe, "-p", "--output-format", claudeFormat(output), "--tools", "Read,Grep,Glob",
 				"--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"}
 			if cred.Mode == CredentialAPIKey {
 				a = append(a, "--bare")
@@ -66,7 +66,7 @@ var agents = map[string]agentSpec{
 			}
 			return bin, agentDir + "/codex", agentDir + "/codex"
 		},
-		args: func(exe, model, effort, workdir string, _ Credential) []string {
+		args: func(exe, model, effort, workdir, output string, _ Credential) []string {
 			// Codex's own sandbox needs user namespaces the container does not
 			// grant; the container is the sandbox (read-only root and mounts,
 			// tmpfs home, egress only to the provider).
@@ -78,9 +78,32 @@ var agents = map[string]agentSpec{
 			if effort != "" {
 				a = append(a, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 			}
+			if output == OutputJSON {
+				a = append(a, "--json")
+			}
 			return append(a, "-")
 		},
 	},
+}
+
+// Output formats of a job's stdout.
+const (
+	OutputText = ""     // the agent's plain reply (image review)
+	OutputJSON = "json" // the agent's JSON envelope (feed)
+)
+
+func claudeFormat(output string) string {
+	if output == OutputJSON {
+		return "json"
+	}
+	return "text"
+}
+
+func checkOutput(output string) error {
+	if output != OutputText && output != OutputJSON {
+		return fmt.Errorf("unknown job output format %q", output)
+	}
+	return nil
 }
 
 // Agents lists the agents the container can run, sorted.
@@ -110,12 +133,20 @@ func specFor(agent string) (agentSpec, error) {
 // Entrypoint is agent's headless argv for a job (binary at its default
 // container path, working in /job) and the proxy allowlist for cred.
 func Entrypoint(agent, model string, cred Credential) ([]string, []string, error) {
+	return EntrypointOutput(agent, model, cred, OutputText)
+}
+
+// EntrypointOutput is Entrypoint with an output format.
+func EntrypointOutput(agent, model string, cred Credential, output string) ([]string, []string, error) {
 	spec, err := specFor(agent)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkOutput(output); err != nil {
+		return nil, nil, err
+	}
 	_, _, exe := spec.mount(agent)
-	return spec.args(exe, model, "", JobDir, cred), spec.hosts(cred.Mode), nil
+	return spec.args(exe, model, "", JobDir, output, cred), spec.hosts(cred.Mode), nil
 }
 
 // Egress is the proxy allowlist of agent with cred: its provider's API
@@ -134,6 +165,8 @@ type Launch struct {
 	// Bin is the agent's binary on the host (symlinks resolved).
 	Bin  string
 	Cred Credential
+	// Output is the stdout format; OutputText is the zero value.
+	Output string
 }
 
 // Prepare fills c for l: the agent binary's read-only mount, the
@@ -143,6 +176,9 @@ type Launch struct {
 func Prepare(work string, c *Container, l Launch) error {
 	spec, err := specFor(l.Agent)
 	if err != nil {
+		return err
+	}
+	if err := checkOutput(l.Output); err != nil {
 		return err
 	}
 	host, inside, exe := spec.mount(l.Bin)
@@ -181,7 +217,7 @@ if [ -f ` + credIn + ` ]; then
   chmod 600 "$AIMAN_CRED_TARGET"
 fi
 exec "$@"`
-	c.Entrypoint = append([]string{"/bin/sh", "-c", script, "sh"}, spec.args(exe, l.Model, l.Effort, c.Workdir, l.Cred)...)
+	c.Entrypoint = append([]string{"/bin/sh", "-c", script, "sh"}, spec.args(exe, l.Model, l.Effort, c.Workdir, l.Output, l.Cred)...)
 	return nil
 }
 

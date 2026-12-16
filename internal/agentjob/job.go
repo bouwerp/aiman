@@ -26,6 +26,8 @@ type Job struct {
 	Brief string
 	// Timeout bounds the agent run; zero is DefaultTimeout.
 	Timeout time.Duration
+	// Output is the stdout format: OutputText (default) or OutputJSON.
+	Output string
 }
 
 // JobResult is the agent's stdout and what ran.
@@ -126,7 +128,7 @@ func Run(ctx context.Context, o Options, j Job) (JobResult, error) {
 		Workdir: JobDir, Stdin: j.Brief, Timeout: timeout, Label: o.Label, What: o.What,
 		Mounts: []Mount{{Host: dir, Container: JobDir, ReadOnly: true}},
 	}
-	if err := Prepare(work, &c, Launch{Agent: j.Agent, Model: j.Model, Bin: bin, Cred: cred}); err != nil {
+	if err := Prepare(work, &c, Launch{Agent: j.Agent, Model: j.Model, Bin: bin, Cred: cred, Output: j.Output}); err != nil {
 		return res, fmt.Errorf("agent job: %w", err)
 	}
 	start := now()
