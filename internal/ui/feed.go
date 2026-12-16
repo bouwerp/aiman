@@ -42,6 +42,7 @@ type feedStatus struct {
 	LastBatch    *domain.FeedBatch `json:"last_batch,omitempty"`
 	BatchesToday int               `json:"batches_today"`
 	Settings     json.RawMessage   `json:"settings,omitempty"`
+	Stats7d      feedStats         `json:"stats_7d"`
 }
 
 // feedHostState is what the TUI knows of one host's feed.

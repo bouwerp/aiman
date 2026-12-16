@@ -19,6 +19,7 @@ const feedUsage = `Usage: aiman feed status [--json]
        aiman feed search [<text>] [--kind K]… [--sub ID]… [--account A]… [--entity kind:value] [--since T] [--until T] [--before ID] [--limit N] [--json]
        aiman feed show <id> [--offset N] [--json]
        aiman feed insights [--topic T] [--kind topic|daily] [--group G] [--day YYYY-MM-DD] [--versions] [--q Q] [--limit N] [--json]
+       aiman feed stats [--days N] [--json]
        aiman feed intel --session ID
        aiman feed sources [--json]
        aiman feed source add <kind|aws> <name> --account A [--regions r,…] [--projects P,…] [--jql Q] [--repos r,…]
@@ -203,6 +204,8 @@ func feedReadCall(sub string, flags feedFlags, rest []string) (feedCall, error) 
 			return feedCall{}, fmt.Errorf("intel needs --session")
 		}
 		return feedCall{method: "feed.intel", params: map[string]any{"session": flags.one("session")}, print: printFeedIntel}, nil
+	case "stats":
+		return feedStatsCall(flags, rest)
 	case "sources":
 		return feedCall{method: "feed.sources", params: map[string]any{}, print: printFeedSources}, feedNoArgs(rest)
 	default:
