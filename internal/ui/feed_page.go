@@ -45,9 +45,38 @@ type feedSourceView struct {
 	State       string     `json:"state"`
 	Detail      string     `json:"detail"`
 	Events7d    int        `json:"events_7d"`
+	Stats7d     feedStats  `json:"stats_7d"`
 	Health      struct {
 		Error string `json:"error"`
 	} `json:"health"`
+}
+
+// feedStats is serve's FeedStats: cost and acted-on figures of a period.
+type feedStats struct {
+	CostUSD      float64  `json:"cost_usd"`
+	CostUnpriced int      `json:"cost_unpriced_batches"`
+	Opened       int      `json:"opened"`
+	Referenced   int      `json:"referenced"`
+	Ignored      int      `json:"ignored"`
+	IntelReads   int      `json:"intel_reads"`
+	Quiet        []string `json:"quiet"`
+}
+
+// costText is the cost with two decimals; "-" when only unpriced batches ran.
+func (st feedStats) costText() string {
+	if st.CostUSD == 0 && st.CostUnpriced > 0 {
+		return "-"
+	}
+	return fmt.Sprintf("$%.2f", st.CostUSD)
+}
+
+// actedText is opened/rated, "-" when nothing is rated.
+func (st feedStats) actedText() string {
+	rated := st.Opened + st.Referenced + st.Ignored
+	if rated == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d/%d", st.Opened, rated)
 }
 
 // feedAccountView is one feed.sources account.
@@ -524,7 +553,9 @@ func (m *Model) feedStatusLine(host string) string {
 		parts = append(parts, line)
 	}
 	parts = append(parts, fmt.Sprintf("%d batches today", s.BatchesToday), fmt.Sprintf("%d pending events", s.Pending))
-	return dim.Render(strings.Join(parts, " · "))
+	line := dim.Render(strings.Join(parts, " · "))
+	st7 := s.Stats7d
+	return line + "\n  " + dim.Render(fmt.Sprintf("7d: %s · %s acted · %d intel reads", st7.costText(), st7.actedText(), st7.IntelReads))
 }
 
 // feedPageLines draws the tab. Titles, snippets and insight text are
@@ -590,7 +621,11 @@ func feedSourceLine(s feedSourceView) string {
 	if s.Health.Error != "" {
 		state += " · " + feedPlain(s.Health.Error)
 	}
-	return fmt.Sprintf("%-26s %-12s %-3s every %-4s %4d/7d  %s", s.ID, s.Account, onOffText(s.Enabled), s.Interval, s.Events7d, state)
+	if len(s.Stats7d.Quiet) > 0 {
+		state += " · quiet: " + strings.Join(s.Stats7d.Quiet, ", ")
+	}
+	return fmt.Sprintf("%-26s %-12s %-3s every %-4s %4d/7d %7s/7d acted %-5s  %s", s.ID, s.Account, onOffText(s.Enabled), s.Interval, s.Events7d,
+		s.Stats7d.costText(), s.Stats7d.actedText(), state)
 }
 
 // feedDetailLines draws one event: its fields, insights, the start of its

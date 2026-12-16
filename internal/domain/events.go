@@ -192,6 +192,9 @@ const (
 	// outcome and evidence (a tool name, process, pane or a fact the note
 	// carried), never transcript text.
 	EventFeedPushOutcome EventKind = "feed.push_outcome"
+	// EventFeedPushQuiet records a push rule going quiet on FeedLedger: sub,
+	// rule and the rated pushes counted.
+	EventFeedPushQuiet EventKind = "feed.push_quiet"
 	// EventFeedIntelRead records the agent's first read of one version of
 	// .aiman_intel.md: file, version (the mtime) and tool.
 	EventFeedIntelRead EventKind = "feed.intel_read"

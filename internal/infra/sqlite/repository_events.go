@@ -256,3 +256,14 @@ func (r *Repository) ScanEventsAfterRowID(ctx context.Context, afterRowID int64,
 	}
 	return rows, scanned, nil
 }
+
+// CountSessionEventsByKind counts the ledger rows of one kind written at or
+// after since, over every session.
+func (r *Repository) CountSessionEventsByKind(ctx context.Context, kind domain.EventKind, since time.Time) (int, error) {
+	var n int
+	err := r.rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_events WHERE kind = ? AND at >= ?`, string(kind), since.UTC()).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("counting session events: %w", err)
+	}
+	return n, nil
+}

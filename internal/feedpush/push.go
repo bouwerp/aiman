@@ -34,7 +34,11 @@ type Pusher struct {
 	// RecordPush, when set, runs in place of Record with the note id and the
 	// note's shown events.
 	RecordPush func(ctx context.Context, sessionID string, p Pushed) error
-	Now        func() time.Time
+	// Outcomes lists decided pushes since a time; nil turns auto-quiet off.
+	Outcomes func(ctx context.Context, since time.Time) ([]RuleOutcome, error)
+	// OnQuiet runs once when a rule goes quiet, with the rated pushes counted.
+	OnQuiet func(ctx context.Context, sub, rule string, rated int)
+	Now     func() time.Time
 
 	mu      sync.Mutex
 	loaded  bool
@@ -45,6 +49,12 @@ type Pusher struct {
 type pushState struct {
 	HighWater int64             `json:"high_water"`
 	LastSent  map[string]string `json:"last_sent"`
+	// Quiet maps "sub|rule" to when the rule went quiet; Reset maps it to
+	// the time from which its pushes count again; ResetSubs does so for a
+	// whole subscription (Unquiet).
+	Quiet     map[string]string `json:"quiet,omitempty"`
+	Reset     map[string]string `json:"reset,omitempty"`
+	ResetSubs map[string]string `json:"reset_subs,omitempty"`
 }
 
 func (p *Pusher) load() {
@@ -53,6 +63,9 @@ func (p *Pusher) load() {
 	}
 	p.loaded = true
 	p.state.LastSent = map[string]string{}
+	p.state.Quiet = map[string]string{}
+	p.state.Reset = map[string]string{}
+	p.state.ResetSubs = map[string]string{}
 	p.pending = map[string][]Hit{}
 	if p.Path == "" {
 		return
@@ -66,6 +79,11 @@ func (p *Pusher) load() {
 		p.state.HighWater = st.HighWater
 		if st.LastSent != nil {
 			p.state.LastSent = st.LastSent
+		}
+		for src, dst := range map[*map[string]string]*map[string]string{&st.Quiet: &p.state.Quiet, &st.Reset: &p.state.Reset, &st.ResetSubs: &p.state.ResetSubs} {
+			if *src != nil {
+				*dst = *src
+			}
 		}
 	}
 }
@@ -112,16 +130,21 @@ func (p *Pusher) Step(ctx context.Context, hits []Hit) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.load()
-	for _, h := range hits {
-		if !slices.ContainsFunc(p.pending[h.SessionID], func(o Hit) bool { return o.Event.ID == h.Event.ID }) {
-			p.pending[h.SessionID] = append(p.pending[h.SessionID], h)
-		}
-	}
 	now := time.Now
 	if p.Now != nil {
 		now = p.Now
 	}
 	t := now()
+	quietChanged := p.updateQuiet(ctx, t)
+	hits = p.dropQuiet(slices.Clone(hits))
+	for s, h := range p.pending {
+		p.pending[s] = p.dropQuiet(h)
+	}
+	for _, h := range hits {
+		if !slices.ContainsFunc(p.pending[h.SessionID], func(o Hit) bool { return o.Event.ID == h.Event.ID }) {
+			p.pending[h.SessionID] = append(p.pending[h.SessionID], h)
+		}
+	}
 	sessions := make([]string, 0, len(p.pending))
 	for s := range p.pending {
 		sessions = append(sessions, s)
@@ -150,7 +173,7 @@ func (p *Pusher) Step(ctx context.Context, hits []Hit) (int, error) {
 			errs = append(errs, fmt.Errorf("record push to %s: %w", s, err))
 		}
 	}
-	if sent > 0 {
+	if sent > 0 || quietChanged {
 		if err := p.save(); err != nil {
 			errs = append(errs, err)
 		}

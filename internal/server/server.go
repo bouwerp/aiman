@@ -20,6 +20,7 @@ import (
 	"github.com/bouwerp/aiman/internal/coordinator"
 	"github.com/bouwerp/aiman/internal/design"
 	"github.com/bouwerp/aiman/internal/domain"
+	"github.com/bouwerp/aiman/internal/feedpush"
 	"github.com/bouwerp/aiman/internal/handoverchild"
 	"github.com/bouwerp/aiman/internal/hoststats"
 	"github.com/bouwerp/aiman/internal/infra/config"
@@ -79,11 +80,13 @@ type Server struct {
 	ln   *Listener
 	repo domain.SessionRepository
 	// feed is the feed.* RPCs' wiring (SetFeed); nil until serve wires it.
-	feed     atomic.Pointer[FeedDeps]
-	sessList sessionListCache
-	remote   domain.RemoteExecutor
-	create   sessionCreator
-	ctxStore domain.ContextStore
+	feed atomic.Pointer[FeedDeps]
+	// feedPusher is the push loop's pusher, kept for quiet state.
+	feedPusher atomic.Pointer[feedpush.Pusher]
+	sessList   sessionListCache
+	remote     domain.RemoteExecutor
+	create     sessionCreator
+	ctxStore   domain.ContextStore
 	// notesState is the note store's wiring (SetNotes and friends).
 	notesState
 	pty PTYRuntime
@@ -551,7 +554,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.dispatchContext(ctx, req)
 	case "usage.get", "limits.get":
 		return s.dispatchUsage(ctx, req)
-	case "feed.status", "feed.batches", "feed.events", "feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources",
+	case "feed.status", "feed.batches", "feed.events", "feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources", "feed.stats",
 		"feed.source_add", "feed.source_set", "feed.source_remove", "feed.source_test", "feed.source_backfill", "feed.source_purge", "feed.source_dryrun":
 		return s.dispatchFeed(ctx, req)
 	case "overview.run", "overview.get", "overview.list":
