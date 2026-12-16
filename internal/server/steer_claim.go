@@ -86,10 +86,10 @@ func claimOutputBytes(event, text string) int {
 	return len(b)
 }
 
-// claimable reports whether a hook may take q: not a peer note, not typed
+// claimable reports whether a hook may take q: not a peer or feed note, not typed
 // already, not leased, and small enough to fit a claim on its own.
 func claimable(q queuedNote) bool {
-	return q.rec.Author != domain.AuthorPeer && q.submittedAt.IsZero() && q.lease == "" &&
+	return !typedAlone(q) && q.submittedAt.IsZero() && q.lease == "" &&
 		claimOutputBytes("PostToolUse", steerClaimHeader+"\n"+q.rec.Text) <= steerClaimMaxBytes
 }
 
@@ -143,7 +143,7 @@ func (s *steerer) Claim(sessionID string, req SteerClaimRequest) SteerClaim {
 	text := steerClaimHeader
 	var picked []int
 	for i, q := range st.pending {
-		if q.rec.Author == domain.AuthorPeer || !q.submittedAt.IsZero() || q.lease != "" {
+		if typedAlone(q) || !q.submittedAt.IsZero() || q.lease != "" {
 			continue
 		}
 		if claimOutputBytes(req.Event, steerClaimHeader+"\n"+q.rec.Text) > maxBytes {

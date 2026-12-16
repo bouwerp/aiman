@@ -61,7 +61,10 @@ type Steerer interface {
 	Enqueue(n SteerNote)
 	// EnqueuePeer persists a peer note at once and returns its row id.
 	EnqueuePeer(n SteerNote) (int64, error)
-	// Delivered reports when a persisted peer note was typed.
+	// EnqueueFeed persists a feed note at once as its own record and returns
+	// its row id.
+	EnqueueFeed(n SteerNote) (int64, error)
+	// Delivered reports when a persisted peer or feed note was typed.
 	Delivered(id int64) (time.Time, bool)
 	Status(sessionID string) SteerStatus
 }
@@ -268,6 +271,49 @@ func (s *steerer) EnqueuePeer(n SteerNote) (int64, error) {
 	return rec.ID, nil
 }
 
+// EnqueueFeed persists a feed push note as its own record at once, outside
+// the coalescing window, and queues it for delivery. It needs author aiman
+// and is typed alone at a prompt, never joined and never leased by a claim.
+func (s *steerer) EnqueueFeed(n SteerNote) (int64, error) {
+	if n.SessionID == "" || n.Author != domain.AuthorAiman || strings.TrimSpace(n.Text) == "" {
+		return 0, errors.New("feed note needs a target, author aiman and text")
+	}
+	s.mu.Lock()
+	st := s.sessionLocked(n.SessionID)
+	s.mu.Unlock()
+
+	st.flushMu.Lock()
+	defer st.flushMu.Unlock()
+
+	rec := domain.SteerRecord{SessionID: n.SessionID, Author: domain.AuthorAiman, Kind: domain.SteerKindFeed, Text: n.Text, CreatedAt: s.now()}
+	ctx, cancel := context.WithTimeout(context.Background(), steerOpTimeout)
+	defer cancel()
+	if err := s.store.AddSteerNote(ctx, &rec); err != nil {
+		return 0, err
+	}
+
+	s.mu.Lock()
+	if st.forgotten {
+		s.mu.Unlock()
+		_ = s.store.DeleteSteerNotes(ctx, n.SessionID)
+		return 0, errSteerForgotten
+	}
+	s.seq++
+	st.pending = append(st.pending, queuedNote{seq: s.seq, rec: rec})
+	queued := len(st.pending)
+	s.mu.Unlock()
+
+	s.publish(SessionEvent{Type: "steer", ID: n.SessionID, Queued: &queued})
+	s.Kick(n.SessionID)
+	return rec.ID, nil
+}
+
+// typedAlone reports whether q is typed as a batch of one and never leased:
+// a peer note or a feed note.
+func typedAlone(q queuedNote) bool {
+	return q.rec.Author == domain.AuthorPeer || q.rec.Kind == domain.SteerKindFeed
+}
+
 // peerCapErr counts the session's undelivered peer notes. Callers hold s.mu.
 func peerCapErr(st *steerSession, from string) error {
 	var all, pair int
@@ -286,8 +332,8 @@ func peerCapErr(st *steerSession, from string) error {
 	return nil
 }
 
-// Delivered reports when the persisted note id was typed, for peer notes
-// delivered in the last hour.
+// Delivered reports when the persisted note id was typed, for peer and feed
+// notes delivered in the last hour.
 func (s *steerer) Delivered(id int64) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -611,9 +657,9 @@ func (s *steerer) deliver(ctx context.Context, id string) {
 }
 
 // typedCandidates drops the notes that must not be typed now. With a claim
-// path, quiet notes wait for the agent's next prompt unless a wake or peer
-// note is typed: a quiet note ahead of a wake batch goes along, and a peer
-// note is typed alone with the quiet notes left queued.
+// path, quiet notes wait for the agent's next prompt unless a wake, peer or
+// feed note is typed: a quiet note ahead of a wake batch goes along, and a
+// peer or feed note is typed alone with the quiet notes left queued.
 func typedCandidates(free []queuedNote, claimPath bool) []queuedNote {
 	if !claimPath {
 		return free
@@ -622,20 +668,21 @@ func typedCandidates(free []queuedNote, claimPath bool) []queuedNote {
 	switch {
 	case i < 0:
 		return nil
-	case free[i].rec.Author == domain.AuthorPeer:
+	case typedAlone(free[i]):
 		return free[i:]
 	}
 	return free
 }
 
-// nextBatch is the prefix of pending typed in one submit: a peer note alone,
-// or the run of other notes before the first peer note. A peer note is never
-// joined with other text, so its label stays the first thing typed.
+// nextBatch is the prefix of pending typed in one submit: a peer or feed note
+// alone, or the run of other notes before the first such note. Those notes are
+// never joined with other text, so a peer label stays the first thing typed
+// and a feed note gets a turn of its own.
 func nextBatch(pending []queuedNote) []queuedNote {
-	if pending[0].rec.Author == domain.AuthorPeer {
+	if typedAlone(pending[0]) {
 		return slices.Clone(pending[:1])
 	}
-	end := slices.IndexFunc(pending, func(q queuedNote) bool { return q.rec.Author == domain.AuthorPeer })
+	end := slices.IndexFunc(pending, typedAlone)
 	if end < 0 {
 		end = len(pending)
 	}
@@ -732,8 +779,8 @@ func (s *steerer) finishDelivery(ctx context.Context, id string, batch []queuedN
 	}
 }
 
-// rememberDeliveredLocked records the submit time of delivered peer notes for
-// Delivered. Callers hold s.mu.
+// rememberDeliveredLocked records the submit time of delivered peer and feed
+// notes for Delivered. Callers hold s.mu.
 func (s *steerer) rememberDeliveredLocked(batch []queuedNote, at time.Time) {
 	cutoff := s.now().Add(-peerDeliveredKeep)
 	for id, t := range s.delivered {
@@ -742,7 +789,7 @@ func (s *steerer) rememberDeliveredLocked(batch []queuedNote, at time.Time) {
 		}
 	}
 	for _, q := range batch {
-		if q.rec.Author == domain.AuthorPeer && q.rec.ID != 0 {
+		if typedAlone(q) && q.rec.ID != 0 {
 			s.delivered[q.rec.ID] = at
 		}
 	}

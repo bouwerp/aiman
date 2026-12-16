@@ -217,6 +217,10 @@ type Server struct {
 	inbox *fileInbox
 	// transcripts opens vendor transcripts; nil until SetTranscripts.
 	transcripts TranscriptSource
+	// intelVersions is the last recorded .aiman_intel.md version per session,
+	// filled from the ledger on first use (feed_outcome.go).
+	intelMu       sync.Mutex
+	intelVersions map[string]string
 	// trPins are the readers session.transcript opened lately, which the
 	// event poll watches.
 	trPins transcriptPins

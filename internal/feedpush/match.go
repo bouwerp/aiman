@@ -21,6 +21,16 @@ type Target struct {
 type Hit struct {
 	SessionID string
 	Event     domain.FeedEvent
+	Rule      string // the match rule, RuleOf(Event)
+}
+
+// RuleOf names the match rule an event hit: its kind, except every pushed
+// stack.* kind is "stack.failed".
+func RuleOf(ev domain.FeedEvent) string {
+	if strings.HasPrefix(ev.Kind, "stack.") {
+		return "stack.failed"
+	}
+	return ev.Kind
 }
 
 // Match returns the hits of events for targets. pushOn reports a
@@ -36,7 +46,7 @@ func Match(events []domain.FeedEvent, targets []Target, pushOn func(sub string) 
 				continue
 			}
 			if matches(ev, t) {
-				hits = append(hits, Hit{SessionID: t.SessionID, Event: ev})
+				hits = append(hits, Hit{SessionID: t.SessionID, Event: ev, Rule: RuleOf(ev)})
 			}
 		}
 	}

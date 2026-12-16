@@ -207,3 +207,21 @@ func FeedThreadKeySession(id string) string { return "aiman:" + id }
 
 // FeedThreadKeyDrive is the thread key of a Drive file.
 func FeedThreadKeyDrive(fileID string) string { return "drive:" + fileID }
+
+// FeedPushNote is one feed push steering note and its outcome. It holds no
+// note text and no transcript text: evidence is a tool name, "process",
+// "pane" or a fact the note carried.
+type FeedPushNote struct {
+	Note        int64     `json:"note"` // the steer_notes id
+	SessionID   string    `json:"session_id"`
+	PushedAt    time.Time `json:"pushed_at"`
+	DeliveredAt time.Time `json:"delivered_at,omitzero"` // read from steer_notes
+	Events      []int64   `json:"events"`
+	Subs        []string  `json:"subs"`
+	Rules       []string  `json:"rules"`
+	Topics      []string  `json:"topics"`
+	Facts       []string  `json:"facts"`
+	Outcome     string    `json:"outcome,omitempty"` // "" while undecided
+	Evidence    string    `json:"evidence,omitempty"`
+	DecidedAt   time.Time `json:"decided_at,omitzero"`
+}
