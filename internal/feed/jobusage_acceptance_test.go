@@ -1,5 +1,3 @@
-//go:build acceptance_fs1
-
 // Acceptance tests for feed-stats P1 (docs/specs/feed-stats.md §2.2, §2.3). Do not edit: the piece's child must make them pass.
 
 package feed

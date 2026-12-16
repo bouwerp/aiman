@@ -1,5 +1,3 @@
-//go:build acceptance_fs4
-
 // Acceptance tests for feed-stats P4 (docs/specs/feed-stats.md §7). Do not edit: the piece's child must make them pass.
 
 package feedpush_test
