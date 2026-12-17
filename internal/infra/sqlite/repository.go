@@ -234,6 +234,8 @@ func migrate(db *sql.DB) (*Repository, error) {
 	// "from" is the sender of a peer note; rows written before it stay NULL.
 	_, _ = db.Exec(`ALTER TABLE steer_notes ADD COLUMN "from" TEXT`)
 	_, _ = db.Exec(`ALTER TABLE steer_notes ADD COLUMN quiet INTEGER DEFAULT 0`)
+	// kind is "feed" for a feed push note, empty for every other note.
+	_, _ = db.Exec(`ALTER TABLE steer_notes ADD COLUMN kind TEXT NOT NULL DEFAULT ''`)
 
 	if err := ensureUsageTables(db); err != nil {
 		return nil, fmt.Errorf("failed to create usage tables: %w", err)
@@ -265,6 +267,9 @@ func migrate(db *sql.DB) (*Repository, error) {
 
 	if err := ensureFeedTables(db); err != nil {
 		return nil, fmt.Errorf("failed to create feed tables: %w", err)
+	}
+	if err := ensureFeedPushNotes(db); err != nil {
+		return nil, fmt.Errorf("failed to create feed push notes table: %w", err)
 	}
 	if err := dropMemoryEngineTables(db); err != nil {
 		return nil, fmt.Errorf("failed to drop memory engine tables: %w", err)

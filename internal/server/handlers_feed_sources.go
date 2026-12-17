@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -113,6 +114,7 @@ type feedSubView struct {
 	Events7d    int               `json:"events_7d"`
 	LastEvent   *time.Time        `json:"last_event,omitempty"`
 	Requests    []feedRequestView `json:"requests"`
+	Stats7d     *FeedStats        `json:"stats_7d,omitempty"`
 }
 
 func fmtInterval(d time.Duration) string {
@@ -177,7 +179,7 @@ func feedAccountFamily(k domain.FeedSource) domain.FeedSource {
 	return k
 }
 
-func handleFeedSources(ctx context.Context, req Request, d *FeedDeps) Response {
+func (s *Server) handleFeedSources(ctx context.Context, req Request, d *FeedDeps) Response {
 	file, err := d.Sources.Load()
 	if err != nil {
 		return errResp(req.ID, CodeUnavailable, err.Error())
@@ -210,13 +212,20 @@ func handleFeedSources(ctx context.Context, req Request, d *FeedDeps) Response {
 			dbReqs[q.Sub] = append([]feedRequestView{queuedView(q)}, dbReqs[q.Sub]...)
 		}
 	}
+	_, stats := s.computeFeedStats(ctx, d, now.Add(-7*24*time.Hour))
 	subs := make([]feedSubView, 0, len(file.Subscriptions))
-	for _, s := range file.Subscriptions {
+	for _, sub := range file.Subscriptions {
 		var hp *feeddb.Health
-		if h, ok := health[s.ID]; ok {
+		if h, ok := health[sub.ID]; ok {
 			hp = &h
 		}
-		subs = append(subs, subView(s, hp, counts[s.ID], dbReqs[s.ID], now))
+		v := subView(sub, hp, counts[sub.ID], dbReqs[sub.ID], now)
+		st := stats[sub.ID]
+		if st == nil {
+			st = &FeedStats{}
+		}
+		v.Stats7d = st
+		subs = append(subs, v)
 	}
 	type accountView struct {
 		Kind       domain.FeedSource `json:"kind"`
@@ -495,6 +504,13 @@ func (s *Server) handleFeedSourceSet(ctx context.Context, req Request, d *FeedDe
 	})
 	if err != nil {
 		return feedUpdateErr(req, err)
+	}
+	if p.Push != nil && *p.Push {
+		if pu := s.feedPusher.Load(); pu != nil {
+			if err := pu.Unquiet(p.ID); err != nil {
+				log.Printf("feed push: unquiet %s: %v", p.ID, err)
+			}
+		}
 	}
 	s.recordFeedSources(ctx, "set", []string{p.ID})
 	return Response{ID: req.ID, Result: map[string]any{"type": "feed_source",

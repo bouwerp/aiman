@@ -182,6 +182,13 @@ type FeedBatch struct {
 	Error       string         `json:"error,omitempty"`
 	StartedAt   time.Time      `json:"started_at"`
 	EndedAt     time.Time      `json:"ended_at,omitempty"`
+	// What the batch's agent calls spent, retries included.
+	Calls       int     `json:"calls,omitempty"`
+	TokensIn    int64   `json:"tokens_in,omitempty"`
+	TokensOut   int64   `json:"tokens_out,omitempty"`
+	TokensCache int64   `json:"tokens_cache,omitempty"`
+	CostUSD     float64 `json:"cost_usd,omitempty"`
+	DurationMS  int64   `json:"duration_ms,omitempty"`
 }
 
 // FeedThreadKeySlack is the thread key of a Slack message: its thread's
@@ -207,3 +214,21 @@ func FeedThreadKeySession(id string) string { return "aiman:" + id }
 
 // FeedThreadKeyDrive is the thread key of a Drive file.
 func FeedThreadKeyDrive(fileID string) string { return "drive:" + fileID }
+
+// FeedPushNote is one feed push steering note and its outcome. It holds no
+// note text and no transcript text: evidence is a tool name, "process",
+// "pane" or a fact the note carried.
+type FeedPushNote struct {
+	Note        int64     `json:"note"` // the steer_notes id
+	SessionID   string    `json:"session_id"`
+	PushedAt    time.Time `json:"pushed_at"`
+	DeliveredAt time.Time `json:"delivered_at,omitzero"` // read from steer_notes
+	Events      []int64   `json:"events"`
+	Subs        []string  `json:"subs"`
+	Rules       []string  `json:"rules"`
+	Topics      []string  `json:"topics"`
+	Facts       []string  `json:"facts"`
+	Outcome     string    `json:"outcome,omitempty"` // "" while undecided
+	Evidence    string    `json:"evidence,omitempty"`
+	DecidedAt   time.Time `json:"decided_at,omitzero"`
+}

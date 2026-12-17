@@ -88,10 +88,37 @@ func (s *Server) FeedPushRecord(ctx context.Context, sessionID string, ids []int
 	return nil
 }
 
-// FeedPusher is a Pusher that sends through serve's steerer as aiman and
-// records on the ledger.
+// feedPushNoteStore stores push notes for the outcome pass.
+type feedPushNoteStore interface {
+	AddFeedPushNote(ctx context.Context, n domain.FeedPushNote) error
+	PendingFeedPushNotes(ctx context.Context) ([]domain.FeedPushNote, error)
+	SetFeedPushOutcome(ctx context.Context, note int64, outcome, evidence string, at time.Time) error
+	PruneFeedPushNotes(ctx context.Context, before time.Time) error
+}
+
+// FeedPushRecordNote writes feed.pushed {events, count, note, subs, rules,
+// topics} on the session's ledger and stores the push note. Neither holds the
+// note text.
+func (s *Server) FeedPushRecordNote(ctx context.Context, sessionID string, p feedpush.Pushed) error {
+	s.appendEvent(ctx, sessionID, domain.EventActorAiman, domain.EventFeedPushed, map[string]any{
+		"events": p.Events, "count": len(p.Events), "note": p.Note,
+		"subs": nonNil(p.Subs), "rules": nonNil(p.Rules), "topics": nonNil(p.Topics),
+	})
+	store, ok := s.repo.(feedPushNoteStore)
+	if !ok || p.Note == 0 {
+		return nil
+	}
+	return store.AddFeedPushNote(ctx, domain.FeedPushNote{
+		Note: p.Note, SessionID: sessionID, PushedAt: time.Now().UTC(),
+		Events: p.Events, Subs: p.Subs, Rules: p.Rules, Topics: p.Topics, Facts: p.Facts,
+	})
+}
+
+// FeedPusher is a Pusher that sends each note through serve's steerer as its
+// own feed note from aiman and records it on the ledger and in the push
+// notes table. Send and Record stay for older callers.
 func (s *Server) FeedPusher(path string, minGap time.Duration) *feedpush.Pusher {
-	return &feedpush.Pusher{
+	p := &feedpush.Pusher{
 		Path:   path,
 		MinGap: minGap,
 		Send: func(_ context.Context, sessionID, text string) error {
@@ -102,7 +129,46 @@ func (s *Server) FeedPusher(path string, minGap time.Duration) *feedpush.Pusher 
 			return nil
 		},
 		Record: s.FeedPushRecord,
+		Deliver: func(_ context.Context, sessionID, text string) (int64, error) {
+			if s.steer == nil {
+				return 0, errSteeringDisabled
+			}
+			return s.steer.EnqueueFeed(SteerNote{SessionID: sessionID, Author: domain.AuthorAiman, Text: text})
+		},
+		RecordPush: s.FeedPushRecordNote,
+		Outcomes:   s.feedRuleOutcomes,
+		OnQuiet: func(ctx context.Context, sub, rule string, rated int) {
+			s.appendEvent(ctx, domain.FeedLedger, domain.EventActorAiman, domain.EventFeedPushQuiet,
+				map[string]any{"sub": sub, "rule": rule, "pushes": rated})
+		},
 	}
+	s.feedPusher.Store(p)
+	return p
+}
+
+// feedRuleOutcomes lists the decided push notes since a time, one row per
+// (subscription, rule) pair of each note.
+func (s *Server) feedRuleOutcomes(ctx context.Context, since time.Time) ([]feedpush.RuleOutcome, error) {
+	l, ok := s.repo.(feedPushNoteLister)
+	if !ok {
+		return nil, nil
+	}
+	notes, err := l.ListFeedPushNotes(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	var out []feedpush.RuleOutcome
+	for _, n := range notes {
+		if n.Outcome == "" {
+			continue
+		}
+		for _, sub := range n.Subs {
+			for _, rule := range n.Rules {
+				out = append(out, feedpush.RuleOutcome{Sub: sub, Rule: rule, At: n.PushedAt, Outcome: n.Outcome})
+			}
+		}
+	}
+	return out, nil
 }
 
 // RunFeedPush matches new feed events to sessions every FeedPushEvery and

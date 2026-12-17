@@ -188,6 +188,16 @@ const (
 	// EventFeedPushed records a feed note sent to a session: the event ids it
 	// shows and their count, never a title.
 	EventFeedPushed EventKind = "feed.pushed"
+	// EventFeedPushOutcome records a pushed note's decided outcome: note,
+	// outcome and evidence (a tool name, process, pane or a fact the note
+	// carried), never transcript text.
+	EventFeedPushOutcome EventKind = "feed.push_outcome"
+	// EventFeedPushQuiet records a push rule going quiet on FeedLedger: sub,
+	// rule and the rated pushes counted.
+	EventFeedPushQuiet EventKind = "feed.push_quiet"
+	// EventFeedIntelRead records the agent's first read of one version of
+	// .aiman_intel.md: file, version (the mtime) and tool.
+	EventFeedIntelRead EventKind = "feed.intel_read"
 	// EventFeedSourceChanged records an operator change to the feed
 	// subscriptions on FeedLedger: op (add, set, remove, test, backfill,
 	// purge, dryrun) and ids.

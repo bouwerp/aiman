@@ -287,6 +287,8 @@ func wireFeed(ctx context.Context, srv *server.Server, cfg *config.Config, dir s
 	if f.PushOn() {
 		pusher := srv.FeedPusher(filepath.Join(fdir, "push.json"), f.PushMinGapOrDefault())
 		go srv.RunFeedPush(ctx, pusher, events, feedPushOn(dir))
+		go srv.RunFeedOutcomes(ctx)
+		go pruneFeedPushNotes(ctx, srv, f.RetentionOrDefault())
 	}
 	if agent == "" {
 		log.Printf("feed: no agent the job container can run in feed.agent or the %s tier; batches wait", f.TierOrDefault())
@@ -467,6 +469,23 @@ func (l *lazyInsights) Current(ctx context.Context, topics []string) ([]domain.F
 		out = append(out, got...)
 	}
 	return out, nil
+}
+
+// pruneFeedPushNotes deletes push notes older than retention once an hour
+// until ctx ends.
+func pruneFeedPushNotes(ctx context.Context, srv *server.Server, retention time.Duration) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if err := srv.PruneFeedPushNotes(ctx, time.Now().Add(-retention)); err != nil {
+			log.Printf("feed: prune push notes: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // prune deletes insights older than retention once an hour until ctx ends.

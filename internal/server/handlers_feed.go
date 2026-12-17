@@ -130,7 +130,9 @@ func (s *Server) dispatchFeed(ctx context.Context, req Request) Response {
 	case "feed.intel":
 		return s.handleFeedIntel(ctx, req, d)
 	case "feed.sources":
-		return handleFeedSources(ctx, req, d)
+		return s.handleFeedSources(ctx, req, d)
+	case "feed.stats":
+		return s.handleFeedStats(ctx, req, d)
 	default:
 		return errResp(req.ID, CodeInvalidParams, "unknown method "+req.Method)
 	}
@@ -197,6 +199,8 @@ func (s *Server) handleFeedStatus(ctx context.Context, req Request, d *FeedDeps)
 	if n, err := d.Store.DailyFeedBatches(ctx, time.Date(y, mo, dd, 0, 0, 0, 0, now.Location())); err == nil {
 		out["batches_today"] = n
 	}
+	total, _ := s.computeFeedStats(ctx, d, now.Add(-7*24*time.Hour))
+	out["stats_7d"] = total
 	return Response{ID: req.ID, Result: out}
 }
 

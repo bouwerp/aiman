@@ -27,7 +27,7 @@ var (
 		"aws.status", "aws.login_status", "aws.log", "aws.setup_script", "aws.mint_spec",
 		"harness.list", "harness.status", "harness.result", "harness.image_status",
 		"feed.status", "feed.batches", "feed.events",
-		"feed.search", "feed.event", "feed.insights", "feed.intel", "feed.sources",
+		"feed.search", "feed.event", "feed.insights", "feed.intel", "feed.stats", "feed.sources",
 		"local_models.list",
 		"google.status", "google.meet_list", "google.meet_transcript", "google.calendar_list",
 		"secret.list", "file.list", "file.get",

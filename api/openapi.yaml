@@ -913,6 +913,7 @@ components:
             - feed.event
             - feed.insights
             - feed.intel
+            - feed.stats
             - feed.sources
             - feed.source_add
             - feed.source_set
@@ -1926,6 +1927,49 @@ components:
         type: {type: string, const: feed_intel}
         markdown: {type: string}
         count: {type: integer}
+    FeedStats:
+      type: object
+      description: >
+        Cost and acted-on figures of a period (feed-stats §6.1). acted_rate is
+        opened / (opened + referenced + ignored), null when nothing is rated.
+        cost_unpriced_batches counts batches whose cost is unknown (no tokens
+        reported), which a client shows as "-", not $0.
+      required: [cost_usd, batches, pushes, opened, referenced, ignored, pending, excluded, acted_rate]
+      properties:
+        cost_usd: {type: number}
+        batches: {type: integer}
+        cost_unpriced_batches: {type: integer}
+        pushes: {type: integer}
+        opened: {type: integer}
+        referenced: {type: integer}
+        ignored: {type: integer}
+        pending: {type: integer}
+        excluded: {type: integer}
+        acted_rate: {type: [number, "null"]}
+        quiet: {type: array, items: {type: string}, description: Push rules quiet now (per subscription row only).}
+    FeedStatsResult:
+      type: object
+      description: "feed.stats {days?}: days 1-90, default 7."
+      required: [type, days, since, total, subs]
+      properties:
+        type: {type: string, const: feed_stats}
+        days: {type: integer}
+        since: {type: string, format: date-time}
+        total:
+          allOf:
+            - {$ref: "#/components/schemas/FeedStats"}
+            - type: object
+              properties:
+                intel_reads: {type: integer}
+                cost_per_acted: {type: [number, "null"]}
+        subs:
+          type: array
+          items:
+            allOf:
+              - {$ref: "#/components/schemas/FeedStats"}
+              - type: object
+                properties:
+                  id: {type: string}
     FeedRequest:
       type: object
       properties:
@@ -1940,6 +1984,7 @@ components:
     FeedSubscription:
       type: object
       properties:
+        stats_7d: {$ref: "#/components/schemas/FeedStats"}
         id: {type: string}
         kind: {type: string}
         name: {type: string}

@@ -87,6 +87,7 @@ var rpcMethods = map[string]bool{
 	"feed.event":             true,
 	"feed.insights":          true,
 	"feed.intel":             true,
+	"feed.stats":             true,
 	"feed.sources":           true,
 	"feed.source_add":        true,
 	"feed.source_set":        true,
