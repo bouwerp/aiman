@@ -1,5 +1,3 @@
-//go:build acceptance_ra2
-
 // Acceptance tests for repo-attach P2 (docs/specs/repo-attach.md §4). Do not edit: the piece's child must make them pass.
 
 package ciwatch

@@ -1,5 +1,3 @@
-//go:build acceptance_ra5
-
 // Acceptance tests for repo-attach P5 (docs/specs/repo-attach.md §8). Do not edit: the piece's child must make them pass.
 
 package usecase

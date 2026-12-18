@@ -1,5 +1,3 @@
-//go:build acceptance_ra4
-
 // Acceptance tests for repo-attach P4 (docs/specs/repo-attach.md §9). Do not edit: the piece's child must make them pass.
 
 package gateway

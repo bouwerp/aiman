@@ -1,5 +1,3 @@
-//go:build acceptance_ra1
-
 // Acceptance tests for repo-attach P1 (docs/specs/repo-attach.md §1, §2). Do not edit: the piece's child must make them pass.
 
 package server

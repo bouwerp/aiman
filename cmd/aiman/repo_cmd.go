@@ -13,9 +13,7 @@ import (
 type repoCaller func(method string, params map[string]any) (json.RawMessage, error)
 
 func runRepo(args []string, getenv func(string) string) error {
-	return repoMain(args, getenv, func(m string, p map[string]any) (json.RawMessage, error) {
-		return callCIMethod(m, p)
-	}, os.Stdout)
+	return repoMain(args, getenv, callCIMethod, os.Stdout)
 }
 
 var errRepoUsage = errors.New("usage: aiman repo attach <owner/name> [--base B] [--session S] | approve <owner/name> --session S | refuse <owner/name> --session S | list [--session S] [--json]")
