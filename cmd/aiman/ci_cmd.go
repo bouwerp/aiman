@@ -56,6 +56,9 @@ func ciGateHook(stdin io.Reader, getenv func(string) string, call ciCaller, stde
 	if q.Repo != "" {
 		params["repo"] = q.Repo
 	}
+	if q.Cwd != "" {
+		params["cwd"] = q.Cwd
+	}
 	raw, err := call("ci.gate", params)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "aiman ci gate: serve did not answer (%v); the %s is blocked until it does\n", err, q.Kind)
@@ -297,6 +300,9 @@ func ciGate(f ciFlags, call ciCaller, out io.Writer) error {
 	}
 	if f.repo != "" {
 		params["repo"] = f.repo
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		params["cwd"] = cwd
 	}
 	raw, err := call("ci.gate", params)
 	if err != nil {

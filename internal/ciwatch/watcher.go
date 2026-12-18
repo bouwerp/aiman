@@ -203,15 +203,19 @@ type target struct {
 }
 
 // targets lists what a session's poll reads: each member of a workspace
-// session in Ord order, never the workspace directory, else the session's
-// own directory.
+// session in Ord order, never the workspace directory; else the session's
+// own directory under its repo-less rows, then each attached member under
+// its slug.
 func targets(s domain.Session) []target {
-	if !s.IsWorkspace() {
+	if !s.HasMembers() {
 		return []target{{dir: sessionDir(s)}}
 	}
 	members := append([]domain.SessionRepo(nil), s.Members...)
 	sort.SliceStable(members, func(i, j int) bool { return members[i].Ord < members[j].Ord })
-	out := make([]target, 0, len(members))
+	out := make([]target, 0, len(members)+1)
+	if !s.IsWorkspace() {
+		out = append(out, target{dir: sessionDir(s)})
+	}
 	for _, m := range members {
 		out = append(out, target{repo: m.Repo, dir: m.WorktreePath})
 	}

@@ -133,19 +133,37 @@ func (s *Server) ciResponse(ctx context.Context, id string, sess domain.Session)
 	if !st.LastPolledAt.IsZero() {
 		info.LastPolled = st.LastPolledAt.UTC().Format(time.RFC3339)
 	}
+	if sess.HasMembers() {
+		repos, err := s.ciMemberInfos(ctx, sess)
+		if err != nil {
+			return errResp(id, CodeInvalidParams, err.Error())
+		}
+		info.Repos = repos
+	}
 	return Response{ID: id, Result: map[string]any{"type": "ci", "ci": info}}
 }
 
 // ciWorkspaceResponse lists each member's watch state, a member never polled
 // included, with no top-level PR.
 func (s *Server) ciWorkspaceResponse(ctx context.Context, id string, sess domain.Session) Response {
+	repos, err := s.ciMemberInfos(ctx, sess)
+	if err != nil {
+		return errResp(id, CodeInvalidParams, err.Error())
+	}
+	info := CIInfo{Watch: sess.WatchesPR(), Repos: repos}
+	return Response{ID: id, Result: map[string]any{"type": "ci", "ci": info}}
+}
+
+// ciMemberInfos lists each member's watch state in Ord order, a member
+// never polled included.
+func (s *Server) ciMemberInfos(ctx context.Context, sess domain.Session) ([]CIRepoInfo, error) {
 	members := append([]domain.SessionRepo(nil), sess.Members...)
 	sort.SliceStable(members, func(i, j int) bool { return members[i].Ord < members[j].Ord })
-	info := CIInfo{Watch: sess.WatchesPR(), Repos: make([]CIRepoInfo, 0, len(members))}
+	out := make([]CIRepoInfo, 0, len(members))
 	for _, m := range members {
 		st, err := s.ciWatch.StatusRepo(ctx, sess.ID, m.Repo)
 		if err != nil {
-			return errResp(id, CodeInvalidParams, err.Error())
+			return nil, err
 		}
 		r := CIRepoInfo{
 			Repo:      m.Repo,
@@ -158,7 +176,7 @@ func (s *Server) ciWorkspaceResponse(ctx context.Context, id string, sess domain
 		if !st.LastPolledAt.IsZero() {
 			r.LastPolled = st.LastPolledAt.UTC().Format(time.RFC3339)
 		}
-		info.Repos = append(info.Repos, r)
+		out = append(out, r)
 	}
-	return Response{ID: id, Result: map[string]any{"type": "ci", "ci": info}}
+	return out, nil
 }

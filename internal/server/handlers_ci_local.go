@@ -116,6 +116,9 @@ func (s *Server) dispatchCILocal(ctx context.Context, req Request) Response {
 	if t.workspace() {
 		return s.handleCIGateWorkspace(ctx, req.ID, t, p)
 	}
+	if req.Method == "ci.gate" && t.attachedUnpicked(p) {
+		return s.handleCIGateAttached(ctx, req.ID, t, p)
+	}
 	switch req.Method {
 	case "ci.local":
 		return s.handleCILocal(ctx, req.ID, t, p.Wait)
@@ -160,6 +163,13 @@ type ciTarget struct {
 // for yet.
 func (t ciTarget) workspace() bool { return t.sess.IsWorkspace() && t.member == "" }
 
+// attachedUnpicked reports whether t is a plain session with attached
+// repositories whose ci.gate call named no repo: the command or the cwd
+// must place it in one repository.
+func (t ciTarget) attachedUnpicked(p ciLocalParams) bool {
+	return t.sess.HasMembers() && !t.sess.IsWorkspace() && strings.TrimSpace(p.Repo) == ""
+}
+
 func (s *Server) ciLocalTarget(ctx context.Context, req Request, p ciLocalParams) (ciTarget, *Response) {
 	name := p.Session
 	fail := func(code, msg string) (ciTarget, *Response) {
@@ -182,6 +192,9 @@ func (s *Server) ciLocalTarget(ctx context.Context, req Request, p ciLocalParams
 	}
 	if sess.IsWorkspace() {
 		return s.ciWorkspaceTarget(ctx, req, sess, p)
+	}
+	if sess.HasMembers() {
+		return s.ciAttachedTarget(ctx, req, sess, p)
 	}
 	t, err := s.ciTargetFor(ctx, sess)
 	if err != nil {
@@ -221,6 +234,53 @@ func (s *Server) ciWorkspaceTarget(ctx context.Context, req Request, sess domain
 		return t, nil
 	}
 	return fail(fmt.Sprintf("%s is a multi-repo session: pass repo (--repo) as one of %s", sess.Name, memberSlugs(sess)))
+}
+
+// ciAttachedTarget picks the repository of a plain session with attached
+// repositories a call is for: by repo (the session's own or a member's),
+// else, except for ci.gate, the member holding cwd, else the session's own.
+// ci.gate with no repo gets the session's own target and is placed by
+// handleCIGateAttached.
+func (s *Server) ciAttachedTarget(ctx context.Context, req Request, sess domain.Session, p ciLocalParams) (ciTarget, *Response) {
+	fail := func(msg string) *Response {
+		r := errResp(req.ID, CodeInvalidParams, msg)
+		return &r
+	}
+	pick := func(m domain.SessionRepo, member bool) (ciTarget, *Response) {
+		var t ciTarget
+		var err error
+		if member {
+			t, err = s.ciTargetForMember(ctx, sess, m)
+		} else {
+			t, err = s.ciTargetFor(ctx, sess)
+		}
+		if err != nil {
+			return ciTarget{}, fail(err.Error())
+		}
+		return t, nil
+	}
+	repo := strings.TrimSpace(p.Repo)
+	switch {
+	case repo != "" && strings.EqualFold(repo, sess.RepoName):
+		return pick(domain.SessionRepo{}, false)
+	case repo != "":
+		m, ok := memberBySlug(sess, repo)
+		if !ok {
+			return ciTarget{}, fail(fmt.Sprintf("%s is not a repository of session %s; its repositories are %s", repo, sess.Name, attachedSlugs(sess)))
+		}
+		return pick(m, true)
+	case req.Method != "ci.gate":
+		if m, ok := memberForPath(sess, p.Cwd); ok {
+			return pick(m, true)
+		}
+	}
+	return pick(domain.SessionRepo{}, false)
+}
+
+// attachedSlugs lists a plain session's own repository, then its attached
+// ones, for a message.
+func attachedSlugs(sess domain.Session) string {
+	return strings.Join(sess.Repos(), ", ")
 }
 
 // memberBySlug finds the member whose slug is repo, ignoring case.
@@ -552,6 +612,71 @@ func (s *Server) handleCIGateWorkspace(ctx context.Context, id string, t ciTarge
 	return s.ciGateFor(ctx, id, mt, kind, p.Command, p.Draft)
 }
 
+// handleCIGateAttached judges ci.gate for a plain session with attached
+// repositories whose call named no repo: a git -C push by its directory,
+// else a bare command by the cwd it runs in. Anything else is refused,
+// because no record can stand for a repository the call does not name.
+func (s *Server) handleCIGateAttached(ctx context.Context, id string, t ciTarget, p ciLocalParams) Response {
+	kind := cigate.Kind(strings.TrimSpace(p.Kind))
+	switch kind {
+	case cigate.KindPush, cigate.KindCreate, cigate.KindReady:
+	default:
+		return errResp(id, CodeInvalidParams, "kind must be push, create or ready")
+	}
+	sess := t.sess
+	if kind == cigate.KindPush {
+		if dir, rest, ok := cigate.SplitPushDir(p.Command); ok {
+			return s.ciGateDirPush(ctx, id, t, dir, rest)
+		}
+	}
+	if m, ok := memberForPath(sess, p.Cwd); ok {
+		mt, err := s.ciTargetForMember(ctx, sess, m)
+		if err != nil {
+			return ciGateAnswer(id, false, err.Error(), "", nil)
+		}
+		return s.ciGateFor(ctx, id, mt, kind, p.Command, p.Draft)
+	}
+	if cwdInPrimary(sess, t.top, p.Cwd) {
+		return s.ciGateFor(ctx, id, t, kind, p.Command, p.Draft)
+	}
+	return ciGateAnswer(id, false, attachedGateRefusal(sess, kind), "", nil)
+}
+
+// cwdInPrimary reports whether cwd lies in the session's own checkout: its
+// worktree, working directory or checkout root, as given or resolved.
+func cwdInPrimary(sess domain.Session, top, cwd string) bool {
+	if strings.TrimSpace(cwd) == "" || !filepath.IsAbs(cwd) {
+		return false
+	}
+	paths := []string{cwd}
+	if real, err := filepath.EvalSymlinks(cwd); err == nil && real != cwd {
+		paths = append(paths, real)
+	}
+	for _, root := range []string{sess.WorktreePath, sess.WorkingDirectory, top} {
+		if root == "" {
+			continue
+		}
+		roots := []string{root}
+		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+			roots = append(roots, real)
+		}
+		for _, r := range roots {
+			for _, c := range paths {
+				if pathWithin(c, r) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// attachedGateRefusal explains how to name the repository in a session with
+// attached repositories.
+func attachedGateRefusal(sess domain.Session, kind cigate.Kind) string {
+	return fmt.Sprintf("aiman: this session has attached repositories, so the %s must name its repository: git -C <dir> push for a push, gh -R <owner/name> pr create|ready for a PR. Repositories: %s", kind, attachedSlugs(sess))
+}
+
 // workspaceGateRefusal explains how to name the repository in a
 // multi-repo session.
 func workspaceGateRefusal(sess domain.Session, kind cigate.Kind) string {
@@ -596,14 +721,15 @@ func checkoutTop(ctx context.Context, dir string) (string, error) {
 	return filepath.EvalSymlinks(top)
 }
 
-// ciOwnerOf finds the stored session whose checkout root is top.
+// ciOwnerOf finds the stored session whose checkout root is top: a member
+// of any session with members, else a plain session's own checkout.
 func (s *Server) ciOwnerOf(ctx context.Context, top string) (ciTarget, bool, error) {
 	list, err := s.loadSessions(ctx)
 	if err != nil {
 		return ciTarget{}, false, err
 	}
 	for _, sess := range list {
-		if sess.IsWorkspace() {
+		if sess.HasMembers() {
 			if m, ok := memberForPath(sess, top); ok {
 				if ot, err := s.ciTargetForMember(ctx, sess, m); err == nil {
 					if otTop, err := filepath.EvalSymlinks(ot.top); err == nil && otTop == top {
@@ -611,6 +737,8 @@ func (s *Server) ciOwnerOf(ctx context.Context, top string) (ciTarget, bool, err
 					}
 				}
 			}
+		}
+		if sess.IsWorkspace() {
 			continue
 		}
 		if !pathWithin(sess.WorkingDirectory, top) && !pathWithin(sess.WorktreePath, top) {
@@ -809,8 +937,9 @@ func (s *Server) ciReadyCheck(ctx context.Context, t ciTarget) (*cigate.PR, erro
 }
 
 // verifiedHead applies the before-PR verify rule to the session's tree.
+// Verify covers a session's own repository only, never a member's.
 func (s *Server) verifiedHead(ctx context.Context, t ciTarget) error {
-	if s.verifier == nil || !s.verifier.BeforePR() || t.sess.ReviewPR != "" || t.sess.FixPR != "" || t.sess.IsWorkspace() {
+	if s.verifier == nil || !s.verifier.BeforePR() || t.sess.ReviewPR != "" || t.sess.FixPR != "" || t.sess.IsWorkspace() || t.member != "" {
 		return nil
 	}
 	tree, err := verify.TreeHash(ctx, t.top)
