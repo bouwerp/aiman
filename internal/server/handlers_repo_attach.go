@@ -430,7 +430,7 @@ func (s *Server) attachRepo(ctx context.Context, id string, spec domain.RepoSpec
 		return domain.SessionRepo{}, fail(err)
 	}
 	// The worktree exists. Whatever stops here removes it.
-	undo := func(reason error) (domain.SessionRepo, error) {
+	undo := func(reason error) error {
 		if rerr := st.attacher.Remove(context.WithoutCancel(ctx), sess, member); rerr != nil {
 			log.Printf("repo attach: remove %s of %s: %v", member.Repo, id, rerr)
 		}
@@ -438,22 +438,22 @@ func (s *Server) attachRepo(ctx context.Context, id string, spec domain.RepoSpec
 	}
 	curPtr, err := s.repo.Get(ctx, id)
 	if err != nil || curPtr == nil {
-		return undo(fmt.Errorf("%w: %v", errAttachGone, err))
+		return domain.SessionRepo{}, undo(fmt.Errorf("%w: %v", errAttachGone, err))
 	}
 	cur := *curPtr
 	for _, r := range cur.Repos() {
 		if strings.EqualFold(r, spec.Repo) {
-			return undo(errors.New(spec.Repo + " became a repository of this session meanwhile"))
+			return domain.SessionRepo{}, undo(errors.New(spec.Repo + " became a repository of this session meanwhile"))
 		}
 	}
 	setter, ok := s.repo.(sessionReposSetter)
 	if !ok {
-		return undo(errors.New("this host cannot store session repositories"))
+		return domain.SessionRepo{}, undo(errors.New("this host cannot store session repositories"))
 	}
 	member.Ord = len(cur.Members)
 	cur.Members = append(cur.Members, member)
 	if err := setter.SetSessionRepos(ctx, id, cur.Members); err != nil {
-		return undo(err)
+		return domain.SessionRepo{}, undo(err)
 	}
 	s.sessList.invalidate()
 	s.publishSessionRow(ctx, id)
