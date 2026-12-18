@@ -504,18 +504,23 @@ func (s *Server) planTeardown(ctx context.Context, reqID string, going, list []d
 	return plans, nil
 }
 
-// planLoss reads what removing plan's worktrees would lose. A workspace
-// session's members add up, each path prefixed with its member's directory
-// name. root names the tree in a message: the failing member on an error.
+// planLoss reads what removing plan's worktrees would lose. Members of a
+// workspace session, or attached to a plain one, add up (with the plain
+// session's own tree), each member path prefixed with its directory name.
+// root names the tree in a message: the failing member on an error.
 func planLoss(ctx context.Context, plan worktreePlan) (worktree.Loss, string, error) {
-	if plan.wsDir == "" {
-		if !plan.removable() {
-			return worktree.Loss{}, plan.info.Root, nil
-		}
-		loss, err := worktree.Pending(ctx, plan.info)
-		return loss, plan.info.Root, err
-	}
 	var total worktree.Loss
+	root := plan.wsDir
+	if plan.wsDir == "" {
+		root = plan.info.Root
+		if plan.removable() {
+			loss, err := worktree.Pending(ctx, plan.info)
+			if err != nil || len(plan.members) == 0 {
+				return loss, root, err
+			}
+			total = loss
+		}
+	}
 	for _, m := range plan.members {
 		if !m.plan.removable() {
 			continue
@@ -523,6 +528,10 @@ func planLoss(ctx context.Context, plan worktreePlan) (worktree.Loss, string, er
 		loss, err := worktree.Pending(ctx, m.plan.info)
 		if err != nil {
 			return worktree.Loss{}, m.plan.info.Root, err
+		}
+		if plan.wsDir == "" && total.Empty() && !loss.Empty() {
+			// Only an attached member is dirty: name it in the message.
+			root = m.plan.info.Root
 		}
 		total.ChangedFiles += loss.ChangedFiles
 		total.UnpushedCommits += loss.UnpushedCommits
@@ -532,7 +541,7 @@ func planLoss(ctx context.Context, plan worktreePlan) (worktree.Loss, string, er
 			}
 		}
 	}
-	return total, plan.wsDir, nil
+	return total, root, nil
 }
 
 // writeForgetHandovers writes every going session's handover at once, under one
@@ -578,7 +587,7 @@ func runningChildren(sess domain.Session, list []domain.Session) []string {
 }
 
 // terminatedResult is the session_terminated answer. worktree_note says why a
-// worktree stayed. A workspace session adds repos, one entry per member.
+// worktree stayed. A session with members adds repos, one entry per member.
 func terminatedResult(sess domain.Session, plan worktreePlan, out treeRemoval) map[string]any {
 	branch := plan.info.Branch
 	if branch == "" {
@@ -598,7 +607,9 @@ func terminatedResult(sess domain.Session, plan worktreePlan, out treeRemoval) m
 
 // worktreePlan is what teardown may do with a session's worktree. keep says why
 // it stays; an empty keep means it is this session's own linked worktree. A
-// workspace session's plan has wsDir set and one plan per member instead.
+// workspace session's plan has wsDir set and one plan per member instead; a
+// plain session with attached repositories has its own plan plus one per
+// member.
 type worktreePlan struct {
 	info    worktree.Info
 	keep    string
@@ -606,7 +617,8 @@ type worktreePlan struct {
 	members []memberPlan
 }
 
-// memberPlan is one member worktree of a workspace session.
+// memberPlan is one member worktree of a workspace session or one attached
+// repository of a plain session.
 type memberPlan struct {
 	repo domain.SessionRepo
 	plan worktreePlan
@@ -628,7 +640,11 @@ func (s *Server) planWorktreeRemoval(ctx context.Context, sess domain.Session, l
 		}
 		return plan
 	}
-	return planTreeRemoval(ctx, sess, sess.WorktreePath, list)
+	plan := planTreeRemoval(ctx, sess, sess.WorktreePath, list)
+	for _, m := range sess.Members {
+		plan.members = append(plan.members, memberPlan{repo: m, plan: planTreeRemoval(ctx, sess, m.WorktreePath, list)})
+	}
+	return plan
 }
 
 // planTreeRemoval plans the one worktree at path.
@@ -670,7 +686,8 @@ func worktreeUser(root string, sess domain.Session, list []domain.Session) (stri
 	return "", false
 }
 
-// memberWithin reports a member worktree of a workspace session inside root.
+// memberWithin reports a member worktree of sess (workspace or attached)
+// inside root.
 func memberWithin(sess domain.Session, root string) bool {
 	for _, m := range sess.Members {
 		if pathWithin(m.WorktreePath, root) {
@@ -724,7 +741,7 @@ func (s *Server) stopReviewer(ctx context.Context, reviewer domain.Session) {
 }
 
 // treeRemoval is what teardown did with a session's worktrees. repos is set
-// for a workspace session only.
+// for a session with members only.
 type treeRemoval struct {
 	removed bool
 	note    string
@@ -732,27 +749,21 @@ type treeRemoval struct {
 }
 
 // removeTree removes a session's worktree, or for a workspace session each member
-// worktree and then the workspace directory. The directory goes only when
+// worktree and then the workspace directory, or for a plain session with
+// attached repositories each member worktree and then its own. The directory goes only when
 // nothing but aiman's scaffolding is left in it, and removed is true only when
 // every member and the directory went.
 func (s *Server) removeTree(ctx context.Context, plan worktreePlan, discard bool) treeRemoval {
-	if plan.wsDir == "" {
+	if plan.wsDir == "" && len(plan.members) == 0 {
 		removed, note := s.removeWorktree(ctx, plan, discard)
 		return treeRemoval{removed: removed, note: note}
 	}
 	out := treeRemoval{removed: true, repos: []map[string]any{}}
-	for _, m := range plan.members {
-		removed, note := s.removeWorktree(ctx, m.plan, discard)
-		branch := m.repo.Branch
-		if branch == "" {
-			branch = m.plan.info.Branch
-		}
-		entry := map[string]any{"repo": m.repo.Repo, "branch": branch, "worktree_removed": removed}
-		if note != "" {
-			entry["worktree_note"] = note
-		}
-		out.repos = append(out.repos, entry)
-		out.removed = out.removed && removed
+	out.repos, out.removed = s.removeMembers(ctx, plan.members, discard)
+	if plan.wsDir == "" {
+		// Attached members go first; the session's own worktree is the result.
+		out.removed, out.note = s.removeWorktree(ctx, plan, discard)
+		return out
 	}
 	if !removeWorkspaceDir(ctx, plan.wsDir) {
 		out.removed = false
@@ -762,6 +773,27 @@ func (s *Server) removeTree(ctx context.Context, plan worktreePlan, discard bool
 		out.note = "some member worktrees stayed; see repos"
 	}
 	return out
+}
+
+// removeMembers removes each member worktree and reports one repos entry per
+// member, and whether every member went.
+func (s *Server) removeMembers(ctx context.Context, members []memberPlan, discard bool) ([]map[string]any, bool) {
+	repos := []map[string]any{}
+	all := true
+	for _, m := range members {
+		removed, note := s.removeWorktree(ctx, m.plan, discard)
+		branch := m.repo.Branch
+		if branch == "" {
+			branch = m.plan.info.Branch
+		}
+		entry := map[string]any{"repo": m.repo.Repo, "branch": branch, "worktree_removed": removed}
+		if note != "" {
+			entry["worktree_note"] = note
+		}
+		repos = append(repos, entry)
+		all = all && removed
+	}
+	return repos, all
 }
 
 // removeWorkspaceDir clears aiman's scaffolding from the workspace directory

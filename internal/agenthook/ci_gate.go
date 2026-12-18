@@ -61,6 +61,9 @@ type GateQuestion struct {
 	// Repo is the owner/name a gh pr call names with -R, --repo or
 	// --repo=; empty for a push and for a gh call that names none.
 	Repo string
+	// Cwd is the payload's working directory, so serve can judge a bare
+	// command for the repository it runs in; empty for a bare command.
+	Cwd string
 }
 
 // GateQuestionFor reads tool_input.command from a Claude PreToolUse payload
@@ -69,6 +72,7 @@ type GateQuestion struct {
 // Any other field, and a payload that is not JSON, is never gated.
 func GateQuestionFor(payload []byte) (GateQuestion, bool) {
 	var p struct {
+		Cwd       string `json:"cwd"`
 		ToolInput struct {
 			Command string `json:"command"`
 		} `json:"tool_input"`
@@ -76,7 +80,11 @@ func GateQuestionFor(payload []byte) (GateQuestion, bool) {
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return GateQuestion{}, false
 	}
-	return GateQuestionForCommand(p.ToolInput.Command)
+	q, ok := GateQuestionForCommand(p.ToolInput.Command)
+	if ok {
+		q.Cwd = p.Cwd
+	}
+	return q, ok
 }
 
 // GateQuestionForCommand is GateQuestionFor for a bare shell command.

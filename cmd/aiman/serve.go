@@ -405,6 +405,7 @@ func runServe() error {
 	scanner := agent.NewScanner(localExec)
 	srv.SetAgentChoice(cfg.Agents, scanner.Installed)
 	srv.SetRepoLister(gitManager)
+	srv.SetRepoAttacher(newRepoAttacher(flow, localExec))
 	srv.SetRestartDeps(server.RestartDeps{Config: cfg, Engine: flow.SkillEngine, Ignorer: gitManager})
 	if home != "" {
 		// Revive on first use (attach, prompt, session.revive), never in bulk at start.

@@ -91,6 +91,14 @@ func fileRoots(sess domain.Session) (roots []string, base string) {
 		}
 		roots = append(roots, r)
 	}
+	for _, m := range sess.Members {
+		if strings.TrimSpace(m.WorktreePath) == "" {
+			continue
+		}
+		if r, err := filepath.EvalSymlinks(m.WorktreePath); err == nil {
+			roots = append(roots, r)
+		}
+	}
 	return roots, base
 }
 

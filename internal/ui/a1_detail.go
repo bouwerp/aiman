@@ -77,7 +77,7 @@ func renderMetaLine(s domain.Session, x detailMetaExtras, now time.Time, width i
 		add(shortElapsed(now.Sub(s.CreatedAt)))
 	}
 	add(s.Branch)
-	if s.IsWorkspace() {
+	if s.HasMembers() {
 		for _, p := range workspaceMemberParts(s, x.Members) {
 			add(p)
 		}

@@ -102,17 +102,7 @@ func noteModel(sess domain.Session) string {
 
 // sessionRepos is a session's repository slugs: its members', else its own.
 func sessionRepos(sess domain.Session) []string {
-	if sess.IsWorkspace() {
-		out := make([]string, 0, len(sess.Members))
-		for _, m := range sess.Members {
-			out = append(out, m.Repo)
-		}
-		return out
-	}
-	if sess.RepoName == "" {
-		return nil
-	}
-	return []string{sess.RepoName}
+	return sess.Repos()
 }
 
 // readerBanks are the banks a session reads, in pack order: its repo banks,
@@ -199,6 +189,11 @@ func sessionWriteTarget(sess domain.Session, repo string, paths []string) (ns, k
 		return domain.ContextNSRepo, strings.ToLower(m.Repo), m.WorktreePath, "", ""
 	}
 	if sess.RepoName != "" {
+		if len(paths) > 0 {
+			if m, ok := sess.MemberFor(paths[0]); ok {
+				return domain.ContextNSRepo, strings.ToLower(m.Repo), m.WorktreePath, "", ""
+			}
+		}
 		return domain.ContextNSRepo, strings.ToLower(sess.RepoName), sessionRepoDir(sess, sess.RepoName), "", ""
 	}
 	if g := strings.TrimSpace(sess.Group); g != "" {

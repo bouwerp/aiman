@@ -255,14 +255,8 @@ func (s *Server) handleFeedIntel(ctx context.Context, req Request, d *FeedDeps) 
 // the push loop reads them.
 func (s *Server) intelQuery(ctx context.Context, sess domain.Session) usecase.IntelQuery {
 	q := usecase.IntelQuery{IssueKey: strings.TrimSpace(sess.IssueKey)}
-	if sess.IsWorkspace() {
-		for _, m := range sess.Members {
-			if m.Repo != "" {
-				q.Repos = append(q.Repos, strings.ToLower(m.Repo))
-			}
-		}
-	} else if sess.RepoName != "" {
-		q.Repos = []string{strings.ToLower(sess.RepoName)}
+	for _, r := range sess.Repos() {
+		q.Repos = append(q.Repos, strings.ToLower(r))
 	}
 	if loader, ok := s.repo.(prWatchLoader); ok {
 		q.PR = s.feedPushPR(ctx, loader, sess)

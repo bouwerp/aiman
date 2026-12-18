@@ -54,7 +54,8 @@ type Input struct {
 	Todos        *domain.TodoList // nil: no list
 	Undelivered  []string         // steering note texts, oldest first
 	DiffStat     string           // "" renders "(unavailable)"
-	RepoDiffs    []RepoDiff       // a workspace session's members; replaces DiffStat when set
+	RepoDiffs    []RepoDiff       // members' diffs; replaces DiffStat unless PrimaryDiff
+	PrimaryDiff  bool             // the session's own checkout has a diff block before RepoDiffs
 	HookTitle    string
 	HookMessage  string
 	Blocked      string // waiting_input reason, "" renders "none"
@@ -209,7 +210,7 @@ func criticalContext(in Input) string {
 
 func evidence(in Input) string {
 	var b strings.Builder
-	if len(in.RepoDiffs) == 0 {
+	if len(in.RepoDiffs) == 0 || in.PrimaryDiff {
 		fmt.Fprintf(&b, "Diff (git diff --stat %s):\n", in.BaseBranch)
 		b.WriteString(evidenceBlock(diffStat(in.DiffStat)))
 		b.WriteString("\n\n")

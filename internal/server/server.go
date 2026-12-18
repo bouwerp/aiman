@@ -127,6 +127,8 @@ type Server struct {
 	version   string
 	// harness runs scenarios for testers; nil until SetHarness.
 	harness *harnessState
+	// repoAttach is the attach bookkeeping of repo.attach (handlers_repo_attach.go).
+	repoAttach repoAttachState
 
 	// hub carries events published by handlers to session.events streams.
 	hub *eventHub
@@ -531,6 +533,8 @@ func (s *Server) dispatch(ctx context.Context, line []byte) Response {
 		return s.handleMove(ctx, req)
 	case "session.pin":
 		return s.handlePin(ctx, req)
+	case "repo.attach", "repo.approve", "repo.refuse":
+		return s.dispatchRepoAttach(ctx, req)
 	case "session.forget":
 		return s.handleForget(ctx, req)
 	case "session.restart", "session.revive", "session.terminate", "session.land", "session.limits", "session.adopt_scope", "repo.list", "host.stats", "host.version", "host.update", "resources.get", "resources.settings", "resources.settings_set":
