@@ -450,10 +450,11 @@ type memberSetter interface {
 	SetSessionRepos(ctx context.Context, sessionID string, members []domain.SessionRepo) error
 }
 
-// saveMembers stores a workspace session's members in the laptop database,
-// so a restart lists them before serve announces the session again.
+// saveMembers stores a session's members (workspace or attached) in the
+// laptop database, so a restart lists them before serve announces the
+// session again.
 func (m *Model) saveMembers(s domain.Session) {
-	if !s.IsWorkspace() || m.db == nil {
+	if !s.HasMembers() || m.db == nil {
 		return
 	}
 	if setter, ok := m.db.(memberSetter); ok {

@@ -28,10 +28,12 @@ const terminateServeTimeout = 4 * time.Minute
 const workspaceServeStep = 1
 
 // terminateViaServe reports whether s is torn down by serve's session.terminate
-// rather than the TUI's own steps by default: true only for a workspace
-// session. X sends guessed-finished children there too (startServeTerminate).
+// rather than the TUI's own steps by default: true for a session with member
+// repositories (a workspace session, or a plain one with attached repos),
+// whose member worktrees only serve removes. X sends guessed-finished
+// children there too (startServeTerminate).
 func terminateViaServe(s domain.Session) bool {
-	return s.IsWorkspace()
+	return s.HasMembers()
 }
 
 // viaServe is terminateViaServe for a teardown in progress: a running one
