@@ -39,14 +39,8 @@ func (s *Server) FeedPushTargets(ctx context.Context) ([]feedpush.Target, error)
 			Hidden:    sess.Role.Hidden(),
 			Ended:     sess.AgentEnded,
 		}
-		if sess.IsWorkspace() {
-			for _, m := range sess.Members {
-				if m.Repo != "" {
-					t.Repos = append(t.Repos, strings.ToLower(m.Repo))
-				}
-			}
-		} else if sess.RepoName != "" {
-			t.Repos = []string{strings.ToLower(sess.RepoName)}
+		for _, r := range sess.Repos() {
+			t.Repos = append(t.Repos, strings.ToLower(r))
 		}
 		if loader != nil && !t.Hidden && !t.Ended {
 			t.PR = s.feedPushPR(ctx, loader, sess)
@@ -58,19 +52,10 @@ func (s *Server) FeedPushTargets(ctx context.Context) ([]feedpush.Target, error)
 
 // feedPushPR is the first watched PR of the session as owner/name#n.
 func (s *Server) feedPushPR(ctx context.Context, l prWatchLoader, sess domain.Session) string {
-	repos := []string{sess.RepoName}
-	if sess.IsWorkspace() {
-		repos = repos[:0]
-		for _, m := range sess.Members {
-			repos = append(repos, m.Repo)
-		}
-	}
-	for _, repo := range repos {
-		if repo == "" {
-			continue
-		}
+	for _, repo := range sess.Repos() {
+		// A's row is keyed "" in a plain session; every other row by slug.
 		key := repo
-		if !sess.IsWorkspace() {
+		if !sess.IsWorkspace() && strings.EqualFold(repo, sess.RepoName) {
 			key = ""
 		}
 		st, err := l.LoadPRWatchRepo(ctx, sess.ID, key)

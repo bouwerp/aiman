@@ -366,15 +366,17 @@ func (s *Server) handoverInput(ctx context.Context, sess domain.Session, reason,
 	stat := ""
 	var repoDiffs []handover.RepoDiff
 	if s.remote != nil {
-		if sess.IsWorkspace() {
-			// The workspace directory is not a git repository: diff each
+		if sess.HasMembers() {
+			// A workspace directory is not a git repository: diff each
 			// member in its own worktree against its own base.
 			repoDiffs = memberDiffStats(ctx, s.remote, sess.Members)
-		} else {
+		}
+		if !sess.IsWorkspace() {
 			stat = diffStat(ctx, s.remote, dir, base)
 		}
 	}
 	return handover.Input{
+		PrimaryDiff: !sess.IsWorkspace(),
 		Label:       handoverLabel(sess),
 		Reason:      reason,
 		Agent:       sess.AgentName,
