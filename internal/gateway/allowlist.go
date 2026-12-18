@@ -85,6 +85,7 @@ var (
 		"pty.input", "pty.create", "pty.run", "pty.kill", "pty.forget",
 		"session.create", "session.restart", "session.revive", "session.forget",
 		"review.post",
+		"repo.approve", "repo.refuse",
 		"agents.update", "agents.install", "agents.move_prefix",
 		"aws.login_start", "aws.login_code", "aws.logout", "aws.credentials_put",
 		"overview.run",

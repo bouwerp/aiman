@@ -253,7 +253,7 @@ func TestCIGateWorkspaceSkipsVerify(t *testing.T) {
 		t.Fatalf("create before b's local gate: %+v, want refused", gate)
 	}
 	p3Pass(t, srv, "ws", "o/b")
-	const skip = "verify does not cover multi-repo sessions yet"
+	const skip = "verify does not cover this repository of the session yet"
 	for _, c := range []struct{ kind, cmd string }{
 		{"create", "gh -R o/b pr create"},
 		{"ready", "gh -R o/b pr ready"},

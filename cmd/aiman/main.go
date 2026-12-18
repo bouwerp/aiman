@@ -381,6 +381,8 @@ func runSubcommand(rest []string) (handled bool, err error) {
 		return true, runSecret(rest[1:])
 	case "review":
 		return true, runReview(rest[1:], os.Getenv)
+	case "repo":
+		return true, runRepo(rest[1:], os.Getenv)
 	case "ci":
 		return true, runCI(rest[1:], os.Getenv)
 	case "steer":
