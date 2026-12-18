@@ -177,22 +177,22 @@ func TestAttachedGateLocalAndStatus(t *testing.T) {
 	r := newRA2Rig(t)
 	p3Pass(t, r.srv, "s1", "o/b")
 	type status struct {
-		Record *cigate.Record `json:"record"`
+		Status CIStatus `json:"status"`
 	}
 	var st status
 	rpcOK(t, r.srv, "", "ci.status", map[string]any{"session": "s1", "repo": "o/b"}, &st)
-	if st.Record == nil || st.Record.Status != cigate.StatusPass {
-		t.Fatalf("status of b by repo = %+v, want b's pass", st.Record)
+	if st.Status.Record == nil || st.Status.Record.Status != cigate.StatusPass {
+		t.Fatalf("status of b by repo = %+v, want b's pass", st.Status.Record)
 	}
 	st = status{}
 	rpcOK(t, r.srv, "", "ci.status", map[string]any{"session": "s1", "cwd": r.b}, &st)
-	if st.Record == nil || st.Record.Status != cigate.StatusPass {
-		t.Fatalf("status of b by cwd = %+v, want b's pass", st.Record)
+	if st.Status.Record == nil || st.Status.Record.Status != cigate.StatusPass {
+		t.Fatalf("status of b by cwd = %+v, want b's pass", st.Status.Record)
 	}
 	st = status{}
 	rpcOK(t, r.srv, "", "ci.status", map[string]any{"session": "s1"}, &st)
-	if st.Record != nil {
-		t.Fatalf("status with no repo or cwd = %+v, want a's (no run yet)", st.Record)
+	if st.Status.Record != nil {
+		t.Fatalf("status with no repo or cwd = %+v, want a's (no run yet)", st.Status.Record)
 	}
 }
 
