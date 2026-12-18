@@ -561,7 +561,7 @@ func (s *Server) ciGateFor(ctx context.Context, id string, t ciTarget, kind ciga
 
 // workspaceVerifyNote is the reason an allowed create or ready of a
 // workspace member carries while verify.before_pr is on.
-const workspaceVerifyNote = "aiman: verify does not cover multi-repo sessions yet; the local gate was checked for this repository only"
+const workspaceVerifyNote = "aiman: verify does not cover this repository of the session yet; the local gate was checked for this repository only"
 
 // handleCIGateWorkspace judges ci.gate for a workspace session whose call
 // named no repo: the command must place the push or PR in one member.

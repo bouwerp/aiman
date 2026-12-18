@@ -61,6 +61,7 @@ func TestPushKindsMatchPhoneStates(t *testing.T) {
 		domain.NotifyError,
 		domain.NotifyKind("aws_expiring"), // docs/specs/aws-phone-mint.md
 		domain.NotifyLocalModelFound,      // docs/specs/local-models-ux.md §3
+		domain.NotifyRepoAttach,           // docs/specs/repo-attach.md §9
 	}
 	if len(pushKinds) != len(want) {
 		t.Errorf("pushKinds = %v, want exactly %v", pushKinds, want)

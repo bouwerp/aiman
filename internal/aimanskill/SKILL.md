@@ -106,6 +106,15 @@ The agent starts in the workspace directory `<root>/<branch>@ws/`. It is not a g
 
 `aiman land`, `session create --for`, the harness and verify refuse a multi-repo session (`invalid_params`). The PR gate does not ask for verify in such a session.
 
+## Attached repositories
+
+A session can attach a second repository later: `aiman repo attach owner/name [--base B]`. It opens a gate; the operator approves it (`aiman repo approve owner/name --session S`) or refuses it (`aiman repo refuse`). `aiman repo list` shows what is attached. A plain session with attached repositories is not a workspace:
+
+1. Its working directory is the first repository's (A's) git checkout; attached repositories sit beside it, each on its own worktree.
+2. Children, `aiman land`, the harness, verify and design apply to A.
+3. A child that needs B attaches it itself.
+4. Name the repository in every push and PR: `git -C <dir> push`, `gh -R <slug> pr create`.
+
 ## Prompt and wait
 
 ```bash

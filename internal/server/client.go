@@ -404,6 +404,8 @@ func slowCall(method string) (time.Duration, bool) {
 		return 30 * time.Second, true
 	case "session.terminate":
 		return SessionTerminateTimeout + 15*time.Second, true
+	case "repo.attach", "repo.approve":
+		return RepoAttachTimeout + 15*time.Second, true
 	case "session.land":
 		return SessionLandTimeout + 15*time.Second, true
 	case "repo.list":

@@ -1181,7 +1181,10 @@ components:
           description: Launch effort, with the same rules as model.
         repo:
           type: string
-          description: session.create, owner/name from repo.list. Required unless quick or repos.
+          description: >
+            session.create, owner/name from repo.list. Required unless quick or
+            repos. repo.attach, repo.approve and repo.refuse: the owner/name to
+            attach, required.
         repos:
           type: array
           minItems: 2
@@ -1209,7 +1212,10 @@ components:
           description: session.create starts from this existing branch instead of cutting one.
         base:
           type: string
-          description: session.create, the ref to cut the branch from.
+          description: >
+            session.create, the ref to cut the branch from. repo.attach, the ref
+            to cut the attached repository's branch from (empty is its default
+            branch; held in serve's memory with the pending request).
         quick:
           type: boolean
           description: session.create, an ad-hoc session with no repository or worktree.
@@ -1432,6 +1438,7 @@ components:
             - $ref: "#/components/schemas/PushRegisterResult"
             - $ref: "#/components/schemas/PushUnregisterResult"
             - $ref: "#/components/schemas/RepoListResult"
+            - $ref: "#/components/schemas/RepoAttachResult"
             - $ref: "#/components/schemas/SessionTerminatedResult"
             - $ref: "#/components/schemas/SessionReviveResult"
             - $ref: "#/components/schemas/HostStatsResult"
@@ -2113,6 +2120,42 @@ components:
                   list, such as Pi, which lists its models at run time.
                 items:
                   type: string
+    RepoAttachResult:
+      type: object
+      description: >
+        repo.attach {session, repo, base?}: a session caller opens the gate and
+        gets state pending with the to-do id; the operator's call attaches and
+        gets state attached with the member. repo.approve attaches the pending
+        request (invalid_params when no gate is open) and repo.refuse drops it
+        (state refused). repo.approve and repo.refuse are destructive device
+        methods; repo.attach is on no device list.
+      required: [type, state, session, repo]
+      properties:
+        type:
+          type: string
+          const: repo_attach
+        state:
+          type: string
+          enum: [pending, attached, refused]
+        session:
+          type: string
+        repo:
+          type: string
+        todo:
+          type: string
+          description: The gate's to-do id, for state pending.
+        member:
+          type: object
+          description: The attached repository, for state attached.
+          properties:
+            repo:
+              type: string
+            branch:
+              type: string
+            base_branch:
+              type: string
+            worktree_path:
+              type: string
     RepoListResult:
       type: object
       description: >
