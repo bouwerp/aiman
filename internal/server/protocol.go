@@ -15,6 +15,10 @@ const (
 	CodeAlreadyRunning   = "already_running"
 	CodeAgentBlocked     = "agent_blocked"
 	CodeTimeout          = "timeout"
+	// CodeRepoUnreachable refuses repo.attach for a repository the host cannot read.
+	CodeRepoUnreachable = "repo_unreachable"
+	// CodeWorktreeExists refuses an attach whose branch or directory is taken.
+	CodeWorktreeExists   = "worktree_exists"
 	CodeCreateFailed     = "create_failed"
 	CodePublishFailed    = "publish_failed"
 	CodeJiraUnavailable  = "jira_unavailable"

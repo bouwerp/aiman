@@ -218,6 +218,14 @@ const (
 	EventHarnessImageApproved EventKind = "harness.image_approved"
 	// EventHarnessImageBlocked records a blocked digest: digest, ref and reasons.
 	EventHarnessImageBlocked EventKind = "harness.image_blocked"
+	// EventRepoAttachRequested records a request to attach a repository: repo, base.
+	EventRepoAttachRequested EventKind = "repo.attach_requested"
+	// EventRepoAttached records an attached repository: repo, branch, path.
+	EventRepoAttached EventKind = "repo.attached"
+	// EventRepoAttachRefused records the operator dropping a repo gate: repo.
+	EventRepoAttachRefused EventKind = "repo.attach_refused"
+	// EventRepoAttachFailed records an attach that did not complete: repo, reason.
+	EventRepoAttachFailed EventKind = "repo.attach_failed"
 )
 
 // HarnessImageLedger is the ledger id of the harness image rows. An image

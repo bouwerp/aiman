@@ -745,7 +745,7 @@ func RevivePTYSession(ctx context.Context, remote TerminalExecutor, s *domain.Se
 	for k, v := range aimanRuntimeEnv(s) {
 		env[k] = v
 	}
-	if s.IsWorkspace() {
+	if s.HasMembers() {
 		TrustWorkspacePaths(ctx, remote, s.WorkingDirectory, "")
 		TrustWorkspaceMembers(ctx, remote, *s)
 	}
@@ -857,9 +857,9 @@ func LaunchEnv(env map[string]string, command string, noUpdateGuard bool) {
 }
 
 // TrustWorkspaceMembers adds safe.directory for each member worktree of a
-// workspace session: every member is its own git repository, and the agent
-// runs git in them from the workspace directory. Other sessions are left
-// alone.
+// session with members, a workspace session or a plain one with attached
+// repositories: every member is its own git repository, and the agent runs
+// git in them from the session directory. Other sessions are left alone.
 func TrustWorkspaceMembers(ctx context.Context, remote TerminalExecutor, s domain.Session) {
 	for _, mem := range s.Members {
 		if mem.WorktreePath == "" {
