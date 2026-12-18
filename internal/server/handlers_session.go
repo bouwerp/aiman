@@ -81,7 +81,9 @@ type SessionInfo struct {
 	// Tunnels are laptop↔remote forwards; review.debug fills them with the
 	// host-published debug ports so the TUI can forward them.
 	Tunnels []domain.Tunnel `json:"tunnels,omitempty"`
-	// Repos are a workspace session's member repositories, in order.
+	// Repos are the session's member repositories, in order: a workspace
+	// session's members, or the repositories attached to a plain session.
+	// The session's own repository (RepoName) is never listed here.
 	Repos []SessionRepoInfo `json:"repos,omitempty"`
 	// Limits is what is left of the allowance of the provider this session's
 	// agent runs on. Only session.get fills it, and it is absent when the agent
@@ -1542,12 +1544,29 @@ func (s *Server) discardChild(ctx context.Context, sess domain.Session) error {
 	}
 	if sess.IsWorkspace() {
 		s.discardMembers(ctx, sess)
-	} else if s.remote != nil && sess.WorktreePath != "" {
-		if _, err := s.remote.Execute(ctx, discardWorktreeScript(sess.WorktreePath, sess.Branch)); err != nil {
-			log.Printf("session.create: remove worktree of %s: %v", sess.ID, err)
+	} else if s.remote != nil {
+		// A plain session's attached members go first, then its own worktree.
+		s.discardAttached(ctx, sess)
+		if sess.WorktreePath != "" {
+			if _, err := s.remote.Execute(ctx, discardWorktreeScript(sess.WorktreePath, sess.Branch)); err != nil {
+				log.Printf("session.create: remove worktree of %s: %v", sess.ID, err)
+			}
 		}
 	}
 	return s.dropSession(ctx, sess, "discard")
+}
+
+// discardAttached removes the member worktrees attached to a plain session.
+// It leaves the session's own worktree alone.
+func (s *Server) discardAttached(ctx context.Context, sess domain.Session) {
+	for _, m := range sess.Members {
+		if m.WorktreePath == "" {
+			continue
+		}
+		if _, err := s.remote.Execute(ctx, discardWorktreeScript(m.WorktreePath, m.Branch)); err != nil {
+			log.Printf("session.create: remove attached %s of %s: %v", m.Repo, sess.ID, err)
+		}
+	}
 }
 
 // discardWorktreeScript removes a linked worktree and its branch from the main

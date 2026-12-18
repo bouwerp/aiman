@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -10,7 +11,8 @@ import (
 // holds the id of the workspace session the worktree belongs to.
 const WorkspaceMarkerFile = "aiman-workspace"
 
-// SessionRepo is one repository of a multi-repo (workspace) session.
+// SessionRepo is one repository of a session besides its own: a member of a
+// multi-repo (workspace) session, or a repository attached to a plain session.
 type SessionRepo struct {
 	Repo         string
 	Branch       string
@@ -19,8 +21,34 @@ type SessionRepo struct {
 	Ord          int
 }
 
-// IsWorkspace reports whether the session spans several repositories.
-func (s Session) IsWorkspace() bool { return len(s.Members) > 0 }
+// IsWorkspace reports whether the session directory is not a git checkout: a
+// session created over several repositories, whose members live under its
+// workspace directory. A plain session with attached repositories is not one.
+func (s Session) IsWorkspace() bool { return len(s.Members) > 0 && s.RepoName == "" }
+
+// HasMembers reports whether the session has repositories besides (or, for a
+// workspace session, instead of) its own.
+func (s Session) HasMembers() bool { return len(s.Members) > 0 }
+
+// Repos lists the slugs the session works in: RepoName first when set, then
+// each member in Ord order, without duplicates ignoring case. It is nil for a
+// session with neither.
+func (s Session) Repos() []string {
+	members := slices.Clone(s.Members)
+	slices.SortStableFunc(members, func(a, b SessionRepo) int { return a.Ord - b.Ord })
+	var out []string
+	add := func(slug string) {
+		if slug == "" || slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, slug) }) {
+			return
+		}
+		out = append(out, slug)
+	}
+	add(s.RepoName)
+	for _, m := range members {
+		add(m.Repo)
+	}
+	return out
+}
 
 // MemberFor returns the member whose worktree is path or contains it. It
 // compares cleaned paths on a separator boundary and never touches the disk.

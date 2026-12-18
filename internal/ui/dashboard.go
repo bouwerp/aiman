@@ -305,8 +305,10 @@ func (i item) Description() string {
 		agentPart = legacyTmuxBadge + agentPart
 	}
 	repo := i.session.RepoName
-	if i.session.IsWorkspace() {
-		repo = workspaceRepoLabel(i.session)
+	if i.session.HasMembers() {
+		// A workspace lists its members; a plain session with attached
+		// repositories its own first, then each member.
+		repo = strings.Join(i.session.Repos(), ", ")
 	}
 	createdPart := ""
 	if !i.session.CreatedAt.IsZero() {
@@ -1365,8 +1367,18 @@ func (m *Model) fetchGitStatus(s domain.Session, class fetchClass) tea.Cmd {
 			return gitStatusMsg{session: key, members: members, err: err}
 		}
 		status, err := gitStatusFetch(ctx, cfg, s)
+		msg := gitStatusMsg{session: key, status: status, err: err}
+		if s.HasMembers() {
+			// A plain session with attached repositories reads its own
+			// checkout as usual plus one status per member.
+			members, merr := fetchMemberGitStatus(ctx, cfg, s)
+			msg.members = members
+			if err == nil {
+				err = merr
+			}
+		}
 		release(callTimedOut(err))
-		return gitStatusMsg{session: key, status: status, err: err}
+		return msg
 	}
 }
 
@@ -6768,7 +6780,8 @@ func (m *Model) handleRepoPickerUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // branchInUse reports a live session on the create's host working on branch
 // in any repository the create names: its repo, or each workspace member.
-// A workspace session counts through each of its members.
+// A session counts through every repository it has (Repos: its own and each
+// member).
 func (m *Model) branchInUse(cs *creatingSession, branch, placeholderID string) bool {
 	repos := []string{cs.cfg.Repo.Name}
 	if len(cs.cfg.Workspace) > 0 {
@@ -6782,15 +6795,8 @@ func (m *Model) branchInUse(cs *creatingSession, branch, placeholderID string) b
 			s.Status == domain.SessionStatusCleanup || s.Status == domain.SessionStatusError {
 			continue
 		}
-		held := []string{s.RepoName}
-		if s.IsWorkspace() {
-			held = held[:0]
-			for _, mem := range s.Members {
-				held = append(held, mem.Repo)
-			}
-		}
 		for _, want := range repos {
-			for _, have := range held {
+			for _, have := range s.Repos() {
 				if strings.EqualFold(want, have) {
 					return true
 				}
