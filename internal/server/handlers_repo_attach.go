@@ -404,9 +404,9 @@ func (s *Server) attachRepo(ctx context.Context, id string, spec domain.RepoSpec
 	st := &s.repoAttach
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	fail := func(err error) (domain.SessionRepo, error) {
+	fail := func(err error) error {
 		s.attachFailed(context.WithoutCancel(ctx), id, spec.Repo, err)
-		return domain.SessionRepo{}, err
+		return err
 	}
 
 	sessPtr, err := s.repo.Get(ctx, id)
@@ -427,14 +427,14 @@ func (s *Server) attachRepo(ctx context.Context, id string, spec domain.RepoSpec
 	}
 	member, err := st.attacher.Attach(ctx, sess, spec)
 	if err != nil {
-		return fail(err)
+		return domain.SessionRepo{}, fail(err)
 	}
 	// The worktree exists. Whatever stops here removes it.
 	undo := func(reason error) (domain.SessionRepo, error) {
 		if rerr := st.attacher.Remove(context.WithoutCancel(ctx), sess, member); rerr != nil {
 			log.Printf("repo attach: remove %s of %s: %v", member.Repo, id, rerr)
 		}
-		return fail(reason)
+		return domain.SessionRepo{}, fail(reason)
 	}
 	curPtr, err := s.repo.Get(ctx, id)
 	if err != nil || curPtr == nil {
