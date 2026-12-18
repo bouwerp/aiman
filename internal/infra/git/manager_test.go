@@ -123,7 +123,7 @@ func TestSetupRemoteWorktreeFromBranch_WorktreeAlreadyExists(t *testing.T) {
 
 func TestSetupRemoteWorktreeFromBranch_LocalBranchAlreadyExists_FallsBack(t *testing.T) {
 	mgr := NewManager(nil)
-	worktreeDir, err := scopedWorktreeDir("myrepo", "feature-x")
+	worktreeDir, err := ScopedWorktreeDir("myrepo", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestSetupRemoteWorktreeFromBranch_LocalBranchAlreadyExists_FallsBack(t *tes
 
 func TestSetupRemoteWorktreeFromBranch_DirectoryAlreadyExists(t *testing.T) {
 	mgr := NewManager(nil)
-	worktreeDir, err := scopedWorktreeDir("myrepo", "feature-x")
+	worktreeDir, err := ScopedWorktreeDir("myrepo", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +185,11 @@ func TestSetupRemoteWorktreeFromBranch_DirectoryAlreadyExists(t *testing.T) {
 }
 
 func TestScopedWorktreeDir_NamespacesByRepo(t *testing.T) {
-	first, err := scopedWorktreeDir("org/repo-a", "feature-x")
+	first, err := ScopedWorktreeDir("org/repo-a", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := scopedWorktreeDir("org/repo-b", "feature-x")
+	second, err := ScopedWorktreeDir("org/repo-b", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,11 +202,11 @@ func TestScopedWorktreeDir_NamespacesByRepo(t *testing.T) {
 }
 
 func TestScopedWorktreeDir_UsesCollisionSafeSeparator(t *testing.T) {
-	first, err := scopedWorktreeDir("org/foo--bar", "baz")
+	first, err := ScopedWorktreeDir("org/foo--bar", "baz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := scopedWorktreeDir("org/foo", "bar--baz")
+	second, err := ScopedWorktreeDir("org/foo", "bar--baz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,14 +216,14 @@ func TestScopedWorktreeDir_UsesCollisionSafeSeparator(t *testing.T) {
 }
 
 func TestSetupRemoteWorktree_RejectsEmptyBranchDir(t *testing.T) {
-	if _, err := scopedWorktreeDir("myrepo", "   "); err == nil {
+	if _, err := ScopedWorktreeDir("myrepo", "   "); err == nil {
 		t.Fatal("expected empty branch name error")
 	}
 }
 
 func TestFindExistingWorktree_FallsBackToLegacyPathForSameRepo(t *testing.T) {
 	mgr := NewManager(nil)
-	worktreeDir, err := scopedWorktreeDir("myrepo", "feature-x")
+	worktreeDir, err := ScopedWorktreeDir("myrepo", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestEnsureHealthyRepo_InvalidGitDirWithLinkedWorktrees_BlocksRecovery(t *te
 
 func TestSetupRemoteWorktree_DisablesSparseCheckoutPerWorktree(t *testing.T) {
 	mgr := NewManager(nil)
-	worktreeDir, err := scopedWorktreeDir("myrepo", "feature-x")
+	worktreeDir, err := ScopedWorktreeDir("myrepo", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -883,7 +883,7 @@ func TestSetupRemoteWorktreeQuotesBranchForTheShell(t *testing.T) {
 // A branch origin already has is checked out from origin/<branch> with
 // tracking; the reported base stays the one the caller asked for.
 func TestSetupRemoteWorktree_ExistingRemoteBranchCommand(t *testing.T) {
-	worktreeDir, err := scopedWorktreeDir("myrepo", "feature-x")
+	worktreeDir, err := ScopedWorktreeDir("myrepo", "feature-x")
 	if err != nil {
 		t.Fatal(err)
 	}

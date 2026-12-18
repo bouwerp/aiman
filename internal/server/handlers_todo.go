@@ -367,13 +367,17 @@ func (s *Server) handleTodo(ctx context.Context, req Request) Response {
 	}
 	fromSession := s.isSessionCall(ctx, req)
 	var closedImages []string
-	list, err := s.MutateTodos(ctx, sess, author, guardGate(fromSession, watchImageGates(fn, &closedImages)))
+	var gates repoGateChanges
+	list, err := s.MutateTodos(ctx, sess, author, guardGate(fromSession, watchRepoGates(watchImageGates(fn, &closedImages), &gates)))
 	if err != nil {
 		return todoErrResp(req.ID, err)
 	}
 	if !fromSession {
 		// The operator closing gate:image:<digest> (TUI ctrl+t) approves it.
 		s.approveClosedImageGates(closedImages)
+		// The operator closing gate:repo:<slug> attaches it; dropping it refuses.
+		s.approveClosedRepoGates(sess, gates.closed)
+		s.refuseDroppedRepoGates(ctx, sess, gates.dropped)
 	}
 	return todoListResp(req.ID, list)
 }
@@ -651,6 +655,22 @@ func watchImageGates(fn func(*domain.TodoList) error, closed *[]string) func(*do
 			return err
 		}
 		*closed = todo.ClosedImageGates(prev, *l)
+		return nil
+	}
+}
+
+// repoGateChanges records the repo gates a to-do write closed and dropped.
+type repoGateChanges struct{ closed, dropped []string }
+
+// watchRepoGates wraps fn and records the repo gates it closes and drops.
+func watchRepoGates(fn func(*domain.TodoList) error, out *repoGateChanges) func(*domain.TodoList) error {
+	return func(l *domain.TodoList) error {
+		prev := *l
+		prev.Items = append([]domain.TodoItem(nil), l.Items...)
+		if err := fn(l); err != nil {
+			return err
+		}
+		out.closed, out.dropped = todo.ClosedRepoGates(prev, *l), todo.DroppedRepoGates(prev, *l)
 		return nil
 	}
 }

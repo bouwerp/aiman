@@ -114,18 +114,14 @@ func (m *FlowManager) createWorkspaceSession(ctx context.Context, sshMgr domain.
 			WorktreePath: memberPath,
 			Ord:          i,
 		})
-		memberCfg := config
-		memberCfg.Workspace = nil
-		memberCfg.Repo = repo
-		if setup, logPath := m.applyBootstrap(ctx, sshMgr, memberCfg, memberPath); logPath != "" {
-			setupNotes = append(setupNotes, bootstrapPromptNote(setup, logPath))
-		}
-		_ = m.gitManager.EnsureAimanSessionFilesGitignored(ctx, sshMgr, memberPath)
-		if _, err := sshMgr.Execute(ctx, workspaceMarkerScript(memberPath, session.ID)); err != nil {
+		note, err := m.prepareMember(ctx, sshMgr, config, repo, memberPath, session.ID)
+		if err != nil {
 			rollback()
 			return nil, fmt.Errorf("mark %s as a workspace member: %w", spec.Repo, err)
 		}
-		_, _ = sshMgr.Execute(ctx, "git config --global --add safe.directory "+shellx.Quote(memberPath))
+		if note != "" {
+			setupNotes = append(setupNotes, note)
+		}
 	}
 
 	session.WorktreePath = ws
@@ -140,6 +136,27 @@ func (m *FlowManager) createWorkspaceSession(ctx context.Context, sshMgr domain.
 		return nil, err
 	}
 	return sess, nil
+}
+
+// prepareMember runs the steps every member worktree gets once it exists:
+// the repository's bootstrap, the session-file gitignore rule, the workspace
+// marker (so discovery never offers the worktree as a session) and
+// safe.directory. It returns the bootstrap's prompt note, if any; an error
+// means the marker could not be written.
+func (m *FlowManager) prepareMember(ctx context.Context, sshMgr domain.RemoteExecutor, config domain.SessionConfig, repo domain.Repo, memberPath, sessionID string) (string, error) {
+	memberCfg := config
+	memberCfg.Workspace = nil
+	memberCfg.Repo = repo
+	var note string
+	if setup, logPath := m.applyBootstrap(ctx, sshMgr, memberCfg, memberPath); logPath != "" {
+		note = bootstrapPromptNote(setup, logPath)
+	}
+	_ = m.gitManager.EnsureAimanSessionFilesGitignored(ctx, sshMgr, memberPath)
+	if _, err := sshMgr.Execute(ctx, workspaceMarkerScript(memberPath, sessionID)); err != nil {
+		return note, err
+	}
+	_, _ = sshMgr.Execute(ctx, "git config --global --add safe.directory "+shellx.Quote(memberPath))
+	return note, nil
 }
 
 // launchWorkspace writes the session files into the workspace directory,
@@ -226,6 +243,12 @@ func WorkspaceRemoveDirScript(ws string) string {
 // workspaceReposHeading opens the task file's list of member repositories.
 const workspaceReposHeading = "## Repositories"
 
+// workspaceRepoRules ends the repositories section.
+const workspaceRepoRules = "\nRules:\n\n" +
+	"- Read each repository's CLAUDE.md or AGENTS.md before you edit it.\n" +
+	"- Commit and push in each repository on its own; open one PR per repository.\n" +
+	"- Name the repository in every command, as a simple command: push with `git -C <member dir> push`, open a PR with `gh -R <owner/repo> pr create`, run local CI with `aiman ci local --repo <owner/repo>`. A plain `git push` or `gh pr create` is refused here.\n"
+
 // WorkspaceRepositoriesSection is the task file section listing a workspace
 // session's members and how to work across them.
 func WorkspaceRepositoriesSection(members []domain.SessionRepo) string {
@@ -239,11 +262,71 @@ func WorkspaceRepositoriesSection(members []domain.SessionRepo) string {
 		}
 		fmt.Fprintf(&b, "- `%s`: branch `%s` from `%s`, at `%s`\n", mem.Repo, mem.Branch, base, mem.WorktreePath)
 	}
-	b.WriteString("\nRules:\n\n")
-	b.WriteString("- Read each repository's CLAUDE.md or AGENTS.md before you edit it.\n")
-	b.WriteString("- Commit and push in each repository on its own; open one PR per repository.\n")
-	b.WriteString("- Name the repository in every command, as a simple command: push with `git -C <member dir> push`, open a PR with `gh -R <owner/repo> pr create`, run local CI with `aiman ci local --repo <owner/repo>`. A plain `git push` or `gh pr create` is refused here.\n")
+	b.WriteString(workspaceRepoRules)
 	return b.String()
+}
+
+// AttachedRepositoriesSection is the task file section of a plain session
+// that has attached repositories: its own repository first, then each member.
+func AttachedRepositoriesSection(sess domain.Session, members []domain.SessionRepo) string {
+	var b strings.Builder
+	b.WriteString(workspaceReposHeading + "\n\n")
+	b.WriteString("This session works in several repositories. Each directory below is its own git repository:\n\n")
+	base := sess.BaseBranch
+	if base == "" {
+		base = "default branch"
+	}
+	fmt.Fprintf(&b, "- `%s`: branch `%s` from `%s`, at `%s` (this worktree)\n", sess.RepoName, sess.Branch, base, sess.WorktreePath)
+	for _, mem := range members {
+		mb := mem.BaseBranch
+		if mb == "" {
+			mb = "default branch"
+		}
+		fmt.Fprintf(&b, "- `%s`: branch `%s` from `%s`, at `%s`\n", mem.Repo, mem.Branch, mb, mem.WorktreePath)
+	}
+	b.WriteString(workspaceRepoRules)
+	return b.String()
+}
+
+// ReplaceWorkspaceRepositories writes the repositories section into dir's
+// task file, replacing the one already there. A plain session's section
+// names its own repository first. The file is created when it is missing.
+func ReplaceWorkspaceRepositories(ctx context.Context, remote remotefile.Writer, dir string, sess domain.Session, members []domain.SessionRepo) error {
+	p := filepath.Join(dir, domain.AimanTaskFileName)
+	out, err := remote.Execute(ctx, fmt.Sprintf("echo %s; cat -- %s 2>/dev/null || true", taskBriefMarker, shellx.Quote(p)))
+	if err != nil {
+		return fmt.Errorf("read %s: %w", domain.AimanTaskFileName, err)
+	}
+	_, existing, _ := strings.Cut(out, taskBriefMarker+"\n")
+	body := strings.TrimPrefix(existing, domain.AimanScaffoldHeader)
+	section := WorkspaceRepositoriesSection(members)
+	if !sess.IsWorkspace() {
+		section = AttachedRepositoriesSection(sess, members)
+	}
+	body = joinTaskSections(section, dropRepositoriesSection(body))
+	_, err = remotefile.WriteIfChanged(ctx, remote, p, []byte(domain.AimanScaffoldHeader+body))
+	return err
+}
+
+// dropRepositoriesSection removes the repositories section from a task file
+// body: from its heading to the next level-two heading or the end.
+func dropRepositoriesSection(body string) string {
+	var head, rest string
+	switch {
+	case strings.HasPrefix(body, workspaceReposHeading+"\n"):
+		rest = body
+	default:
+		i := strings.Index(body, "\n"+workspaceReposHeading+"\n")
+		if i < 0 {
+			return body
+		}
+		head, rest = body[:i+1], body[i+1:]
+	}
+	tail := ""
+	if j := strings.Index(rest[len(workspaceReposHeading):], "\n## "); j >= 0 {
+		tail = rest[len(workspaceReposHeading)+j+1:]
+	}
+	return head + tail
 }
 
 // WriteWorkspaceRepositories puts the repositories section at the top of

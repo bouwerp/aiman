@@ -49,7 +49,7 @@ func (m *Manager) SetupRemotePRWorktree(ctx context.Context, remote domain.Remot
 	if err := matchOrigin(origin, repoPath, repo.Name); err != nil {
 		return domain.Worktree{}, err
 	}
-	dir, err := scopedWorktreeDir(repo.Name, fmt.Sprintf("pr-%d", number))
+	dir, err := ScopedWorktreeDir(repo.Name, fmt.Sprintf("pr-%d", number))
 	if err != nil {
 		return domain.Worktree{}, err
 	}

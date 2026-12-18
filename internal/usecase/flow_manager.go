@@ -558,9 +558,9 @@ func (m *FlowManager) finaliseCreate(ctx context.Context, sshMgr domain.RemoteEx
 	graphRoots := []string{session.WorktreePath}
 	if session.IsWorkspace() {
 		graphRoots = graphRoots[:0]
-		for _, mem := range session.Members {
-			graphRoots = append(graphRoots, mem.WorktreePath)
-		}
+	}
+	for _, mem := range session.Members {
+		graphRoots = append(graphRoots, mem.WorktreePath)
 	}
 	for _, root := range graphRoots {
 		if root == "" {

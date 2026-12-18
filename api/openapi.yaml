@@ -646,6 +646,8 @@ components:
             - harness_image_resolve_failed
             - harness_image_too_large
             - harness_image_not_pending
+            - repo_unreachable
+            - worktree_exists
             - harness_debug_unsupported
             - harness_debug_busy
             - server_busy
@@ -846,6 +848,9 @@ components:
             - session.rename
             - session.move
             - session.pin
+            - repo.attach
+            - repo.approve
+            - repo.refuse
             - session.forget
             - session.restart
             - session.revive

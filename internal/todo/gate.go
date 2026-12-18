@@ -29,6 +29,10 @@ const (
 	// digest waiting for approval; its text names the image and is fixed per
 	// item. Only the operator closes it, which approves the digest.
 	ImageGatePrefix = "gate:image:"
+	// RepoGatePrefix starts the ref of a repository attach gate,
+	// gate:repo:<slug>. Serve opens one when a session asks to attach a
+	// second repository; only the operator closes it, which attaches.
+	RepoGatePrefix = "gate:repo:"
 )
 
 // gateTexts maps each gate ref to its fixed item text.
@@ -40,7 +44,66 @@ var gateTexts = map[string]string{
 
 // ServeOnlyGate reports whether ref is a gate only serve may add.
 func ServeOnlyGate(ref string) bool {
-	return ref == ApproveGateRef || strings.HasPrefix(ref, ImageGatePrefix)
+	return ref == ApproveGateRef || strings.HasPrefix(ref, ImageGatePrefix) || strings.HasPrefix(ref, RepoGatePrefix)
+}
+
+// RepoGateRef is the gate ref of a repository slug, lower case.
+func RepoGateRef(slug string) string { return RepoGatePrefix + strings.ToLower(slug) }
+
+// RepoGateSlug returns the slug of a repo gate ref.
+func RepoGateSlug(ref string) (string, bool) {
+	s, ok := strings.CutPrefix(ref, RepoGatePrefix)
+	return s, ok && s != ""
+}
+
+// RepoGateText is the fixed item text of a repo gate.
+func RepoGateText(slug string) string { return "Repo approved: " + slug }
+
+// AddRepoGate opens the repo gate for slug. An open gate is left alone; a
+// dropped or done one is reopened as pending with its text reset; with none
+// it inserts the open gate before the Done-when item. It reports whether the
+// list changed.
+func AddRepoGate(l *domain.TodoList, slug string) bool {
+	ref := RepoGateRef(slug)
+	for i := range l.Items {
+		it := &l.Items[i]
+		if it.Ref != ref {
+			continue
+		}
+		if gateIsOpen(*it) {
+			return false
+		}
+		it.State, it.Text = domain.TodoPending, RepoGateText(slug)
+		return true
+	}
+	return insertGate(l, ref, RepoGateText(slug))
+}
+
+// ClosedRepoGates returns the slugs whose repo gate was open in prev and is
+// done in next.
+func ClosedRepoGates(prev, next domain.TodoList) []string {
+	return repoGatesBecoming(prev, next, domain.TodoDone)
+}
+
+// DroppedRepoGates returns the slugs whose repo gate was open in prev and is
+// dropped in next.
+func DroppedRepoGates(prev, next domain.TodoList) []string {
+	return repoGatesBecoming(prev, next, domain.TodoDropped)
+}
+
+func repoGatesBecoming(prev, next domain.TodoList, state domain.TodoState) []string {
+	var out []string
+	for _, was := range prev.Items {
+		slug, ok := RepoGateSlug(was.Ref)
+		if !ok || !gateIsOpen(was) {
+			continue
+		}
+		i := slices.IndexFunc(next.Items, func(it domain.TodoItem) bool { return it.ID == was.ID })
+		if i >= 0 && next.Items[i].State == state && next.Items[i].Ref == was.Ref {
+			out = append(out, slug)
+		}
+	}
+	return out
 }
 
 // ImageGateRef is the gate ref of an image digest.
@@ -57,7 +120,10 @@ func isGateRef(ref string) bool {
 	if _, ok := gateTexts[ref]; ok {
 		return true
 	}
-	_, ok := ImageGateDigest(ref)
+	if _, ok := ImageGateDigest(ref); ok {
+		return true
+	}
+	_, ok := RepoGateSlug(ref)
 	return ok
 }
 

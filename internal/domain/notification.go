@@ -33,22 +33,28 @@ const (
 	// NotifyLocalModelFound is a host-level event with no session: detect
 	// found a new local model candidate the operator may enable.
 	NotifyLocalModelFound NotifyKind = "local_model_found"
+	// NotifyRepoAttach is a session asking the operator to attach a second
+	// repository to it.
+	NotifyRepoAttach NotifyKind = "repo_attach"
 )
 
 // AllNotifyKinds returns the supported notification kinds in order.
 func AllNotifyKinds() []NotifyKind {
-	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyAWSExpiring, NotifyLocalModelFound}
+	return []NotifyKind{NotifyWaitingInput, NotifyEnded, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyAgentUpdate, NotifyHostUpdate, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyAWSExpiring, NotifyLocalModelFound, NotifyRepoAttach}
 }
 
 // NeedsYou reports whether the user must act.
 func NeedsYou(k NotifyKind) bool {
 	switch k {
-	case NotifyWaitingInput, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyLocalModelFound:
+	case NotifyWaitingInput, NotifyError, NotifyCIEscalation, NotifyReviewDone, NotifyResources, NotifyHostPressure, NotifyHarnessImage, NotifyLocalModelFound, NotifyRepoAttach:
 		return true
 	default:
 		return false
 	}
 }
+
+// NeedsYou reports whether the kind needs the operator to act.
+func (k NotifyKind) NeedsYou() bool { return NeedsYou(k) }
 
 // EventLabel returns the human label for a notification kind.
 func EventLabel(k NotifyKind) string {
@@ -77,6 +83,8 @@ func EventLabel(k NotifyKind) string {
 		return "AWS credentials expiring"
 	case NotifyLocalModelFound:
 		return "local model found"
+	case NotifyRepoAttach:
+		return "repo attach requested"
 	default:
 		return string(k)
 	}

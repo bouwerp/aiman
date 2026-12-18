@@ -193,7 +193,7 @@ func (m *Manager) matchesAny(s string, patterns []string) bool {
 }
 
 func (m *Manager) SetupWorktree(ctx context.Context, repo domain.Repo, branch string) (domain.Worktree, error) {
-	worktreeDir, err := scopedWorktreeDir(repo.Name, branch)
+	worktreeDir, err := ScopedWorktreeDir(repo.Name, branch)
 	if err != nil {
 		return domain.Worktree{}, err
 	}
@@ -306,7 +306,7 @@ func (m *Manager) SetupRemoteWorktree(ctx context.Context, remote domain.RemoteE
 		repoPath = fmt.Sprintf("%s/%s", cleanRoot, repoName)
 	}
 
-	worktreeDir, err := scopedWorktreeDir(repo.Name, branch)
+	worktreeDir, err := ScopedWorktreeDir(repo.Name, branch)
 	if err != nil {
 		return domain.Worktree{}, err
 	}
@@ -463,7 +463,7 @@ func (m *Manager) SetupRemoteWorktreeFromBranch(ctx context.Context, remote doma
 		return domain.Worktree{}, err
 	}
 
-	worktreeDir, err := scopedWorktreeDir(repo.Name, branch)
+	worktreeDir, err := ScopedWorktreeDir(repo.Name, branch)
 	if err != nil {
 		return domain.Worktree{}, err
 	}
@@ -810,7 +810,7 @@ func (m *Manager) FindExistingWorktree(ctx context.Context, remote domain.Remote
 		}
 	}
 
-	worktreeDir, err := scopedWorktreeDir(repo.Name, branch)
+	worktreeDir, err := ScopedWorktreeDir(repo.Name, branch)
 	if err != nil {
 		return domain.Worktree{}, err
 	}
@@ -879,7 +879,9 @@ func extractRepoName(fullName string) string {
 
 const worktreeDirSeparator = "@"
 
-func scopedWorktreeDir(repoFullName, branch string) (string, error) {
+// ScopedWorktreeDir is the worktree directory name for repo on branch,
+// <repo name>@<branch with / as ->.
+func ScopedWorktreeDir(repoFullName, branch string) (string, error) {
 	branchPart, err := worktreeBranchDir(branch)
 	if err != nil {
 		return "", err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bouwerp/aiman/internal/coordinator"
@@ -299,7 +300,7 @@ func collectRepoCreatedEventsWith(sessions []domain.Session, announced map[strin
 		if s.ID == "" {
 			continue
 		}
-		fp := string(s.Role) + "\x00" + s.ParentID + "\x00" + s.Name + "\x00" + s.Group + "\x00" + strconv.FormatBool(s.Pinned)
+		fp := string(s.Role) + "\x00" + s.ParentID + "\x00" + s.Name + "\x00" + s.Group + "\x00" + strconv.FormatBool(s.Pinned) + "\x00" + strings.Join(s.Repos(), ",")
 		var child *coordinator.ChildVerdict
 		if v, ok := verdicts[s.ID]; ok && s.ParentID != "" {
 			child = &v
