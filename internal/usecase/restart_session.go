@@ -146,14 +146,9 @@ func restartWorkspaceKit(ctx context.Context, remote domain.RemoteExecutor, s do
 	return kit, notes
 }
 
-// workspaceSlugs lists a workspace session's member repositories in order.
-func workspaceSlugs(s domain.Session) []string {
-	slugs := make([]string, len(s.Members))
-	for i, mem := range s.Members {
-		slugs[i] = mem.Repo
-	}
-	return slugs
-}
+// SessionRepoSlugs lists every repository the session works in: its own,
+// then its members in order.
+func SessionRepoSlugs(s domain.Session) []string { return s.Repos() }
 
 // sameAgent reports whether two agent names mean one agent: a display name
 // and its binary ("Claude Code", "claude") do.
@@ -281,10 +276,7 @@ func RestartSession(ctx context.Context, remote domain.RemoteExecutor, engine do
 		}
 	}
 	prompt = restartPrompt(prompt, mode)
-	repos := []string{s.RepoName}
-	if s.IsWorkspace() {
-		repos = workspaceSlugs(*s)
-	}
+	repos := SessionRepoSlugs(*s)
 	prompt = InjectSessionMemory(ctx, remote, SessionPackRequest{
 		Dir:     workingDir,
 		Group:   s.Group,
