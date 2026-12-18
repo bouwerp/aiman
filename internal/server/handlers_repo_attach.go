@@ -434,7 +434,7 @@ func (s *Server) attachRepo(ctx context.Context, id string, spec domain.RepoSpec
 		if rerr := st.attacher.Remove(context.WithoutCancel(ctx), sess, member); rerr != nil {
 			log.Printf("repo attach: remove %s of %s: %v", member.Repo, id, rerr)
 		}
-		return domain.SessionRepo{}, fail(reason)
+		return fail(reason)
 	}
 	curPtr, err := s.repo.Get(ctx, id)
 	if err != nil || curPtr == nil {
