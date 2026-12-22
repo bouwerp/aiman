@@ -1,0 +1,84 @@
+# aws-grants: operator-edited session policy grants
+
+**Rev 3** · project · approved 2026-12-22 ("Approve"; rev 3 adds TUI and phone editing at the operator's request) · design `.aiman_design.md` (published as the `feat-client-aws-policy` design page)
+
+The operator adds or removes IAM statements ("grants") in the session policy that a host's delegated credentials get. The grants and the region lock live in one customer managed policy per delegation. Clients edit it with the operator's own AWS credentials. Serve never edits it.
+
+## 1. Session policy document (piece P1, `internal/infra/awsdelegation/grants.go`)
+
+```go
+const (
+    SessionPolicyPath     = "/aiman/"
+    SessionPolicyPrefix   = "aiman-session-"
+    GrantSidPrefix        = "AimanGrant"
+    MaxManagedPolicyBytes = 6144
+)
+
+// Grant is one Allow statement the operator added.
+type Grant struct {
+    Sid       string         `json:"Sid"`
+    Effect    string         `json:"Effect"` // always "Allow"
+    Action    []string       `json:"Action"`
+    Resource  []string       `json:"Resource"`
+    Condition map[string]any `json:"Condition,omitempty"`
+}
+
+func SessionPolicyName(profile string) string             // "aiman-session-" + profile, chars outside [A-Za-z0-9+=,.@_-] become "-", cut to 128
+func SessionPolicyARN(accountID, profile string) string   // "arn:aws:iam::<account>:policy/aiman/<SessionPolicyName>"
+func NewGrant(actions, resources []string, sid string) (Grant, error)
+func BuildSessionPolicy(regions []string, grants []Grant) (string, error)
+func ParseSessionPolicy(doc string) ([]Grant, error)
+func SessionLockStatements(regions []string) ([]json.RawMessage, error)
+func GrantDiff(before, after []Grant) string
+```
+
+- `NewGrant`: actions and resources trimmed, empty ones dropped, each list non-empty, else an error. An action is `service:Name` (wildcards allowed) or `*`. An empty `sid` derives `AimanGrant` + the first 8 hex of sha256 of the sorted actions and resources joined with `\n`. A given `sid` must match `^AimanGrant[A-Za-z0-9]{1,54}$`.
+- `BuildSessionPolicy`: compact JSON (`json.Marshal`), `Version` `2012-10-17`. Statements in order: the lock statements of `regionPolicyDocument(regions)` unchanged, then the guard statement (below), then the grants in the given order. Errors: no regions, a grant whose `Effect` is not `Allow`, a Sid without the prefix, a duplicate Sid, or a result over `MaxManagedPolicyBytes` (the error names the size and the cap).
+- Guard statement (Sid `AimanGuard`): `Deny` the actions `iam:CreatePolicy`, `iam:CreatePolicyVersion`, `iam:DeletePolicy`, `iam:DeletePolicyVersion`, `iam:SetDefaultPolicyVersion`, `iam:TagPolicy`, `iam:UntagPolicy` on `arn:aws:iam::*:policy/aiman/*`, so a session cannot rewrite its own session policy. The lock already lets a session create and assume a new role (`iam:CreateRole`, `iam:PassRole`), so the lock is not a hard boundary; the guard is defense in depth.
+- `ParseSessionPolicy`: returns only statements whose Sid starts with `GrantSidPrefix`, in document order. `Action` and `Resource` may be a string or a list in the input. Invalid JSON is an error. A doc with no grants returns an empty, non-nil slice.
+- `SessionLockStatements`: the lock plus the guard statement, each compact JSON, exactly as `BuildSessionPolicy` writes them. Clients (TUI, phone) get them through `aws.session_policy_spec` and never rebuild them.
+- `GrantDiff`: one line per changed grant, sorted by Sid: `+ <Sid> Allow <actions comma-joined> on <resources comma-joined>`, `- …` for a removed one, and a removed then an added line for a changed one. Equal inputs give `""`.
+
+### Store (`grants_store.go`)
+
+```go
+type SessionPolicyStore struct {
+    CLI       AWSCLI
+    AccountID string
+}
+
+func (s SessionPolicyStore) Read(ctx context.Context, profile string) (doc, version string, exists bool, err error)
+func (s SessionPolicyStore) Write(ctx context.Context, profile, doc string) (version string, created bool, err error)
+```
+
+- `Read`: `iam get-policy --policy-arn <arn>`; `NoSuchEntity` in the error is `exists=false` with no error. Else `iam get-policy-version --policy-arn <arn> --version-id <DefaultVersionId>`, and `Document` is URL-decoded when it starts with `%`.
+- `Write`: when the policy does not exist, `iam create-policy --policy-name <name> --path /aiman/ --policy-document <doc> --description "aiman session policy for <profile>"`, `created=true`, version `v1`. Else `iam list-policy-versions --policy-arn <arn>`; at 5 versions, `iam delete-policy-version` the oldest non-default (by `CreateDate`) first; then `iam create-policy-version --policy-arn <arn> --policy-document <doc> --set-as-default`, version from the answer.
+- The document goes on argv as one value. It holds no secret.
+
+### Config
+
+`config.AWSDelegation.SessionPolicyARN` and `config.ServeAWSDelegation.SessionPolicyARN`, yaml `session_policy_arn,omitempty`. `MarshalServeConfig` copies it. Set: every AssumeRole mint passes only `--policy-arns <arn>` and no inline policy. Unset: today's inline `session_policy` or region policy.
+
+## 2. Mint paths (P2)
+
+`CredentialOptions.PolicyARNs []string`: non-empty adds `--policy-arns arn=<a>` per ARN and no `--policy`; the root fallback (GetSessionToken) refuses with an error naming the root notice. `awsconsole.AssumeRoleInput.PolicyARNs` the same, on every mint including the refresh loop. `aws.mint_spec` adds `policy_arns` and sends `policy` empty when set. `SigninAssumePolicy` adds `iam:GetPolicy`, `iam:GetPolicyVersion` on `arn:aws:iam::<account>:policy/aiman/aiman-session-*`. `aws.status` owner gains `sso`, written by the SSO login beside the phone put file.
+
+## 3. Permission set reference (P5)
+
+`awsdelegation.AttachSessionPolicyRef(ctx, cli, instanceARN, permissionSetARN, profile)`: `sso-admin attach-customer-managed-policy-reference-to-permission-set` with `Name=<SessionPolicyName>,Path=/aiman/` unless `list-customer-managed-policy-references-in-permission-set` lists it, then `provision-permission-set` only on that first attach. `permission-set-apply` keeps a ref it finds. Never a permissions boundary.
+
+## 4. Serve RPCs (P4, P6)
+
+- `aws.console_refresh {profile}` → `{"type":"aws_console_refresh", profile, expires_at}`: mint again now for a live console session. Operator only (`needs_operator`), destructive device method, `aiman rpc` allowlist, openapi.
+- `aws.session_policy_spec {profile}` → `{"type":"aws_session_policy_spec", profile, policy_name, path, policy_arn, lock_statements, max_bytes, grants_version?, grants_count?}`. `policy_arn` needs the delegation's `account_id` (else `aws_no_console`); no regions is `invalid_params`. Device read method.
+- `aws.grants_changed {profile, version, statements, sha256}` → `{"type":"aws_grants_changed"}`: records the ledger row `aws.grants_changed` on `domain.AWSLoginLedger` and keeps the count and version for `aws.status` (`grants_count`, `grants_version`). Never the doc. Operator only; device write method.
+
+## 5. Clients (P3, P7, phone)
+
+All three read the doc with `SessionPolicyStore.Read` (phone: the same IAM calls), show `GrantDiff`, ask for confirmation, write, call `aws.grants_changed`, then re-issue by owner: laptop (AssumeRole) mints with `--policy-arns` and pushes; root refuses; console calls `aws.console_refresh`; phone tells the operator to mint on the phone; sso pushes nothing; unknown prints the mint paths.
+
+- CLI `aiman aws grant show|add|remove|set|clear --remote R [--delegation P]`; refuses `needs_operator` when `AIMAN_ENV=1`. Credentials `--profile P`, or `--access-key-id ID` with the secret on stdin, put only in the aws child's environment.
+- TUI: `g` on an AWS credentials row. Credentials: the delegation's `source_profile`, else a masked access key prompt held in memory for the call only.
+- Phone: its own IAM key (aws-phone-mint D1). Its user needs `iam:GetPolicy*`, `iam:*PolicyVersion*`, `iam:CreatePolicy` on `policy/aiman/aiman-session-*`.
+
+No secret value is ever printed, logged, stored in a ledger row or put on argv.
