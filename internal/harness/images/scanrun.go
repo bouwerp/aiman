@@ -184,22 +184,18 @@ func (p ScanPlan) tool(ctx context.Context, run ToolExec, name string, args, env
 
 func trivyCommon(p ScanPlan) []string {
 	return []string{"--cache-dir", filepath.Join(p.DB, "trivy"), "--cache-backend", "memory",
-		"--skip-db-update", "--skip-java-db-update", "--offline-scan", "--quiet"}
+		"--skip-db-update", "--skip-java-db-update", "--offline-scan"}
 }
 
-// runCVE writes the layout as an OCI archive, makes the CycloneDX SBOM with
-// Trivy, then scans the SBOM for vulnerabilities, so a later re-scan of the
-// SBOM reads the same packages.
+// runCVE makes the CycloneDX SBOM of the quarantine layout with Trivy, then
+// scans the SBOM for vulnerabilities, so a later re-scan of the SBOM reads the
+// same packages. Trivy reads an OCI layout as a directory: it refuses a tar of
+// one ("file manifest.json not found in tar").
 func runCVE(ctx context.Context, p ScanPlan, run ToolExec, res *StageResult) error {
 	if !p.has(ToolTrivy) {
 		return errors.New("the cve stage needs trivy")
 	}
-	archive := filepath.Join(p.Scratch, "image.tar")
-	if err := tarDir(p.In, archive, p.MaxBytes); err != nil {
-		return fmt.Errorf("archive the quarantine: %w", err)
-	}
-	defer func() { _ = os.Remove(archive) }()
-	args := append([]string{"image", "--input", archive, "--format", "cyclonedx", "--output", p.sbom()}, trivyCommon(p)...)
+	args := append([]string{"image", "--input", p.In, "--format", "cyclonedx", "--output", p.sbom()}, trivyCommon(p)...)
 	if out, code, err := p.tool(ctx, run, "trivy", args, nil); err != nil || code != 0 {
 		return toolErr("trivy sbom", out, code, err)
 	}
@@ -366,19 +362,6 @@ func OSVMalIDs(ctx context.Context, p ScanPlan, run ToolExec, sbom string) ([]st
 		return nil, nil
 	}
 	return ParseOSVMal(out)
-}
-
-// tarDir writes dir as a tar file, refusing more than limit bytes.
-func tarDir(dir, file string, limit int64) error {
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // G304: the scratch archive
-	if err != nil {
-		return err
-	}
-	err = tarLimited(dir, f, limit)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
 }
 
 // tarTo writes dir's directories and regular files as a tar stream.
