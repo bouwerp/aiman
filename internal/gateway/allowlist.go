@@ -88,7 +88,7 @@ var (
 		"review.post",
 		"repo.approve", "repo.refuse",
 		"agents.update", "agents.install", "agents.move_prefix",
-		"aws.login_start", "aws.login_code", "aws.logout", "aws.credentials_put",
+		"aws.login_start", "aws.login_code", "aws.logout", "aws.credentials_put", "aws.console_refresh",
 		"overview.run",
 		"host.update", "host.restart", "host.logs",
 		"resources.settings_set",
