@@ -89,6 +89,9 @@ type AWSCredentialsModel struct {
 	methodAskKey string
 	// setupLines are the steps shown after the CloudShell setup started.
 	setupLines []string
+	// grants is the grants page (g); it renders in place of the table while
+	// open, and its write and re-issue finish when it is closed.
+	grants AWSGrantsModel
 }
 
 // Busy reports whether credential work is still running: a renewal in flight or a status
@@ -96,7 +99,7 @@ type AWSCredentialsModel struct {
 // the program, so they keep running when the user leaves this page; Busy is how the
 // dashboard and this view know to keep showing progress.
 func (m AWSCredentialsModel) Busy() bool {
-	if len(m.renewing) > 0 || m.externalRefresh || m.ssoRunning() > 0 {
+	if len(m.renewing) > 0 || m.externalRefresh || m.ssoRunning() > 0 || m.grants.busy {
 		return true
 	}
 	for _, e := range m.entries {
@@ -697,7 +700,13 @@ func (m AWSCredentialsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case awsSetupMsg:
 		return m.updateSetup(msg), nil
 
+	case awsGrantsLoadedMsg, awsGrantsWrittenMsg, awsGrantsReissuedMsg:
+		return m.updateGrantsMsg(msg)
+
 	case tea.PasteMsg:
+		if m.grants.open {
+			return m.updateGrantsMsg(msg)
+		}
 		if l := m.askingCode(); l != nil {
 			return m.pasteCode(l, msg.Content), nil
 		}
@@ -798,6 +807,9 @@ func (m AWSCredentialsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.buildEntries()
 
 	case tea.KeyPressMsg:
+		if m.grants.open {
+			return m.updateGrantsMsg(msg)
+		}
 		m.message = ""
 		if l := m.askingCode(); l != nil {
 			return m.updateCodeInput(l, msg)
@@ -870,6 +882,10 @@ func (m AWSCredentialsModel) handleCredentialTableKey(msg tea.KeyMsg) (tea.Model
 	case "L":
 		if !m.focusLocal {
 			return m.startLogin()
+		}
+	case "g":
+		if !m.focusLocal {
+			return m.openGrants()
 		}
 	case "tab":
 		if len(m.localNames) > 0 {
@@ -991,6 +1007,9 @@ func (m AWSCredentialsModel) handleCredentialTableKey(msg tea.KeyMsg) (tea.Model
 }
 
 func (m AWSCredentialsModel) viewString() string {
+	if m.grants.open {
+		return m.grants.viewString()
+	}
 	var b strings.Builder
 
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
@@ -1147,7 +1166,7 @@ func (m AWSCredentialsModel) viewString() string {
 		}
 	}
 
-	b.WriteString(helpStyle.Render("  r renew selected  •  shift+R refresh ALL  •  L sign in to AWS on the host (SSO or console) (esc stops watching)  •  e rename selected profile  •  t lifetime of selected profile  •  d delete (remote + settings)  •  space toggle local  •  tab lists  •  c rescan local and remote  •  ESC back") + "\n")
+	b.WriteString(helpStyle.Render("  r renew selected  •  shift+R refresh ALL  •  L sign in to AWS on the host (SSO or console) (esc stops watching)  •  g grants (session policy) of selected  •  e rename selected profile  •  t lifetime of selected profile  •  d delete (remote + settings)  •  space toggle local  •  tab lists  •  c rescan local and remote  •  ESC back") + "\n")
 	b.WriteString(helpStyle.Render("  \"~\" marks an expiry estimated from the credentials file's age (pushed before aiman recorded expiry) — refresh to replace it with the exact time.") + "\n")
 
 	return b.String()
