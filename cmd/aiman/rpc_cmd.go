@@ -132,6 +132,7 @@ var rpcMethods = map[string]bool{
 	"aws.login_status":        true,
 	"aws.login_code":          true,
 	"aws.logout":              true,
+	"aws.console_refresh":     true,
 	"aws.setup_script":        true,
 	"aws.mint_spec":           true,
 	"aws.session_policy_spec": true,

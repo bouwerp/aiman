@@ -217,6 +217,8 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSLoginCode(ctx, req)
 	case "aws.logout":
 		return s.handleAWSLogout(ctx, req)
+	case "aws.console_refresh":
+		return s.handleAWSConsoleRefresh(ctx, req)
 	case "aws.setup_script":
 		return s.handleAWSSetupScript(ctx, req)
 	case "aws.mint_spec":
@@ -435,6 +437,54 @@ func (s *Server) handleAWSLoginCode(ctx context.Context, req Request) Response {
 		return errResp(req.ID, CodeUnavailable, "AWS sign-in code could not be submitted; see the serve log")
 	}
 	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": awsConsoleView(login)}}
+}
+
+// AWSConsoleRefresher is the optional part of the console engine that mints
+// again now; *awsconsole.Manager implements it.
+type AWSConsoleRefresher interface {
+	Refresh(ctx context.Context, profile string) (time.Time, error)
+}
+
+// handleAWSConsoleRefresh mints a console session's credentials again now.
+func (s *Server) handleAWSConsoleRefresh(ctx context.Context, req Request) Response {
+	if s.isSessionCall(ctx, req) {
+		return errResp(req.ID, CodeNeedsOperator, "only the operator may refresh AWS credentials")
+	}
+	a := s.aws
+	if a == nil {
+		return awsUnavailable(req)
+	}
+	var p struct {
+		Profile string `json:"profile"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		return errResp(req.ID, CodeInvalidParams, "invalid params")
+	}
+	if _, ok := a.delegation(p.Profile); !ok {
+		return errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host")
+	}
+	r, ok := a.console.(AWSConsoleRefresher)
+	if a.console == nil || !ok {
+		return errResp(req.ID, CodeUnavailable, "aws: console refresh is not available on this host")
+	}
+	live := false
+	for _, ss := range a.console.Sessions() {
+		if ss.Profile == p.Profile {
+			live = true
+		}
+	}
+	if !live {
+		return errResp(req.ID, CodeInvalidParams, "profile has no live console session")
+	}
+	at, err := r.Refresh(ctx, p.Profile)
+	switch {
+	case errors.Is(err, awsconsole.ErrNoSession):
+		return errResp(req.ID, CodeInvalidParams, "profile has no live console session")
+	case err != nil:
+		log.Printf("aws.console_refresh %s: %v", p.Profile, err)
+		return errResp(req.ID, CodeUnavailable, "AWS credential refresh failed; see the serve log")
+	}
+	return Response{ID: req.ID, Result: map[string]any{"type": "aws_console_refresh", "profile": p.Profile, "expires_at": at.UTC().Format(time.RFC3339)}}
 }
 
 // handleAWSLogout ends a profile's console session and logs the CLI out.

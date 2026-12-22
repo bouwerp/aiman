@@ -899,6 +899,7 @@ components:
             - aws.login_status
             - aws.login_code
             - aws.logout
+            - aws.console_refresh
             - aws.setup_script
             - aws.mint_spec
             - aws.credentials_put
@@ -1461,6 +1462,7 @@ components:
             - $ref: "#/components/schemas/AWSSetupScriptResult"
             - $ref: "#/components/schemas/AWSMintSpecResult"
             - $ref: "#/components/schemas/AWSCredentialsPutResult"
+            - $ref: "#/components/schemas/AWSConsoleRefreshResult"
             - $ref: "#/components/schemas/GoogleStatusResult"
             - $ref: "#/components/schemas/GoogleClientResult"
             - $ref: "#/components/schemas/GoogleAuthResult"
@@ -2512,6 +2514,24 @@ components:
           type: string
           const: phone
           enum: [phone]
+    AWSConsoleRefreshResult:
+      type: object
+      description: >
+        aws.console_refresh {profile} mints the profile's console credentials
+        again now, so a changed session policy takes effect at once. Operator
+        only; needs allow_destructive on a device token. invalid_params when
+        the profile has no live console session.
+      required: [type, profile, expires_at]
+      properties:
+        type:
+          type: string
+          const: aws_console_refresh
+          enum: [aws_console_refresh]
+        profile:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
     AWSLoginResult:
       type: object
       description: >
