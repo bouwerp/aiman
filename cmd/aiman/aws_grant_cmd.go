@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -858,7 +857,7 @@ func realAWSGrantDeps(cfg *config.Config) awsGrantDeps {
 			if profile != "" {
 				return awsdelegation.ExecAWSCLI{Profile: profile}
 			}
-			return envAWSCLI{env: env}
+			return awsdelegation.KeyAWSCLI{Env: env}
 		},
 		RPC: func(remote, method string, params any) (json.RawMessage, error) {
 			r, err := config.FindRemote(cfg.Remotes, remote)
@@ -886,29 +885,6 @@ func realAWSGrantDeps(cfg *config.Config) awsGrantDeps {
 			return ui.PushDelegationCredentials(ctx, mgr, remote, d)
 		},
 	}
-}
-
-// envAWSCLI runs aws with access keys in the child's environment only.
-type envAWSCLI struct{ env []string }
-
-func (e envAWSCLI) Run(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "aws", append([]string{"--output", "json"}, args...)...) // #nosec G204 -- fixed binary, arguments built here
-	cmd.Env = append(cleanAWSEnv(os.Environ()), e.env...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if i := strings.IndexByte(msg, '\n'); i >= 0 {
-			msg = msg[:i]
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		op := strings.Join(args[:min(2, len(args))], " ")
-		return nil, fmt.Errorf("aws %s: %s", op, msg)
-	}
-	return stdout.Bytes(), nil
 }
 
 // runAWSGrantCommand is runAWS's route for "grant".

@@ -546,7 +546,7 @@ func TestAWSGrantsAddShowsDiffThenWrites(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("y did not write")
 	}
-	m = grantsDrive(t, m, cmd, func(m AWSCredentialsModel) bool {
+	_ = grantsDrive(t, m, cmd, func(m AWSCredentialsModel) bool {
 		return len(rpc.callsOf("aws.grants_changed")) > 0 && strings.Contains(grantsView(m), "v3")
 	}, nil)
 

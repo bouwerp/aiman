@@ -7,15 +7,12 @@ package ui
 // the host's credentials by owner.
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -50,7 +47,10 @@ var awsGrantsRPC = func(ctx context.Context, r config.Remote, method string, par
 // AWS_SECRET_ACCESS_KEY and goes only into the aws child's environment, never
 // argv. Tests replace it.
 var awsGrantsCLI = func(profile string, env []string) awsdelegation.AWSCLI {
-	return grantsExecCLI{profile: profile, env: env}
+	if profile != "" {
+		return awsdelegation.ExecAWSCLI{Profile: profile}
+	}
+	return awsdelegation.KeyAWSCLI{Env: env}
 }
 
 // awsGrantsReissueLaptop re-issues a laptop-owned profile after a write: mint
@@ -69,58 +69,6 @@ var awsGrantsReissueLaptop = func(ctx context.Context, r config.Remote, d *confi
 	mgr := ssh.NewManager(ssh.Config{Host: r.Host, User: r.User, Root: r.Root})
 	exp, _, err := pushFreshCredentials(ctx, mgr, &dc, remoteProfile)
 	return exp, err
-}
-
-// grantsExecCLI runs the local aws binary. A typed key goes into the child's
-// environment only; the profile, when set, is the only credential flag.
-type grantsExecCLI struct {
-	profile string
-	env     []string
-}
-
-func (c grantsExecCLI) Run(ctx context.Context, args ...string) ([]byte, error) {
-	full := []string{"--output", "json"}
-	if c.profile != "" {
-		full = append(full, "--profile", c.profile)
-	}
-	full = append(full, args...)
-	cmd := exec.CommandContext(ctx, "aws", full...) // #nosec G204 -- fixed binary, arguments built by SessionPolicyStore
-	if len(c.env) > 0 {
-		// A typed key replaces every other credential source the CLI reads.
-		var base []string
-		for _, kv := range os.Environ() {
-			switch strings.SplitN(kv, "=", 2)[0] {
-			case "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN":
-				continue
-			}
-			base = append(base, kv)
-		}
-		base = append(base, c.env...)
-		cmd.Env = base
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		msg := firstNonEmptyLine(stderr.String())
-		if msg == "" {
-			msg = firstNonEmptyLine(stdout.String())
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		sub := strings.Join(args[:min(2, len(args))], " ")
-		return nil, fmt.Errorf("aws %s: %s", sub, msg)
-	}
-	return stdout.Bytes(), nil
-}
-
-func firstNonEmptyLine(s string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
-	}
-	return ""
 }
 
 // grantsSpec is aws.session_policy_spec's answer.
