@@ -204,16 +204,19 @@ func (c ServeAWSConfig) PhoneMintOn() bool { return c.PhoneMint == nil || *c.Pho
 // ServeAWSDelegation is the non-secret part of one delegation serve needs to
 // mint credentials through Identity Center.
 type ServeAWSDelegation struct {
-	Profile         string   `yaml:"profile,omitempty"`
-	AccountID       string   `yaml:"account_id,omitempty"`
-	RoleName        string   `yaml:"role_name,omitempty"`
-	Regions         []string `yaml:"regions,omitempty"`
-	SessionPolicy   string   `yaml:"session_policy,omitempty"`
-	DurationSeconds int      `yaml:"duration_seconds,omitempty"`
-	SSOStartURL     string   `yaml:"sso_start_url,omitempty"`
-	SSORegion       string   `yaml:"sso_region,omitempty"`
-	SSOAccountID    string   `yaml:"sso_account_id,omitempty"`
-	SSORoleName     string   `yaml:"sso_role_name,omitempty"`
+	Profile       string   `yaml:"profile,omitempty"`
+	AccountID     string   `yaml:"account_id,omitempty"`
+	RoleName      string   `yaml:"role_name,omitempty"`
+	Regions       []string `yaml:"regions,omitempty"`
+	SessionPolicy string   `yaml:"session_policy,omitempty"`
+	// SessionPolicyARN is the customer managed session policy every
+	// AssumeRole mint passes instead of an inline policy.
+	SessionPolicyARN string `yaml:"session_policy_arn,omitempty"`
+	DurationSeconds  int    `yaml:"duration_seconds,omitempty"`
+	SSOStartURL      string `yaml:"sso_start_url,omitempty"`
+	SSORegion        string `yaml:"sso_region,omitempty"`
+	SSOAccountID     string `yaml:"sso_account_id,omitempty"`
+	SSORoleName      string `yaml:"sso_role_name,omitempty"`
 	// ConsoleRegion is the region aws login --remote signs in to.
 	ConsoleRegion string `yaml:"console_region,omitempty"`
 	// ConsoleUser names the IAM user console sign-in accepts; empty means
@@ -737,18 +740,19 @@ func (c *Config) serveAWSFor(host string) ServeAWSConfig {
 				continue
 			}
 			out.Delegations = append(out.Delegations, ServeAWSDelegation{
-				Profile:         d.Profile,
-				AccountID:       d.AccountID,
-				RoleName:        d.RoleName,
-				Regions:         d.Regions,
-				SessionPolicy:   d.SessionPolicy,
-				DurationSeconds: d.DurationSeconds,
-				SSOStartURL:     d.SSOStartURL,
-				SSORegion:       d.SSORegion,
-				SSOAccountID:    d.SSOAccountID,
-				SSORoleName:     d.SSORoleName,
-				ConsoleRegion:   d.ConsoleRegion,
-				ConsoleUser:     d.ConsoleUser,
+				Profile:          d.Profile,
+				AccountID:        d.AccountID,
+				RoleName:         d.RoleName,
+				Regions:          d.Regions,
+				SessionPolicy:    d.SessionPolicy,
+				SessionPolicyARN: d.SessionPolicyARN,
+				DurationSeconds:  d.DurationSeconds,
+				SSOStartURL:      d.SSOStartURL,
+				SSORegion:        d.SSORegion,
+				SSOAccountID:     d.SSOAccountID,
+				SSORoleName:      d.SSORoleName,
+				ConsoleRegion:    d.ConsoleRegion,
+				ConsoleUser:      d.ConsoleUser,
 			})
 		}
 		break
@@ -1043,10 +1047,12 @@ type AWSDelegation struct {
 	// TODO: add fine-grained permission configuration once the core flow is proven.
 	ManagedRole bool `yaml:"managed_role,omitempty"`
 	// Optional restrictions applied when SyncCredentials is true.
-	Region          string   `yaml:"region,omitempty"`           // written into the remote profile as "region = <value>"
-	Regions         []string `yaml:"regions,omitempty"`          // restrict credentials via aws:RequestedRegion condition policy; default ["us-east-2"] in UI
-	SessionPolicy   string   `yaml:"session_policy,omitempty"`   // inline JSON IAM policy passed to sts assume-role --policy
-	DurationSeconds int      `yaml:"duration_seconds,omitempty"` // credential lifetime 900–43200; 0 = DefaultDurationSeconds (43200)
+	Region        string   `yaml:"region,omitempty"`         // written into the remote profile as "region = <value>"
+	Regions       []string `yaml:"regions,omitempty"`        // restrict credentials via aws:RequestedRegion condition policy; default ["us-east-2"] in UI
+	SessionPolicy string   `yaml:"session_policy,omitempty"` // inline JSON IAM policy passed to sts assume-role --policy
+	// SessionPolicyARN, when set, is passed as the only --policy-arns on every AssumeRole mint.
+	SessionPolicyARN string `yaml:"session_policy_arn,omitempty"`
+	DurationSeconds  int    `yaml:"duration_seconds,omitempty"` // credential lifetime 900–43200; 0 = DefaultDurationSeconds (43200)
 	// Identity Center facts serve uses for the phone's device-flow sign-in.
 	SSOStartURL  string `yaml:"sso_start_url,omitempty"`
 	SSORegion    string `yaml:"sso_region,omitempty"`
