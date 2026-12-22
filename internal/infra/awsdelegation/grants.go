@@ -1,6 +1,7 @@
 package awsdelegation
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -254,7 +255,7 @@ func GrantDiff(before, after []Grant) string {
 		if inB && inA {
 			x, _ := json.Marshal(gb)
 			y, _ := json.Marshal(ga)
-			if string(x) == string(y) {
+			if bytes.Equal(x, y) {
 				continue
 			}
 		}
