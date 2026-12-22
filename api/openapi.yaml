@@ -2406,8 +2406,10 @@ components:
       type: object
       description: >
         aws.mint_spec {profile}. What a phone needs to AssumeRole with its own
-        IAM key. policy is sent to STS as is (the delegation's session_policy,
-        else the region lock), under 2048 bytes. aws_no_console for a profile
+        IAM key. With policy_arns set, AssumeRole sends them as PolicyArns and
+        policy is empty. Otherwise policy is sent to STS as is (the
+        delegation's session_policy, else the region lock), under 2048 bytes.
+        aws_no_console for a profile
         with no account_id; invalid_params for an unknown profile or one with
         no region lock. A device token may call it.
       required: [type, account_id, role_arn, policy, duration_seconds, sign_in_region, phone_mint]
@@ -2422,6 +2424,13 @@ components:
           type: string
         policy:
           type: string
+        policy_arns:
+          type: array
+          items:
+            type: string
+          description: >
+            The delegation's customer managed session policy; absent when it
+            has none.
         duration_seconds:
           type: integer
           description: At most 43200.
