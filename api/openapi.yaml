@@ -902,6 +902,8 @@ components:
             - aws.setup_script
             - aws.mint_spec
             - aws.credentials_put
+            - aws.session_policy_spec
+            - aws.grants_changed
             - aws.log
             - agents.status
             - agents.update
@@ -2394,6 +2396,12 @@ components:
           description: >
             The delegation has an account id and a region lock and phone_mint
             is on, so a phone may mint for it.
+        grants_count:
+          type: integer
+          description: Statements in the session policy at the last aws.grants_changed; absent before one.
+        grants_version:
+          type: string
+          description: Policy version at the last aws.grants_changed; absent before one.
     AWSMintSpecResult:
       type: object
       description: >
@@ -2422,6 +2430,52 @@ components:
         phone_mint:
           type: boolean
           description: False when the host's aws.phone_mint kill switch is off.
+    AWSSessionPolicySpecResult:
+      type: object
+      description: >
+        aws.session_policy_spec {profile}. The managed session policy's name,
+        path and ARN and the lock statements a client must keep in it.
+        aws_no_console for a profile with no account_id; invalid_params for an
+        unknown profile or one with no regions. grants_version and grants_count
+        appear once aws.grants_changed has been called. A device token may call
+        it.
+      required: [type, profile, policy_name, path, policy_arn, lock_statements, max_bytes]
+      properties:
+        type:
+          type: string
+          const: aws_session_policy_spec
+          enum: [aws_session_policy_spec]
+        profile:
+          type: string
+        policy_name:
+          type: string
+        path:
+          type: string
+        policy_arn:
+          type: string
+        lock_statements:
+          type: array
+          items:
+            type: object
+        max_bytes:
+          type: integer
+        grants_version:
+          type: string
+        grants_count:
+          type: integer
+    AWSGrantsChangedResult:
+      type: object
+      description: >
+        aws.grants_changed {profile, version, statements, sha256}. Records that
+        a client changed the profile's grants and keeps the count and version
+        for aws.status (grants_count, grants_version). Never the document.
+        needs_operator for a session caller. A device token may call it.
+      required: [type]
+      properties:
+        type:
+          type: string
+          const: aws_grants_changed
+          enum: [aws_grants_changed]
     AWSCredentialsPutResult:
       type: object
       description: >
