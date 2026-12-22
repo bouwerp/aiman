@@ -79,8 +79,10 @@ type awsState struct {
 	phoneMint       bool
 	verifier        AWSCredentialVerifier
 	writer          AWSCredentialsWriter
-	phone           phoneOwners
-	watchEvery      time.Duration
+	phone           ownerRecords
+	// sso records the section expiry each finished SSO login left.
+	sso        ownerRecords
+	watchEvery time.Duration
 
 	// watching holds the login ids with a finish watcher, so a start that gets
 	// a pending login back records nothing new.
@@ -157,7 +159,8 @@ func (s *Server) SetAWS(cfg config.ServeAWSConfig, credentialsPath string, login
 		delegations:     cfg.Delegations,
 		credentialsPath: credentialsPath,
 		phoneMint:       cfg.PhoneMintOn(),
-		phone:           phoneOwners{path: credentialsPath + ".aiman-phone.json"},
+		phone:           ownerRecords{path: credentialsPath + ".aiman-phone.json"},
+		sso:             ownerRecords{path: credentialsPath + ".aiman-sso.json"},
 		login:           login,
 		watchEvery:      awsLoginWatchEvery,
 		watching:        map[string]struct{}{},
@@ -360,13 +363,14 @@ func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.Serv
 	startCtx, cancel := context.WithTimeout(ctx, AWSLoginStartTimeout)
 	defer cancel()
 	login, err := a.console.Start(startCtx, awsconsole.Delegation{
-		Profile:       d.Profile,
-		AccountID:     d.AccountID,
-		RoleName:      d.RoleName,
-		Regions:       d.Regions,
-		SessionPolicy: d.SessionPolicy,
-		ConsoleRegion: d.ConsoleRegion,
-		ConsoleUser:   d.ConsoleUser,
+		Profile:          d.Profile,
+		AccountID:        d.AccountID,
+		RoleName:         d.RoleName,
+		Regions:          d.Regions,
+		SessionPolicy:    d.SessionPolicy,
+		SessionPolicyARN: d.SessionPolicyARN,
+		ConsoleRegion:    d.ConsoleRegion,
+		ConsoleUser:      d.ConsoleUser,
 	})
 	switch {
 	case errors.Is(err, awsconsole.ErrNoConsole):
@@ -770,6 +774,9 @@ func (s *Server) watchAWSLogin(id, method string, poll awsLoginPoll) {
 		if failure != "" {
 			payload["failure"] = failure
 		}
+		if method == awsMethodSSO && state == awslogin.StateDone {
+			a.recordSSOOwner(profile)
+		}
 		s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSLoginFinished, payload)
 		return
 	}
@@ -781,4 +788,16 @@ func awsLoginEnded(state string) bool {
 		return true
 	}
 	return false
+}
+
+// recordSSOOwner records the expiry the SSO engine left in the profile's
+// section, so aws.status answers owner sso until someone else writes it.
+func (a *awsState) recordSSOOwner(profile string) {
+	sec, ok, err := a.fileSection(profile)
+	if err != nil || !ok || !sec.HasExpiry {
+		return
+	}
+	if err := a.sso.set(profile, sec.ExpiresAt); err != nil {
+		log.Printf("aws sso owner %s: save failed", profile)
+	}
 }

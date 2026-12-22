@@ -59,6 +59,10 @@ type CredentialOptions struct {
 	RoleARN string
 	// SessionName is the role session name for assume-role (defaults to "aiman" when empty).
 	SessionName string
+	// PolicyARNs are managed session policies, passed as --policy-arns
+	// arn=<a>. Non-empty means assume-role runs with no --policy, and the
+	// root fallback refuses: GetSessionToken cannot carry a managed policy.
+	PolicyARNs []string
 }
 
 // GetTemporaryCredentials obtains temporary AWS credentials locally.
@@ -78,7 +82,7 @@ func GetTemporaryCredentials(ctx context.Context, profile string, opts ...Creden
 	// assume-role is needed only when we are switching identity (RoleARN) or
 	// further restricting permissions via an inline session policy.
 	// DurationSeconds alone can be passed directly to get-session-token.
-	useAssumeRole := strings.TrimSpace(o.RoleARN) != "" || strings.TrimSpace(o.SessionPolicy) != ""
+	useAssumeRole := strings.TrimSpace(o.RoleARN) != "" || strings.TrimSpace(o.SessionPolicy) != "" || len(o.PolicyARNs) > 0
 
 	if useAssumeRole {
 		roleARN := strings.TrimSpace(o.RoleARN)
@@ -99,10 +103,16 @@ func GetTemporaryCredentials(ctx context.Context, profile string, opts ...Creden
 		if dur <= 0 {
 			dur = DefaultDurationSeconds
 		}
-		creds, err := getAssumeRoleCreds(ctx, roleARN, sessionName, profile, o.SessionPolicy, dur)
+		policy := sessionPolicyArgs(o.SessionPolicy, o.PolicyARNs)
+		creds, err := getAssumeRoleCreds(ctx, roleARN, sessionName, profile, policy, dur)
 		if err != nil && strings.Contains(err.Error(), "MaxSessionDuration") && o.DurationSeconds <= 0 {
 			// Role's MaxSessionDuration is less than our default; fall back to the role's own max.
-			creds, err = getAssumeRoleCreds(ctx, roleARN, sessionName, profile, o.SessionPolicy, 0)
+			creds, err = getAssumeRoleCreds(ctx, roleARN, sessionName, profile, policy, 0)
+		}
+		if err != nil && assumeRoleDeniedByRoot(err) && len(o.PolicyARNs) > 0 {
+			// An unrestricted root session would bypass the managed session policy.
+			return nil, fmt.Errorf("%s; refusing to mint without the session policy %s: %w",
+				RootSessionNotice, strings.Join(o.PolicyARNs, ", "), err)
 		}
 		if err != nil && assumeRoleDeniedByRoot(err) {
 			// Root can mint its own session token. It cannot assume a role, and
@@ -160,11 +170,28 @@ func getSessionTokenCreds(ctx context.Context, profile string, dur int) (*Sessio
 
 // GetAssumeRoleCredentials runs `aws sts assume-role` locally to obtain temporary tokens for a specific role.
 func GetAssumeRoleCredentials(ctx context.Context, roleARN, sessionName, profile string) (*SessionCredentials, error) {
-	return getAssumeRoleCreds(ctx, roleARN, sessionName, profile, "", 0)
+	return getAssumeRoleCreds(ctx, roleARN, sessionName, profile, nil, 0)
+}
+
+// sessionPolicyArgs is the assume-role restriction: --policy-arns for managed
+// policies when any are named, else --policy for an inline one.
+func sessionPolicyArgs(inline string, arns []string) []string {
+	if len(arns) > 0 {
+		args := []string{"--policy-arns"}
+		for _, a := range arns {
+			args = append(args, "arn="+a)
+		}
+		return args
+	}
+	if sp := strings.TrimSpace(inline); sp != "" {
+		return []string{"--policy", sp}
+	}
+	return nil
 }
 
 // getAssumeRoleCreds is the shared implementation for assume-role calls.
-func getAssumeRoleCreds(ctx context.Context, roleARN, sessionName, profile, sessionPolicy string, durationSeconds int) (*SessionCredentials, error) {
+// policyArgs comes from sessionPolicyArgs.
+func getAssumeRoleCreds(ctx context.Context, roleARN, sessionName, profile string, policyArgs []string, durationSeconds int) (*SessionCredentials, error) {
 	args := []string{"sts", "assume-role",
 		"--role-arn", roleARN,
 		"--role-session-name", sessionName,
@@ -173,9 +200,7 @@ func getAssumeRoleCreds(ctx context.Context, roleARN, sessionName, profile, sess
 	if p := strings.TrimSpace(profile); p != "" {
 		args = append(args, "--profile", p)
 	}
-	if sp := strings.TrimSpace(sessionPolicy); sp != "" {
-		args = append(args, "--policy", sp)
-	}
+	args = append(args, policyArgs...)
 	args = append(args, regionalSTSArgs(roleARN)...)
 	if durationSeconds > 0 {
 		args = append(args, "--duration-seconds", fmt.Sprintf("%d", durationSeconds))

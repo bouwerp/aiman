@@ -59,9 +59,18 @@ func (c CLI) Identity(ctx context.Context, loginProfile string) (string, string,
 
 // AssumeRole is sts assume-role for a login profile.
 func (c CLI) AssumeRole(ctx context.Context, loginProfile string, in AssumeRoleInput) (*awsdelegation.SessionCredentials, error) {
-	out, err := c.run(ctx, "sts", "assume-role", "--profile", loginProfile,
-		"--role-arn", in.RoleARN, "--role-session-name", in.SessionName,
-		"--policy", in.Policy, "--duration-seconds", fmt.Sprint(in.DurationSeconds))
+	args := []string{"sts", "assume-role", "--profile", loginProfile,
+		"--role-arn", in.RoleARN, "--role-session-name", in.SessionName}
+	if len(in.PolicyARNs) > 0 {
+		args = append(args, "--policy-arns")
+		for _, a := range in.PolicyARNs {
+			args = append(args, "arn="+a)
+		}
+	} else {
+		args = append(args, "--policy", in.Policy)
+	}
+	args = append(args, "--duration-seconds", fmt.Sprint(in.DurationSeconds))
+	out, err := c.run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}

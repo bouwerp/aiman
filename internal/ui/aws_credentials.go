@@ -546,12 +546,7 @@ func pushFreshCredentials(ctx context.Context, mgr awsdelegation.RemoteRunner, d
 	}
 	src := strings.TrimSpace(d.SourceProfile)
 
-	sessionPolicy := d.SessionPolicy
-	if sessionPolicy == "" && len(d.Regions) > 0 {
-		sessionPolicy = awsdelegation.BuildRegionPolicy(d.Regions)
-	}
-
-	var roleARN string
+	var managedRoleARN string
 	if d.ManagedRole {
 		accountID := strings.TrimSpace(d.AccountID)
 		roleName := strings.TrimSpace(d.RoleName)
@@ -562,25 +557,16 @@ func pushFreshCredentials(ctx context.Context, mgr awsdelegation.RemoteRunner, d
 			return time.Time{}, "", fmt.Errorf("managed_role requires account_id")
 		}
 		var err error
-		roleARN, err = awsdelegation.EnsureRole(ctx, src, accountID, roleName)
+		managedRoleARN, err = awsdelegation.EnsureRole(ctx, src, accountID, roleName)
 		if err != nil {
 			return time.Time{}, "", fmt.Errorf("ensure managed role: %w", err)
 		}
-	} else if sessionPolicy != "" && strings.TrimSpace(d.AccountID) != "" {
-		// Use a role ARN only when a session policy restricts the credentials.
-		var err error
-		roleARN, err = awsdelegation.RoleARNFromParts(d.AccountID, d.RoleName)
-		if err != nil {
-			return time.Time{}, "", fmt.Errorf("build role ARN: %w", err)
-		}
 	}
-
-	creds, err := awsdelegation.GetTemporaryCredentials(ctx, src, awsdelegation.CredentialOptions{
-		SessionPolicy:   sessionPolicy,
-		DurationSeconds: d.DurationSeconds,
-		RoleARN:         roleARN,
-		SessionName:     "aiman",
-	})
+	opts, err := delegationMintOptions(d, managedRoleARN)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	creds, err := awsdelegation.GetTemporaryCredentials(ctx, src, opts)
 	if err != nil {
 		return time.Time{}, "", fmt.Errorf("get temporary credentials: %w", err)
 	}
@@ -594,7 +580,7 @@ func pushFreshCredentials(ctx context.Context, mgr awsdelegation.RemoteRunner, d
 	configRoleARN := ""
 	configSrc := ""
 	if !d.SyncCredentials {
-		configRoleARN = roleARN
+		configRoleARN = opts.RoleARN
 		configSrc = src
 	}
 	if err := awsdelegation.ApplyDelegatedProfile(ctx, mgr, remoteProfile, configRoleARN, configSrc, d.Region); err != nil {
