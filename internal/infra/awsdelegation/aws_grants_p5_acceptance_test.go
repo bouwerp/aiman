@@ -117,8 +117,10 @@ func TestGrantsPermissionSetAttachesMissingRef(t *testing.T) {
 			idx[op(c)] = i
 		}
 	}
-	if !(idx["sso-admin list-customer-managed-policy-references-in-permission-set"] < idx["sso-admin attach-customer-managed-policy-reference-to-permission-set"] &&
-		idx["sso-admin attach-customer-managed-policy-reference-to-permission-set"] < idx["sso-admin provision-permission-set"]) {
+	list := idx["sso-admin list-customer-managed-policy-references-in-permission-set"]
+	attach := idx["sso-admin attach-customer-managed-policy-reference-to-permission-set"]
+	provision := idx["sso-admin provision-permission-set"]
+	if list >= attach || attach >= provision {
 		t.Errorf("call order = %v, want list, attach, provision", cli.calls)
 	}
 	p5NeverBoundary(t, cli)
@@ -183,8 +185,7 @@ func TestGrantsPermissionSetApplyKeepsRef(t *testing.T) {
 	w := defaultWorld()
 	withExisting(w)
 	cli := &scriptedAWS{handle: func(args []string) (string, error) {
-		switch op(args) {
-		case "sso-admin list-customer-managed-policy-references-in-permission-set":
+		if op(args) == "sso-admin list-customer-managed-policy-references-in-permission-set" {
 			return `{"CustomerManagedPolicyReferences":[{"Name":"aiman-session-acme","Path":"/aiman/"}]}`, nil
 		}
 		return w.handle(args)
