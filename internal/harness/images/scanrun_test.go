@@ -76,6 +76,10 @@ func TestRunScanCVE(t *testing.T) {
 	if !slices.Equal(res.Critical, []string{"CVE-1"}) || !slices.Equal(res.High, []string{"CVE-2"}) || res.TrivyDB == "" {
 		t.Fatalf("cve result = %+v", res)
 	}
+	// Trivy reads the layout as a directory; it refuses a tar of an OCI layout.
+	if want := "trivy image --input " + in + " "; !strings.HasPrefix(tools.calls[0], want) {
+		t.Fatalf("first call = %q, want prefix %q", tools.calls[0], want)
+	}
 	if _, err := os.Stat(filepath.Join(scratch, "out", "sbom.cdx.json")); err != nil {
 		t.Fatal("no SBOM written")
 	}
