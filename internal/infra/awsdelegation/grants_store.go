@@ -1,6 +1,7 @@
 package awsdelegation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -45,15 +46,15 @@ func (s SessionPolicyStore) Read(ctx context.Context, profile string) (doc, vers
 	if err != nil {
 		return "", "", false, err
 	}
-	var gv struct{ PolicyVersion struct{ Document string } }
+	var gv struct {
+		PolicyVersion struct{ Document json.RawMessage }
+	}
 	if err := json.Unmarshal(out, &gv); err != nil {
 		return "", "", false, fmt.Errorf("iam get-policy-version: %w", err)
 	}
-	doc = gv.PolicyVersion.Document
-	if strings.HasPrefix(doc, "%") {
-		if d, uerr := url.QueryUnescape(doc); uerr == nil {
-			doc = d
-		}
+	doc, err = policyDocumentText(gv.PolicyVersion.Document)
+	if err != nil {
+		return "", "", false, fmt.Errorf("iam get-policy-version: %w", err)
 	}
 	return doc, ver, true, nil
 }
@@ -126,4 +127,28 @@ func (s SessionPolicyStore) Write(ctx context.Context, profile, doc string) (ver
 		return "", false, fmt.Errorf("iam create-policy-version: %w", err)
 	}
 	return cv.PolicyVersion.VersionId, false, nil
+}
+
+// policyDocumentText returns the policy document as JSON text. The AWS CLI
+// decodes the document into a JSON object; the IAM API itself sends a
+// URL-encoded string, which some clients pass through unchanged.
+func policyDocumentText(raw json.RawMessage) (string, error) {
+	t := bytes.TrimSpace(raw)
+	if len(t) > 0 && t[0] == '{' {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, t); err != nil {
+			return "", err
+		}
+		return buf.String(), nil
+	}
+	var doc string
+	if err := json.Unmarshal(t, &doc); err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(doc, "%") {
+		if d, err := url.QueryUnescape(doc); err == nil {
+			doc = d
+		}
+	}
+	return doc, nil
 }
