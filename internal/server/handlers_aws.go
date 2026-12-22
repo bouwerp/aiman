@@ -82,6 +82,7 @@ type awsState struct {
 	phone           ownerRecords
 	// sso records the section expiry each finished SSO login left.
 	sso        ownerRecords
+	grants     grantsStore
 	watchEvery time.Duration
 
 	// watching holds the login ids with a finish watcher, so a start that gets
@@ -131,6 +132,9 @@ type awsProfileStatus struct {
 	Owner string `json:"owner"`
 	// MintReady is true when a phone may mint for the profile.
 	MintReady bool `json:"mint_ready"`
+	// GrantsCount and GrantsVersion are the last aws.grants_changed; nil before one.
+	GrantsCount   *int    `json:"grants_count,omitempty"`
+	GrantsVersion *string `json:"grants_version,omitempty"`
 	// modTime is set only on a delegated profile with a section on the host, the
 	// rows a check may judge.
 	modTime time.Time
@@ -161,6 +165,7 @@ func (s *Server) SetAWS(cfg config.ServeAWSConfig, credentialsPath string, login
 		phoneMint:       cfg.PhoneMintOn(),
 		phone:           ownerRecords{path: credentialsPath + ".aiman-phone.json"},
 		sso:             ownerRecords{path: credentialsPath + ".aiman-sso.json"},
+		grants:          grantsStore{path: credentialsPath + ".aiman-grants.json"},
 		login:           login,
 		watchEvery:      awsLoginWatchEvery,
 		watching:        map[string]struct{}{},
@@ -218,6 +223,10 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSMintSpec(req)
 	case "aws.credentials_put":
 		return s.handleAWSCredentialsPut(ctx, req)
+	case "aws.session_policy_spec":
+		return s.handleAWSSessionPolicySpec(req)
+	case "aws.grants_changed":
+		return s.handleAWSGrantsChanged(ctx, req)
 	default:
 		return s.handleAWSLoginStatus(req)
 	}
@@ -246,6 +255,7 @@ func (s *Server) handleAWSStatus(ctx context.Context, req Request) Response {
 		return errResp(req.ID, CodeUnavailable, "aws credentials file unavailable")
 	}
 	a.overlayMint(rows)
+	a.overlayGrants(rows)
 	if p.Check {
 		s.applyAWSChecks(ctx, rows)
 		a.applyConsoleUsers(ctx, rows)
