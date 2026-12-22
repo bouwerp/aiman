@@ -26,6 +26,7 @@ const awsUsage = "Usage: aiman aws permission-set-policy [--regions a,b] [--name
 	"         [--sso-region REGION] [--start-url URL] [--remote NAME [--delegation-profile NAME]] [--dry-run] [--json]\n" +
 	"       aiman aws signin-user-apply --profile ADMIN_PROFILE [--account ID] [--name NAME] [--role ROLE] [--dry-run] [--json]\n" +
 	"       aiman aws log [--since SEQ] [--limit N] [--json]\n" +
+	"       aiman aws grant show|add|remove|set|clear --remote NAME [--delegation PROFILE] (aiman aws grant --help)\n" +
 	"\n" +
 	"permission-set-apply creates the delegated permission set in IAM Identity Center with the\n" +
 	"AWS CLI v2, puts its region-locked policy and assigns it for the account. --user names the\n" +
@@ -141,6 +142,9 @@ func formatAWSLogLine(ev domain.SessionEvent) string {
 func runAWS(args []string, cfg *config.Config, out io.Writer) error {
 	if len(args) > 0 && args[0] == "permission-set-apply" {
 		return runPermissionSetApply(args[1:], cfg, out, os.Stderr)
+	}
+	if len(args) > 0 && args[0] == "grant" {
+		return runAWSGrantCommand(args[1:], cfg, out)
 	}
 	if len(args) > 0 && args[0] == "signin-user-apply" {
 		return runSigninUserApply(args[1:], out, os.Stderr)
