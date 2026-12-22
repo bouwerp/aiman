@@ -77,7 +77,7 @@ func (s SessionPolicyStore) Write(ctx context.Context, profile, doc string) (ver
 
 All three read the doc with `SessionPolicyStore.Read` (phone: the same IAM calls), show `GrantDiff`, ask for confirmation, write, call `aws.grants_changed`, then re-issue by owner: laptop (AssumeRole) mints with `--policy-arns` and pushes; root refuses; console calls `aws.console_refresh`; phone tells the operator to mint on the phone; sso pushes nothing; unknown prints the mint paths.
 
-- CLI `aiman aws grant show|add|remove|set|clear --remote R [--delegation P]`; refuses `needs_operator` when `AIMAN_ENV=1`. Credentials `--profile P`, or `--access-key-id ID` with the secret on stdin, put only in the aws child's environment.
+- CLI `aiman aws grant show|add|remove|set|clear --remote R [--delegation P]`; refuses `needs_operator` when `AIMAN_ENV=1`. Credentials `--profile P`, or `--access-key-id ID` with the secret on stdin, put only in the aws child's environment. Default credentials: the delegation's `source_profile`. `add --action A --resource R [--sid S]` (repeatable) or `--statement-file F`; `remove --sid S`; `set --file F` (a list of statements or a policy document); `--yes`, `--dry-run`, `--json`, `--no-reissue`. A denial from `iam simulate-principal-policy` on the delegated role is a warning only.
 - TUI: `g` on an AWS credentials row. Credentials: the delegation's `source_profile`, else a masked access key prompt held in memory for the call only.
 - Phone: its own IAM key (aws-phone-mint D1). Its user needs `iam:GetPolicy*`, `iam:*PolicyVersion*`, `iam:CreatePolicy` on `policy/aiman/aiman-session-*`.
 
