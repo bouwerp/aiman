@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -517,6 +518,30 @@ func (s *Server) handleCIGate(ctx context.Context, id string, t ciTarget, p ciLo
 	return s.ciGateFor(ctx, id, t, kind, p.Command, p.Draft)
 }
 
+// childCrossRepo reports whether t is a child that aiman land cannot serve,
+// so its PR is the only way its work reaches the coordinator. A coordinator
+// that cannot be found keeps the land rule.
+func (s *Server) childCrossRepo(ctx context.Context, t ciTarget) bool {
+	if t.sess.ParentID == "" {
+		return false
+	}
+	parent, ok := s.findSession(ctx, t.sess.ParentID)
+	if !ok {
+		return false
+	}
+	return !landsOnto(cmp.Or(t.slug, t.sess.RepoName), parent)
+}
+
+// landsOnto reports whether aiman land can merge work in repository slug
+// onto parent's branch: the parent works in that repository. A workspace
+// parent has no repository of its own.
+func landsOnto(slug string, parent domain.Session) bool {
+	if parent.RepoName == "" || slug == "" {
+		return false
+	}
+	return strings.EqualFold(slug, parent.RepoName)
+}
+
 // ciGateFor judges a gate question for the session's checkout.
 func (s *Server) ciGateFor(ctx context.Context, id string, t ciTarget, kind cigate.Kind, command string, draft bool) Response {
 	st, err := s.ciStatus(ctx, t)
@@ -527,6 +552,7 @@ func (s *Server) ciGateFor(ctx context.Context, id string, t ciTarget, kind ciga
 	in := cigate.Input{
 		Kind:         kind,
 		HasParent:    t.sess.ParentID != "",
+		CrossRepo:    s.childCrossRepo(ctx, t),
 		ChildPRs:     s.ciLocal.d.ChildPRs,
 		HasList:      st.HasList,
 		DraftsSkipCI: t.repo.CI.DraftsSkipCI,

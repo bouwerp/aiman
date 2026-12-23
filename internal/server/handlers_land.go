@@ -110,6 +110,9 @@ func (s *Server) handleSessionLand(ctx context.Context, req Request) Response {
 	if parent.IsWorkspace() {
 		return errResp(req.ID, CodeInvalidParams, "aiman land does not support landing on a multi-repo session yet")
 	}
+	if parent.RepoName != "" && child.RepoName != "" && !landsOnto(child.RepoName, parent) {
+		return errResp(req.ID, CodeInvalidParams, fmt.Sprintf("the child works in %s and its coordinator in %s: push the branch and open a PR", child.RepoName, parent.RepoName))
+	}
 	spec, code, err := s.landSpec(ctx, child, parent)
 	if err != nil {
 		return errResp(req.ID, code, err.Error())

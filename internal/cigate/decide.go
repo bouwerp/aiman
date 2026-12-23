@@ -28,8 +28,12 @@ type PR struct {
 // Input is everything Decide needs. Record is the gate record for HEAD, nil
 // when there is none.
 type Input struct {
-	Kind         Kind
-	HasParent    bool
+	Kind      Kind
+	HasParent bool
+	// CrossRepo is a child whose coordinator aiman land cannot serve: the
+	// coordinator works in another repository, in none, or in several.
+	// Such a child opens a PR whatever ChildPRs says.
+	CrossRepo    bool
 	ChildPRs     bool
 	HasList      bool
 	DraftsSkipCI bool
@@ -77,7 +81,7 @@ func decidePush(in Input) (bool, string) {
 }
 
 func decideCreate(in Input) (bool, string) {
-	if in.HasParent && !in.ChildPRs {
+	if in.HasParent && !in.CrossRepo && !in.ChildPRs {
 		return false, ChildLandReason
 	}
 	if in.DraftsSkipCI {

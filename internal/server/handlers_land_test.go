@@ -127,6 +127,21 @@ func TestSessionLandRefusals(t *testing.T) {
 		"gate failed": {caller: "c", code: CodeInvalidParams, mutate: func(t *testing.T, r landRig) {
 			r.srv.SetLandGate(fakeLandGate{applies: true})
 		}},
+		"another repo": {caller: "c", code: CodeInvalidParams, mutate: func(t *testing.T, r landRig) {
+			// repo_name is no identity change, so the list cache would keep
+			// the old value.
+			old := sessionListTTL
+			sessionListTTL = 0
+			t.Cleanup(func() { sessionListTTL = old })
+			c, err := r.srv.repo.Get(context.Background(), "c")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.RepoName = "o/other"
+			if err := r.srv.repo.Save(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		"parent diverged": {caller: "c", code: CodeLandParentDiverged, mutate: func(t *testing.T, r landRig) {
 			commitFile(t, r.parent, "p.txt", "local\n")
 		}},
@@ -148,6 +163,9 @@ func TestSessionLandRefusals(t *testing.T) {
 			}
 			if after := r.originFeat(t); after != before {
 				t.Fatal("origin/feat moved on a refusal")
+			}
+			if name == "another repo" && !strings.Contains(resp.Error.Message, "open a PR") {
+				t.Fatalf("message = %q, want the cross-repo refusal", resp.Error.Message)
 			}
 			switch tc.code {
 			case CodeLandParentDiverged:
