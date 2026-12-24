@@ -142,7 +142,10 @@ type Record struct {
 	Reasons []string `json:"reasons,omitempty"`
 	// Retryable marks a failure of the host, not of the image: the next
 	// caller starts the vetting again.
-	Retryable     bool     `json:"retryable,omitempty"`
+	Retryable bool `json:"retryable,omitempty"`
+	// FailedBy is the aiman release that recorded the failure. The next
+	// caller on a different release starts the vetting again.
+	FailedBy      string   `json:"failed_by,omitempty"`
 	ApprovedBy    string   `json:"approved_by,omitempty"`
 	Approver      string   `json:"approver,omitempty"`
 	Quote         string   `json:"quote,omitempty"`

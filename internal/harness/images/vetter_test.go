@@ -22,6 +22,7 @@ type vetFixture struct {
 	loader  *imagestest.Loader
 	notes   *imagestest.Notifier
 	dir     string
+	opts    images.VetterOptions
 }
 
 func newVetFixture(t *testing.T, mod func(*images.VetterOptions)) *vetFixture {
@@ -40,11 +41,27 @@ func newVetFixture(t *testing.T, mod func(*images.VetterOptions)) *vetFixture {
 	if mod != nil {
 		mod(&o)
 	}
+	f.opts = o
 	if f.v, err = images.NewVetter(o); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.v.Wait)
 	return f
+}
+
+// update replaces the vetter with one of another aiman release on the same
+// store, as a host update does.
+func (f *vetFixture) update(t *testing.T, release string) {
+	t.Helper()
+	f.v.Wait()
+	o := f.opts
+	o.Release = release
+	v, err := images.NewVetter(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.v = v
+	t.Cleanup(v.Wait)
 }
 
 // push tags ref at a fresh one-layer image and returns it.
@@ -357,6 +374,61 @@ func TestQueueWaitsForPressureGate(t *testing.T) {
 	cancel()
 	if len(f.scanner.Calls) != 0 {
 		t.Fatal("a vetting started while the pressure gate was closed")
+	}
+}
+
+func TestScannerFailureGetsOneNewVettingAfterAnUpdate(t *testing.T) {
+	f := newVetFixture(t, func(o *images.VetterOptions) { o.Release = "v1.0.0" })
+	f.scanner.Errs = map[string]error{images.ScanStageCVE: errors.New("trivy sbom exited 1: ")}
+	img := f.push("redis:7", "a")
+	_, _ = f.ensure(t, "redis:7", "s1", false)
+	if r := f.record(t, img); r.State != images.StateFailed || r.Retryable || r.FailedBy != "v1.0.0" {
+		t.Fatalf("record = %+v, want a failure that v1.0.0 recorded", r)
+	}
+	if _, err := f.ensure(t, "redis:7", "s1", false); code(err) != harness.CodeImageBlocked {
+		t.Fatalf("next ask on the same release = %v", err)
+	}
+	calls := len(f.scanner.Calls)
+
+	// The new release still fails: one new vetting, then the failure stays.
+	f.update(t, "v1.0.1")
+	if _, err := f.ensure(t, "redis:7", "s1", false); code(err) != harness.CodeImagePending {
+		t.Fatalf("first ask after the update = %v", err)
+	}
+	if r := f.record(t, img); r.State != images.StateFailed || r.FailedBy != "v1.0.1" || len(f.scanner.Calls) == calls {
+		t.Fatalf("record = %+v calls=%d, want a new failed vetting by v1.0.1", r, len(f.scanner.Calls))
+	}
+	calls = len(f.scanner.Calls)
+	if _, err := f.ensure(t, "redis:7", "s1", false); code(err) != harness.CodeImageBlocked || len(f.scanner.Calls) != calls {
+		t.Fatalf("second ask after the update = %v calls=%d", err, len(f.scanner.Calls))
+	}
+
+	// A release with a repaired scanner vets the digest to the end.
+	f.scanner.Errs = nil
+	f.update(t, "v1.0.2")
+	if _, err := f.ensure(t, "redis:7", "s1", false); code(err) != harness.CodeImagePending {
+		t.Fatalf("ask after the repair = %v", err)
+	}
+	if r := f.record(t, img); r.State != images.StatePendingApproval {
+		t.Fatalf("state after the repair = %s", r.State)
+	}
+}
+
+func TestAFailureWithNoReleaseGetsANewVetting(t *testing.T) {
+	f := newVetFixture(t, nil)
+	f.scanner.Errs = map[string]error{images.ScanStageCVE: errors.New("trivy sbom exited 1: ")}
+	img := f.push("redis:7", "a")
+	_, _ = f.ensure(t, "redis:7", "s1", false)
+	if r := f.record(t, img); r.State != images.StateFailed || r.FailedBy != "" {
+		t.Fatalf("record = %+v, want a failure with no release", r)
+	}
+	f.scanner.Errs = nil
+	f.update(t, "v1.0.0")
+	if _, err := f.ensure(t, "redis:7", "s1", false); code(err) != harness.CodeImagePending {
+		t.Fatalf("ask after the update = %v", err)
+	}
+	if r := f.record(t, img); r.State != images.StatePendingApproval {
+		t.Fatalf("state after the update = %s", r.State)
 	}
 }
 
