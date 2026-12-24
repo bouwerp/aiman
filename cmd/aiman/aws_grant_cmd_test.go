@@ -225,3 +225,56 @@ func TestAWSGrantWarnsWhenRoleDenies(t *testing.T) {
 		t.Errorf("stderr %q lacks the denial warning", r.stderr.String())
 	}
 }
+
+// runInUse runs with a serve that answers in_use on aws.session_policy_spec
+// once aws.grants_changed has been called.
+func (r *grantRun) runInUse(t *testing.T, args ...string) {
+	t.Helper()
+	changed := false
+	rpc := func(remote, method string, params any) (json.RawMessage, error) {
+		raw, err := r.serve.rpc(remote, method, params)
+		if err != nil {
+			return raw, err
+		}
+		switch method {
+		case "aws.grants_changed":
+			changed = true
+		case "aws.session_policy_spec":
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil {
+				return nil, err
+			}
+			m["in_use"] = changed
+			return json.Marshal(m)
+		}
+		return raw, nil
+	}
+	deps := awsGrantDeps{Config: r.cfg, CLI: r.aws.newCLI, RPC: rpc, Getenv: func(k string) string { return r.env[k] }}
+	r.code = runAWSGrant(context.Background(), args, deps, strings.NewReader(""), &r.stdout, &r.stderr)
+}
+
+func TestAWSGrantFirstUseInUseSkipsPushStep(t *testing.T) {
+	r := newGrantRun(t)
+	r.runInUse(t, "add", "--remote", grantRemote, "--profile", "p", "--action", grantAction, "--resource", grantRes, "--yes")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.output())
+	}
+	if strings.Contains(r.output(), "Push the serve config") {
+		t.Errorf("push step printed while serve already mints with the policy: %s", r.output())
+	}
+	d := r.cfg.Remotes[0].AllDelegations()[0]
+	if want := awsdelegation.SessionPolicyARN(grantAccount, grantProfile); d.SessionPolicyARN != want {
+		t.Errorf("laptop session_policy_arn = %q, want %q", d.SessionPolicyARN, want)
+	}
+}
+
+func TestAWSGrantFirstUseNoInUseKeepsPushStep(t *testing.T) {
+	r := newGrantRun(t)
+	r.run(t, "", "add", "--remote", grantRemote, "--profile", "p", "--action", grantAction, "--resource", grantRes, "--yes")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.output())
+	}
+	if !strings.Contains(r.output(), "Push the serve config") {
+		t.Errorf("push step missing when serve sends no in_use: %s", r.output())
+	}
+}

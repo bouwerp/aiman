@@ -577,16 +577,50 @@ func awsSSOReady(d config.ServeAWSDelegation) bool {
 	return d.SSOStartURL != "" && d.SSORegion != "" && d.SSOAccountID != ""
 }
 
+// delegation returns profile's delegation with SessionPolicyARN set to the
+// effective ARN, so every reader (mint_spec, mint_ready, console start)
+// follows an adopted policy.
 func (a *awsState) delegation(profile string) (config.ServeAWSDelegation, bool) {
 	if profile == "" {
 		return config.ServeAWSDelegation{}, false
 	}
 	for _, d := range a.delegations {
 		if d.Profile == profile {
+			d.SessionPolicyARN = a.effectivePolicyARN(d)
 			return d, true
 		}
 	}
 	return config.ServeAWSDelegation{}, false
+}
+
+// effectivePolicyARN is the managed session policy serve mints with: the
+// config ARN when set, else the computed ARN once a client has reported a
+// grants change for the profile, else none. It is computed on each read and
+// never stored, so a grants record a previous serve wrote adopts at once.
+func (a *awsState) effectivePolicyARN(d config.ServeAWSDelegation) string {
+	if arn := strings.TrimSpace(d.SessionPolicyARN); arn != "" {
+		return arn
+	}
+	if d.AccountID == "" {
+		return ""
+	}
+	if _, ok := a.grants.get(d.Profile); ok {
+		return awsdelegation.SessionPolicyARN(d.AccountID, d.Profile)
+	}
+	return ""
+}
+
+// AWSSessionPolicyARNs answers profile's effective managed session policy for
+// the console engine, which asks on every mint. Nil when there is none.
+func (s *Server) AWSSessionPolicyARNs(profile string) []string {
+	if s.aws == nil {
+		return nil
+	}
+	d, ok := s.aws.delegation(profile)
+	if !ok || d.SessionPolicyARN == "" {
+		return nil
+	}
+	return []string{d.SessionPolicyARN}
 }
 
 // statusRows is the union of the delegations and the file's sections: delegated

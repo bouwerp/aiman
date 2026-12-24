@@ -9,6 +9,7 @@ import (
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/infra/awsdelegation"
+	"github.com/bouwerp/aiman/internal/infra/config"
 )
 
 // grantsRecord is what serve keeps of a profile's last grants change.
@@ -71,6 +72,23 @@ func (a *awsState) overlayGrants(rows []awsProfileStatus) {
 	}
 }
 
+// policyDelegation finds a delegation that can have a managed session policy:
+// it needs an account id for the ARN and regions for the lock. Otherwise it
+// returns the refusal. aws.session_policy_spec and aws.grants_changed share
+// it, so serve never adopts a policy a client could not have built.
+func (a *awsState) policyDelegation(req Request, profile string) (config.ServeAWSDelegation, Response, bool) {
+	d, ok := a.delegation(profile)
+	switch {
+	case !ok:
+		return d, errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host"), false
+	case d.AccountID == "":
+		return d, errResp(req.ID, CodeAWSNoConsole, "profile has no account_id"), false
+	case len(d.Regions) == 0:
+		return d, errResp(req.ID, CodeInvalidParams, "profile has no regions"), false
+	}
+	return d, Response{}, true
+}
+
 // handleAWSSessionPolicySpec answers the managed policy's identity and the
 // lock statements a client must keep in it. Read only.
 func (s *Server) handleAWSSessionPolicySpec(req Request) Response {
@@ -84,28 +102,24 @@ func (s *Server) handleAWSSessionPolicySpec(req Request) Response {
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return errResp(req.ID, CodeInvalidParams, "invalid params")
 	}
-	d, ok := a.delegation(p.Profile)
+	d, refusal, ok := a.policyDelegation(req, p.Profile)
 	if !ok {
-		return errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host")
-	}
-	if d.AccountID == "" {
-		return errResp(req.ID, CodeAWSNoConsole, "profile has no account_id")
-	}
-	if len(d.Regions) == 0 {
-		return errResp(req.ID, CodeInvalidParams, "profile has no regions")
+		return refusal
 	}
 	stmts, err := awsdelegation.SessionLockStatements(d.Regions)
 	if err != nil {
 		return errResp(req.ID, CodeInvalidParams, "profile's regions are invalid")
 	}
+	arn := awsdelegation.SessionPolicyARN(d.AccountID, p.Profile)
 	res := map[string]any{
 		"type":            "aws_session_policy_spec",
 		"profile":         p.Profile,
 		"policy_name":     awsdelegation.SessionPolicyName(p.Profile),
 		"path":            awsdelegation.SessionPolicyPath,
-		"policy_arn":      awsdelegation.SessionPolicyARN(d.AccountID, p.Profile),
+		"policy_arn":      arn,
 		"lock_statements": stmts,
 		"max_bytes":       awsdelegation.MaxManagedPolicyBytes,
+		"in_use":          d.SessionPolicyARN == arn,
 	}
 	if r, ok := a.grants.get(p.Profile); ok {
 		res["grants_version"] = r.Version
@@ -115,6 +129,8 @@ func (s *Server) handleAWSSessionPolicySpec(req Request) Response {
 }
 
 // handleAWSGrantsChanged records a client's grants change. Operator only.
+// The record switches serve's mints for the profile to the computed policy
+// ARN (see effectivePolicyARN); the record itself never holds the ARN.
 func (s *Server) handleAWSGrantsChanged(ctx context.Context, req Request) Response {
 	if s.isSessionCall(ctx, req) {
 		return errResp(req.ID, CodeNeedsOperator, "only the operator may report a grants change")
@@ -132,8 +148,8 @@ func (s *Server) handleAWSGrantsChanged(ctx context.Context, req Request) Respon
 	if err := json.Unmarshal(req.Params, &p); err != nil || p.Statements == nil || *p.Statements < 0 || p.Version == "" || p.SHA256 == "" {
 		return errResp(req.ID, CodeInvalidParams, "profile, version, statements and sha256 are required")
 	}
-	if _, ok := a.delegation(p.Profile); !ok {
-		return errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host")
+	if _, refusal, ok := a.policyDelegation(req, p.Profile); !ok {
+		return refusal
 	}
 	if err := a.grants.set(p.Profile, grantsRecord{Version: p.Version, Statements: *p.Statements}); err != nil {
 		log.Printf("aws.grants_changed %s: record failed", p.Profile)

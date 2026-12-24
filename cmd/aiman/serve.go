@@ -99,6 +99,9 @@ func wireAWSConsole(ctx context.Context, srv *server.Server, delegations []confi
 		Writer:   awsCredentialsWriterFor(home),
 		OnEvent:  srv.RecordAWSConsoleEvent,
 		Replaced: awsConsoleReplaced(filepath.Join(home, ".aws", "credentials")),
+		// Each mint asks serve for the effective ARN, so a policy adopted by
+		// aws.grants_changed reaches live and resumed sessions.
+		PolicyARNs: srv.AWSSessionPolicyARNs,
 	})
 	srv.SetAWSConsole(console, cli)
 	srv.SetAWSConsoleUserReader(awsConsoleUserReader(cli))

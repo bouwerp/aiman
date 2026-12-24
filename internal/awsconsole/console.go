@@ -159,6 +159,11 @@ type Options struct {
 	// Replaced reports whether the host profile no longer holds the credentials
 	// serve minted (a laptop push wrote it), given their expiry. Nil means never.
 	Replaced func(profile string, minted time.Time) bool
+	// PolicyARNs answers a profile's managed session policies at mint time.
+	// Every mint asks it, so a policy serve adopts after Start or Resume
+	// applies at the next mint. An empty answer, or a nil func, leaves the
+	// delegation's own SessionPolicyARN.
+	PolicyARNs func(profile string) []string
 }
 
 // Manager runs console sign-ins and their refreshers.
@@ -684,11 +689,11 @@ func (m *Manager) mint(ctx context.Context, d Delegation, loginProfile string, e
 		return nil, FailureMint
 	}
 	var policy string
-	var policyARNs []string
-	if a := strings.TrimSpace(d.SessionPolicyARN); a != "" {
-		policyARNs = []string{a}
-	} else if policy = d.SessionPolicy; policy == "" {
-		policy = awsdelegation.BuildRegionPolicy(d.Regions)
+	policyARNs := m.policyARNs(d)
+	if len(policyARNs) == 0 {
+		if policy = d.SessionPolicy; policy == "" {
+			policy = awsdelegation.BuildRegionPolicy(d.Regions)
+		}
 	}
 	if policy == "" && len(policyARNs) == 0 {
 		// Without a policy the minted profile would not be region-locked.
@@ -717,6 +722,20 @@ func (m *Manager) mint(ctx context.Context, d Delegation, loginProfile string, e
 		return nil, FailureWrite
 	}
 	return creds, ""
+}
+
+// policyARNs is the managed session policy one mint names: the resolver's
+// answer, else the delegation's own ARN, else none.
+func (m *Manager) policyARNs(d Delegation) []string {
+	if m.opts.PolicyARNs != nil {
+		if arns := m.opts.PolicyARNs(d.Profile); len(arns) > 0 {
+			return arns
+		}
+	}
+	if a := strings.TrimSpace(d.SessionPolicyARN); a != "" {
+		return []string{a}
+	}
+	return nil
 }
 
 var badSessionChars = regexp.MustCompile(`[^\w+=,.@-]`)

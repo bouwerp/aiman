@@ -292,13 +292,15 @@ func (g *awsGrantRun) run(ctx context.Context) error {
 	g.say("Wrote %s %s (%d grants).", spec.PolicyARN, newVersion, len(after))
 
 	sum := sha256.Sum256([]byte(newDoc))
+	recorded := true
 	if err := g.call("aws.grants_changed", map[string]any{
 		"profile": profile, "version": newVersion, "statements": len(after), "sha256": hex.EncodeToString(sum[:]),
 	}, nil); err != nil {
+		recorded = false
 		fmt.Fprintf(g.errw, "warning: serve did not record the change: %v\n", err)
 	}
 
-	if err := g.firstUse(ctx, spec, created); err != nil {
+	if err := g.firstUse(ctx, spec, created, recorded); err != nil {
 		return err
 	}
 	if g.o.noReissue {
@@ -691,15 +693,19 @@ func (g *awsGrantRun) simulate(ctx context.Context, before, after []awsdelegatio
 
 // firstUse saves the policy ARN on the laptop delegation and, when the
 // delegation has the SSO facts and the policy was just made, references it
-// from the permission set.
-func (g *awsGrantRun) firstUse(ctx context.Context, spec awsGrantSpec, created bool) error {
+// from the permission set. recorded is whether serve took aws.grants_changed.
+func (g *awsGrantRun) firstUse(ctx context.Context, spec awsGrantSpec, created, recorded bool) error {
 	if strings.TrimSpace(g.del.SessionPolicyARN) != spec.PolicyARN {
 		g.del.SessionPolicyARN = spec.PolicyARN
 		if err := g.deps.Config.Save(); err != nil {
 			return fmt.Errorf("save session_policy_arn in the laptop config: %w", err)
 		}
-		g.say("Saved session_policy_arn on delegation %s of %s. Push the serve config (c on the Agent API page) so serve mints with it.",
-			g.del.Profile, g.remote.Name)
+		if recorded && g.serveInUse(spec.Profile) {
+			g.say("Saved session_policy_arn on delegation %s of %s. Serve already mints with it.", g.del.Profile, g.remote.Name)
+		} else {
+			g.say("Saved session_policy_arn on delegation %s of %s. Push the serve config (c on the Agent API page) so serve mints with it.",
+				g.del.Profile, g.remote.Name)
+		}
 	}
 	if !created || !hasSSOFacts(g.del) {
 		return nil
@@ -713,6 +719,22 @@ func (g *awsGrantRun) firstUse(ctx context.Context, spec awsGrantSpec, created b
 		g.say("Permission set %s now references %s.", ssoPermissionSetName(g.del), spec.PolicyName)
 	}
 	return nil
+}
+
+// serveInUse asks serve again whether it mints with the session policy. An
+// old serve sends no in_use, and an error counts as no: the operator then
+// still sees the push step.
+func (g *awsGrantRun) serveInUse(profile string) bool {
+	if profile == "" {
+		profile = strings.TrimSpace(g.del.Profile)
+	}
+	var spec struct {
+		InUse *bool `json:"in_use"`
+	}
+	if err := g.call("aws.session_policy_spec", map[string]any{"profile": profile}, &spec); err != nil {
+		return false
+	}
+	return spec.InUse != nil && *spec.InUse
 }
 
 func hasSSOFacts(d *config.AWSDelegation) bool {
