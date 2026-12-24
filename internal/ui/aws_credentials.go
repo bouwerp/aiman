@@ -565,7 +565,7 @@ func pushFreshCredentials(ctx context.Context, mgr awsdelegation.RemoteRunner, d
 			return time.Time{}, "", fmt.Errorf("ensure managed role: %w", err)
 		}
 	}
-	opts, err := delegationMintOptions(d, managedRoleARN)
+	opts, err := laptopMintOptions(ctx, mgr, d, managedRoleARN)
 	if err != nil {
 		return time.Time{}, "", err
 	}

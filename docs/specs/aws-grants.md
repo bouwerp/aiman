@@ -70,12 +70,22 @@ func (s SessionPolicyStore) Write(ctx context.Context, profile, doc string) (ver
 ## 4. Serve RPCs (P4, P6)
 
 - `aws.console_refresh {profile}` → `{"type":"aws_console_refresh", profile, expires_at}`: mint again now for a live console session. Operator only (`needs_operator`), destructive device method, `aiman rpc` allowlist, openapi.
-- `aws.session_policy_spec {profile}` → `{"type":"aws_session_policy_spec", profile, policy_name, path, policy_arn, lock_statements, max_bytes, grants_version?, grants_count?}`. `policy_arn` needs the delegation's `account_id` (else `aws_no_console`); no regions is `invalid_params`. Device read method.
-- `aws.grants_changed {profile, version, statements, sha256}` → `{"type":"aws_grants_changed"}`: records the ledger row `aws.grants_changed` on `domain.AWSLoginLedger` and keeps the count and version for `aws.status` (`grants_count`, `grants_version`). Never the doc. Operator only; device write method.
+- `aws.session_policy_spec {profile}` → `{"type":"aws_session_policy_spec", profile, policy_name, path, policy_arn, lock_statements, max_bytes, in_use, grants_version?, grants_count?}`. `policy_arn` needs the delegation's `account_id` (else `aws_no_console`); no regions is `invalid_params`. `in_use` is true when serve's effective ARN (below) equals `policy_arn`, from the config or adopted. Device read method.
+- `aws.grants_changed {profile, version, statements, sha256}` → `{"type":"aws_grants_changed"}`: records the ledger row `aws.grants_changed` on `domain.AWSLoginLedger` and keeps the count and version for `aws.status` (`grants_count`, `grants_version`). Never the doc. It refuses where `aws.session_policy_spec` refuses (`aws_no_console`, `invalid_params`). Operator only; device write method. The client cannot pick the ARN, so it stays a write, not a destructive method.
+
+### Serve adopts the policy
+
+Serve's effective ARN for a delegation is the config `session_policy_arn` when set, else `SessionPolicyARN(account_id, profile)` once a grants record exists for the profile, else none. So `aws.grants_changed` switches serve's mints for that profile to the computed ARN with no laptop config step. Serve computes the ARN on each read (`awsState.delegation`); the grants record (`<credentials>.aiman-grants.json`) holds only `{version, statements}`, so a record a previous serve wrote adopts at once. `version` and `sha256` stay ledger data; serve never checks them. Removing every grant keeps the policy adopted: the doc still holds the lock.
+
+The effective ARN drives `aws.mint_spec` (`policy_arns`, empty `policy`), `mint_ready`, and every console mint. The console engine asks serve for it on each mint (`awsconsole.Options.PolicyARNs`): the first mint, `aws.console_refresh`, the refresh loop and sessions `Resume` picks up after a restart. A config ARN still wins.
 
 ## 5. Clients (P3, P7, phone)
 
 All three read the doc with `SessionPolicyStore.Read` (phone: the same IAM calls), show `GrantDiff`, ask for confirmation, write, call `aws.grants_changed`, then re-issue by owner: laptop (AssumeRole) mints with `--policy-arns` and pushes; root refuses; console calls `aws.console_refresh`; phone tells the operator to mint on the phone; sso pushes nothing; unknown prints the mint paths.
+
+Laptop push rule. Every laptop mint and push (TUI `r`, bulk renew, the expiry renew, remotes sync, `ui.PushDelegationCredentials`) takes its policy from one helper (`withServePolicy`): the laptop `session_policy_arn` when set; else, for a delegation with a profile and an account id, serve's `aws.mint_spec` `policy_arns`. An unknown method (old serve) or a serve refusal (`invalid_params`, `aws_no_console`, `unavailable`) means no adopted ARN, and the mint keeps the inline policy. Any other failure (SSH, serve not running) refuses the push, so a laptop never mints without grants serve would apply.
+
+The CLI still saves `session_policy_arn` on the laptop delegation on first use. It prints the "push the serve config" step only when `aws.session_policy_spec` read after `aws.grants_changed` has no `in_use` or a false one (an old serve).
 
 - CLI `aiman aws grant show|add|remove|set|clear --remote R [--delegation P]`; refuses `needs_operator` when `AIMAN_ENV=1`. Credentials `--profile P`, or `--access-key-id ID` with the secret on stdin, put only in the aws child's environment. Default credentials: the delegation's `source_profile`. `add --action A --resource R [--sid S]` (repeatable) or `--statement-file F`; `remove --sid S`; `set --file F` (a list of statements or a policy document); `--yes`, `--dry-run`, `--json`, `--no-reissue`. A denial from `iam simulate-principal-policy` on the delegated role is a warning only.
 - TUI: `g` on an AWS credentials row. Credentials: the delegation's `source_profile`, else a masked access key prompt held in memory for the call only.

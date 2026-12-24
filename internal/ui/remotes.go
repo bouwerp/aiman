@@ -685,7 +685,7 @@ func pushAWSDelegation(host, user, root string, d *config.AWSDelegation) tea.Cmd
 
 			// A session policy (managed or inline) needs assume-role;
 			// duration_seconds alone uses get-session-token and needs no role.
-			opts, err := delegationMintOptions(d, managedRoleARN)
+			opts, err := laptopMintOptions(ctx, mgr, d, managedRoleARN)
 			if err != nil {
 				return awsPushMsg{err: err, profile: p}
 			}

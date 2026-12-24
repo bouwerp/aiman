@@ -2450,7 +2450,7 @@ components:
         unknown profile or one with no regions. grants_version and grants_count
         appear once aws.grants_changed has been called. A device token may call
         it.
-      required: [type, profile, policy_name, path, policy_arn, lock_statements, max_bytes]
+      required: [type, profile, policy_name, path, policy_arn, lock_statements, max_bytes, in_use]
       properties:
         type:
           type: string
@@ -2474,12 +2474,23 @@ components:
           type: string
         grants_count:
           type: integer
+        in_use:
+          type: boolean
+          description: >
+            True when serve mints with policy_arn: the delegation's config
+            session_policy_arn is that ARN, or serve adopted it after
+            aws.grants_changed. False means mints still use another ARN or
+            the inline policy.
     AWSGrantsChangedResult:
       type: object
       description: >
         aws.grants_changed {profile, version, statements, sha256}. Records that
         a client changed the profile's grants and keeps the count and version
         for aws.status (grants_count, grants_version). Never the document.
+        From then on serve mints the profile with the computed policy ARN
+        unless the config sets session_policy_arn. Refuses as
+        aws.session_policy_spec does: aws_no_console with no account_id,
+        invalid_params with no regions.
         needs_operator for a session caller. A device token may call it.
       required: [type]
       properties:
