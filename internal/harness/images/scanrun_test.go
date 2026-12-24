@@ -132,3 +132,59 @@ func TestParseYARA(t *testing.T) {
 		t.Fatalf("ParseYARA = %q", got)
 	}
 }
+
+// osv-scanner reads the database under a directory name that differs between
+// releases, and creates the name it wants when it is absent. The database
+// mount is read-only, so each name must exist in the cache it is given.
+func TestOSVMalIDsGivesEachDatabaseLayout(t *testing.T) {
+	for _, stored := range []string{"osv-scanner", "osv-scalibr"} {
+		t.Run(stored, func(t *testing.T) {
+			db, scratch := t.TempDir(), t.TempDir()
+			zip := filepath.Join(db, "osv", stored, "PyPI", "all.zip")
+			if err := os.MkdirAll(filepath.Dir(zip), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(zip, []byte("zip"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cache := ""
+			run := func(_ context.Context, _ string, _, env []string) ([]byte, int, error) {
+				for _, e := range env {
+					if v, ok := strings.CutPrefix(e, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="); ok {
+						cache = v
+					}
+				}
+				for _, n := range []string{"osv-scanner", "osv-scalibr"} {
+					if b, err := os.ReadFile(filepath.Join(cache, n, "PyPI", "all.zip")); err != nil || string(b) != "zip" {
+						t.Errorf("layout %s in the cache: %q, %v", n, b, err)
+					}
+				}
+				return []byte(`{"results":[]}`), 0, nil
+			}
+			if _, err := OSVMalIDs(context.Background(), ScanPlan{Scratch: scratch, DB: db}, run, "sbom.json"); err != nil {
+				t.Fatal(err)
+			}
+			if cache == "" || !strings.HasPrefix(cache, scratch) {
+				t.Fatalf("cache = %q, want a directory in the scratch", cache)
+			}
+			if _, err := os.Stat(cache); !os.IsNotExist(err) {
+				t.Fatal("the cache stayed in the scratch")
+			}
+		})
+	}
+}
+
+func TestOSVMalIDsWithNoStoredDatabaseKeepsTheMountPath(t *testing.T) {
+	db := t.TempDir()
+	got := ""
+	run := func(_ context.Context, _ string, _, env []string) ([]byte, int, error) {
+		got = strings.Join(env, " ")
+		return []byte(`{"results":[]}`), 0, nil
+	}
+	if _, err := OSVMalIDs(context.Background(), ScanPlan{Scratch: t.TempDir(), DB: db}, run, "sbom.json"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=" + filepath.Join(db, "osv"); got != want {
+		t.Fatalf("env = %q, want %q", got, want)
+	}
+}
