@@ -899,9 +899,12 @@ components:
             - aws.login_status
             - aws.login_code
             - aws.logout
+            - aws.console_refresh
             - aws.setup_script
             - aws.mint_spec
             - aws.credentials_put
+            - aws.session_policy_spec
+            - aws.grants_changed
             - aws.log
             - agents.status
             - agents.update
@@ -1459,6 +1462,7 @@ components:
             - $ref: "#/components/schemas/AWSSetupScriptResult"
             - $ref: "#/components/schemas/AWSMintSpecResult"
             - $ref: "#/components/schemas/AWSCredentialsPutResult"
+            - $ref: "#/components/schemas/AWSConsoleRefreshResult"
             - $ref: "#/components/schemas/GoogleStatusResult"
             - $ref: "#/components/schemas/GoogleClientResult"
             - $ref: "#/components/schemas/GoogleAuthResult"
@@ -2394,12 +2398,20 @@ components:
           description: >
             The delegation has an account id and a region lock and phone_mint
             is on, so a phone may mint for it.
+        grants_count:
+          type: integer
+          description: Statements in the session policy at the last aws.grants_changed; absent before one.
+        grants_version:
+          type: string
+          description: Policy version at the last aws.grants_changed; absent before one.
     AWSMintSpecResult:
       type: object
       description: >
         aws.mint_spec {profile}. What a phone needs to AssumeRole with its own
-        IAM key. policy is sent to STS as is (the delegation's session_policy,
-        else the region lock), under 2048 bytes. aws_no_console for a profile
+        IAM key. With policy_arns set, AssumeRole sends them as PolicyArns and
+        policy is empty. Otherwise policy is sent to STS as is (the
+        delegation's session_policy, else the region lock), under 2048 bytes.
+        aws_no_console for a profile
         with no account_id; invalid_params for an unknown profile or one with
         no region lock. A device token may call it.
       required: [type, account_id, role_arn, policy, duration_seconds, sign_in_region, phone_mint]
@@ -2414,6 +2426,13 @@ components:
           type: string
         policy:
           type: string
+        policy_arns:
+          type: array
+          items:
+            type: string
+          description: >
+            The delegation's customer managed session policy; absent when it
+            has none.
         duration_seconds:
           type: integer
           description: At most 43200.
@@ -2422,6 +2441,52 @@ components:
         phone_mint:
           type: boolean
           description: False when the host's aws.phone_mint kill switch is off.
+    AWSSessionPolicySpecResult:
+      type: object
+      description: >
+        aws.session_policy_spec {profile}. The managed session policy's name,
+        path and ARN and the lock statements a client must keep in it.
+        aws_no_console for a profile with no account_id; invalid_params for an
+        unknown profile or one with no regions. grants_version and grants_count
+        appear once aws.grants_changed has been called. A device token may call
+        it.
+      required: [type, profile, policy_name, path, policy_arn, lock_statements, max_bytes]
+      properties:
+        type:
+          type: string
+          const: aws_session_policy_spec
+          enum: [aws_session_policy_spec]
+        profile:
+          type: string
+        policy_name:
+          type: string
+        path:
+          type: string
+        policy_arn:
+          type: string
+        lock_statements:
+          type: array
+          items:
+            type: object
+        max_bytes:
+          type: integer
+        grants_version:
+          type: string
+        grants_count:
+          type: integer
+    AWSGrantsChangedResult:
+      type: object
+      description: >
+        aws.grants_changed {profile, version, statements, sha256}. Records that
+        a client changed the profile's grants and keeps the count and version
+        for aws.status (grants_count, grants_version). Never the document.
+        needs_operator for a session caller. A device token may call it.
+      required: [type]
+      properties:
+        type:
+          type: string
+          const: aws_grants_changed
+          enum: [aws_grants_changed]
     AWSCredentialsPutResult:
       type: object
       description: >
@@ -2449,6 +2514,24 @@ components:
           type: string
           const: phone
           enum: [phone]
+    AWSConsoleRefreshResult:
+      type: object
+      description: >
+        aws.console_refresh {profile} mints the profile's console credentials
+        again now, so a changed session policy takes effect at once. Operator
+        only; needs allow_destructive on a device token. invalid_params when
+        the profile has no live console session.
+      required: [type, profile, expires_at]
+      properties:
+        type:
+          type: string
+          const: aws_console_refresh
+          enum: [aws_console_refresh]
+        profile:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
     AWSLoginResult:
       type: object
       description: >

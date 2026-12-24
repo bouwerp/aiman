@@ -21,15 +21,33 @@ const (
 )
 
 // SigninAssumePolicy is the inline policy document of the sign-in user: it may
-// assume the one delegated role. ApplySigninUser and the CloudShell setup
-// script share it, so the two paths write the same text.
+// assume the one delegated role and read the session policies of its account,
+// which a mint names with --policy-arns. ApplySigninUser and the CloudShell
+// setup script share it, so the two paths write the same text.
 func SigninAssumePolicy(roleARN string) ([]byte, error) {
+	statements := []map[string]any{{
+		"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": roleARN,
+	}}
+	if account := roleAccount(roleARN); account != "" {
+		statements = append(statements, map[string]any{
+			"Effect":   "Allow",
+			"Action":   []string{"iam:GetPolicy", "iam:GetPolicyVersion"},
+			"Resource": "arn:aws:iam::" + account + ":policy" + SessionPolicyPath + SessionPolicyPrefix + "*",
+		})
+	}
 	return json.Marshal(map[string]any{
-		"Version": "2012-10-17",
-		"Statement": []map[string]any{{
-			"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": roleARN,
-		}},
+		"Version":   "2012-10-17",
+		"Statement": statements,
 	})
+}
+
+// roleAccount is the account id field of an IAM role ARN, or "".
+func roleAccount(roleARN string) string {
+	parts := strings.Split(strings.TrimSpace(roleARN), ":")
+	if len(parts) < 6 || parts[2] != "iam" {
+		return ""
+	}
+	return parts[4]
 }
 
 // SigninUserSpec selects the account, user and delegated role.

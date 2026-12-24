@@ -73,19 +73,23 @@ func SetupScript(spec SetupSpec) (Setup, error) {
 	}
 
 	iamURL := "https://console.aws.amazon.com/iam/home#/users/details/" + url.PathEscape(user) + "?section=security_credentials"
-	// The policy text comes from the one Go source ApplySigninUser uses; the
-	// role ARN is read from IAM at run time and put in place of the marker.
-	policy, err := awsdelegation.SigninAssumePolicy(roleARNMarker)
+	// The policy text comes from the one Go source ApplySigninUser uses. The
+	// role ARN (which may carry a path) is read from IAM at run time and put
+	// in place of the marker; the account is known now, so the session policy
+	// read statement carries it.
+	pathless := "arn:aws:iam::" + account + ":role/" + role
+	doc, err := awsdelegation.SigninAssumePolicy(pathless)
 	if err != nil {
 		return Setup{}, err
 	}
+	policy := strings.Replace(string(doc), `"`+pathless+`"`, `"`+roleARNMarker+`"`, 1)
 	r := strings.NewReplacer(
 		"@ACCOUNT@", account,
 		"@ROLE@", role,
 		"@USER@", user,
 		"@POLICY_ARN@", awsdelegation.SignInLocalDevelopmentPolicyARN,
 		"@POLICY_NAME@", awsdelegation.SigninAssumePolicyName,
-		"@POLICY_DOC@", shellSingleQuote(string(policy)),
+		"@POLICY_DOC@", shellSingleQuote(policy),
 		"@MARKER@", roleARNMarker,
 		"@IAM_URL@", shellSingleQuote(iamURL),
 		"@TRIES@", fmt.Sprint(setupTrustTries),

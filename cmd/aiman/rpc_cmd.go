@@ -127,14 +127,17 @@ var rpcMethods = map[string]bool{
 	"harness.image_approve": true,
 	// The TUI's AWS page starts serve's device sign-in. serve still refuses a
 	// session caller for aws.login_start, so this widens no agent.
-	"aws.status":          true,
-	"aws.login_start":     true,
-	"aws.login_status":    true,
-	"aws.login_code":      true,
-	"aws.logout":          true,
-	"aws.setup_script":    true,
-	"aws.mint_spec":       true,
-	"aws.credentials_put": true,
+	"aws.status":              true,
+	"aws.login_start":         true,
+	"aws.login_status":        true,
+	"aws.login_code":          true,
+	"aws.logout":              true,
+	"aws.console_refresh":     true,
+	"aws.setup_script":        true,
+	"aws.mint_spec":           true,
+	"aws.session_policy_spec": true,
+	"aws.grants_changed":      true,
+	"aws.credentials_put":     true,
 
 	// Google: serve refuses client_set, auth_start and logout from a session
 	// caller.

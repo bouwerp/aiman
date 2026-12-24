@@ -665,14 +665,8 @@ func pushAWSDelegation(host, user, root string, d *config.AWSDelegation) tea.Cmd
 		var syncedCreds bool
 		var rootNote string
 		if d != nil && d.SyncCredentials {
-			// Build an aws:RequestedRegion inline policy from d.Regions when no
-			// custom session policy is provided.
-			sessionPolicy := d.SessionPolicy
-			if sessionPolicy == "" && len(d.Regions) > 0 {
-				sessionPolicy = awsdelegation.BuildRegionPolicy(d.Regions)
-			}
-
 			// --- managed role path (separate, can be disabled by setting managed_role: false) ---
+			var managedRoleARN string
 			if d.ManagedRole {
 				accountID := strings.TrimSpace(d.AccountID)
 				rn := strings.TrimSpace(d.RoleName)
@@ -683,26 +677,17 @@ func pushAWSDelegation(host, user, root string, d *config.AWSDelegation) tea.Cmd
 					return awsPushMsg{err: fmt.Errorf("managed_role requires account_id"), profile: p}
 				}
 				var err error
-				roleARN, err = awsdelegation.EnsureRole(ctx, src, accountID, rn)
+				managedRoleARN, err = awsdelegation.EnsureRole(ctx, src, accountID, rn)
 				if err != nil {
 					return awsPushMsg{err: fmt.Errorf("ensure managed role: %w", err), profile: p}
 				}
 			}
 
-			// assume-role is only required when a session policy is set (to further
-			// restrict permissions via an inline policy — get-session-token does not
-			// support inline policies). duration_seconds alone uses get-session-token
-			// directly and does NOT require sts:AssumeRole on any role.
-			// When managed_role is true, always use assume-role with the managed role ARN.
-			scopedRoleARN := roleARN // managed role path already set roleARN above
-			if !d.ManagedRole && sessionPolicy == "" {
-				scopedRoleARN = "" // original path: no role unless session policy requires it
-			}
-			opts := awsdelegation.CredentialOptions{
-				SessionPolicy:   sessionPolicy,
-				DurationSeconds: d.DurationSeconds,
-				RoleARN:         scopedRoleARN,
-				SessionName:     "aiman",
+			// A session policy (managed or inline) needs assume-role;
+			// duration_seconds alone uses get-session-token and needs no role.
+			opts, err := delegationMintOptions(d, managedRoleARN)
+			if err != nil {
+				return awsPushMsg{err: err, profile: p}
 			}
 			creds, err := awsdelegation.GetTemporaryCredentials(ctx, src, opts)
 			if err != nil {

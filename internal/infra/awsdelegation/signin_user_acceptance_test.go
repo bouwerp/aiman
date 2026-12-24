@@ -306,8 +306,15 @@ func assertSigninPolicy(t *testing.T, doc, roleARN string) {
 	if err := json.Unmarshal([]byte(doc), &d); err != nil {
 		t.Fatalf("user policy is not JSON: %v\n%s", err, doc)
 	}
-	if len(d.Statement) != 1 {
-		t.Fatalf("user policy has %d statements, want exactly one: %s", len(d.Statement), doc)
+	// aws-grants P2 adds a second statement: read the session policies.
+	if len(d.Statement) != 2 {
+		t.Fatalf("user policy has %d statements, want assume-role and session policy read: %s", len(d.Statement), doc)
+	}
+	read := d.Statement[1]
+	wantRead := `["iam:GetPolicy","iam:GetPolicyVersion"]`
+	if read.Effect != "Allow" || string(read.Action) != wantRead ||
+		!strings.HasSuffix(string(read.Resource), `:policy/aiman/aiman-session-*"`) {
+		t.Errorf("second statement %+v, want the session policy read", read)
 	}
 	st := d.Statement[0]
 	if st.Effect != "Allow" {
@@ -331,7 +338,8 @@ func assertSigninPolicy(t *testing.T, doc, roleARN string) {
 	if !okOne(resource, roleARN) {
 		t.Errorf("user policy resource = %v, want only %s", resource, roleARN)
 	}
-	if strings.Contains(doc, "*") {
+	// The only wildcard is the session policy name in the read statement.
+	if strings.Contains(string(st.Action)+string(st.Resource)+string(read.Action), "*") {
 		t.Errorf("user policy holds a wildcard: %s", doc)
 	}
 }

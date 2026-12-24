@@ -87,6 +87,8 @@ const (
 var (
 	// ErrCLI means the aws CLI could not be run or ended before the sign-in URL.
 	ErrCLI = errors.New("awsconsole: aws login failed")
+	// ErrNoSession means the profile has no live console session.
+	ErrNoSession = errors.New("awsconsole: no live console session")
 	// ErrNotFound means no login has that id.
 	ErrNotFound = errors.New("awsconsole: login not found")
 	// ErrNotAwaitingCode means the login is not waiting for its code.
@@ -102,6 +104,9 @@ type Delegation struct {
 	Profile, AccountID, RoleName string
 	Regions                      []string
 	SessionPolicy, ConsoleRegion string
+	// SessionPolicyARN is the customer managed session policy every mint
+	// names; when set it replaces the inline and region policies.
+	SessionPolicyARN string
 	// ConsoleUser is the only IAM user a sign-in may use; empty means
 	// awsdelegation.DefaultSigninUserName.
 	ConsoleUser string
@@ -124,7 +129,9 @@ type Session struct {
 // AssumeRoleInput is one sts assume-role call made with the login profile.
 type AssumeRoleInput struct {
 	RoleARN, SessionName, Policy string
-	DurationSeconds              int
+	// PolicyARNs are managed session policies; when set Policy is empty.
+	PolicyARNs      []string
+	DurationSeconds int
 }
 
 // Event reports a mint or the end of a console session. It holds no secret.
@@ -676,11 +683,14 @@ func (m *Manager) mint(ctx context.Context, d Delegation, loginProfile string, e
 	if err != nil {
 		return nil, FailureMint
 	}
-	policy := d.SessionPolicy
-	if policy == "" {
+	var policy string
+	var policyARNs []string
+	if a := strings.TrimSpace(d.SessionPolicyARN); a != "" {
+		policyARNs = []string{a}
+	} else if policy = d.SessionPolicy; policy == "" {
 		policy = awsdelegation.BuildRegionPolicy(d.Regions)
 	}
-	if policy == "" {
+	if policy == "" && len(policyARNs) == 0 {
 		// Without a policy the minted profile would not be region-locked.
 		return nil, FailureMint
 	}
@@ -691,7 +701,7 @@ func (m *Manager) mint(ctx context.Context, d Delegation, loginProfile string, e
 	if dur < minMintSeconds {
 		return nil, FailureMint
 	}
-	in := AssumeRoleInput{RoleARN: arn, SessionName: sessionName(d.Profile), Policy: policy, DurationSeconds: dur}
+	in := AssumeRoleInput{RoleARN: arn, SessionName: sessionName(d.Profile), Policy: policy, PolicyARNs: policyARNs, DurationSeconds: dur}
 	creds, err := m.opts.AssumeRole(ctx, loginProfile, in)
 	if err != nil && strings.Contains(err.Error(), "DurationSeconds") && dur > minMintSeconds {
 		in.DurationSeconds = minMintSeconds
@@ -778,6 +788,31 @@ func (m *Manager) refresh(s *session) {
 		m.mu.Unlock()
 		m.emit(Event{Kind: EventMinted, Profile: s.d.Profile, ExpiresAt: creds.Expiration})
 	}
+}
+
+// Refresh mints profile's credentials again now with the refresh loop's
+// request, writes them and returns the new expiry.
+func (m *Manager) Refresh(ctx context.Context, profile string) (time.Time, error) {
+	m.mu.Lock()
+	s := m.sessions[profile]
+	m.mu.Unlock()
+	if s == nil {
+		return time.Time{}, ErrNoSession
+	}
+	creds, failure := m.mint(ctx, s.d, s.loginProfile, s.endsAt)
+	if failure != "" {
+		return time.Time{}, fmt.Errorf("awsconsole: refresh %s: %s", profile, failure)
+	}
+	m.mu.Lock()
+	if s.ended {
+		m.mu.Unlock()
+		return time.Time{}, ErrNoSession
+	}
+	s.expires = creds.Expiration
+	m.persistLocked()
+	m.mu.Unlock()
+	m.emit(Event{Kind: EventMinted, Profile: profile, ExpiresAt: creds.Expiration})
+	return creds.Expiration, nil
 }
 
 // endSession stops a session's refresher and reports why.

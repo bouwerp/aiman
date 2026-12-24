@@ -37,6 +37,7 @@ const (
 	ownerLaptop  = "laptop"
 	ownerConsole = "console"
 	ownerPhone   = "phone"
+	ownerSSO     = "sso"
 	ownerUnknown = "unknown"
 )
 
@@ -67,10 +68,11 @@ func (s *Server) SetAWSCredentialsWriter(w AWSCredentialsWriter) {
 	}
 }
 
-// phoneOwners remembers the expiry serve last wrote for each phone put. A
-// section whose recorded expiry differs was written by someone else. It holds
+// ownerRecords remembers the expiry each profile's section had when one
+// writer (a phone put, an SSO login) last wrote it. A section whose recorded
+// expiry differs was written by someone else. It holds
 // no key material, and the file survives a serve restart.
-type phoneOwners struct {
+type ownerRecords struct {
 	path string
 	// put serialises whole aws.credentials_put calls: check, write, record.
 	put sync.Mutex
@@ -81,7 +83,7 @@ type phoneOwners struct {
 	notified map[string]time.Time
 }
 
-func (p *phoneOwners) loadLocked() {
+func (p *ownerRecords) loadLocked() {
 	if p.loaded {
 		return
 	}
@@ -103,7 +105,7 @@ func (p *phoneOwners) loadLocked() {
 	}
 }
 
-func (p *phoneOwners) saveLocked() error {
+func (p *ownerRecords) saveLocked() error {
 	m := make(map[string]string, len(p.expiries))
 	for k, v := range p.expiries {
 		m[k] = v.UTC().Format(time.RFC3339)
@@ -120,7 +122,7 @@ func (p *phoneOwners) saveLocked() error {
 }
 
 // get returns the expiry of the last phone put, or nil.
-func (p *phoneOwners) get(profile string) *time.Time {
+func (p *ownerRecords) get(profile string) *time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.loadLocked()
@@ -130,7 +132,7 @@ func (p *phoneOwners) get(profile string) *time.Time {
 	return nil
 }
 
-func (p *phoneOwners) set(profile string, at time.Time) error {
+func (p *ownerRecords) set(profile string, at time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.loadLocked()
@@ -138,7 +140,7 @@ func (p *phoneOwners) set(profile string, at time.Time) error {
 	return p.saveLocked()
 }
 
-func (p *phoneOwners) forget(profile string) {
+func (p *ownerRecords) forget(profile string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.loadLocked()
@@ -147,7 +149,7 @@ func (p *phoneOwners) forget(profile string) {
 	}
 	delete(p.expiries, profile)
 	if err := p.saveLocked(); err != nil {
-		log.Printf("aws phone owner: save failed")
+		log.Printf("aws owner record %s: save failed", p.path)
 	}
 }
 
@@ -186,11 +188,16 @@ func (a *awsState) ownerFrom(profile string, sec awsdelegation.HostProfile, onHo
 	if t := a.phone.get(profile); t != nil && sameSecond(*t, sec.ExpiresAt) {
 		return ownerPhone
 	}
+	if t := a.sso.get(profile); t != nil && sameSecond(*t, sec.ExpiresAt) {
+		return ownerSSO
+	}
 	return ownerLaptop
 }
 
+// hasRegionLock: a managed session policy, an inline policy or a region
+// list restricts what a mint may do.
 func hasRegionLock(d config.ServeAWSDelegation) bool {
-	return d.SessionPolicy != "" || len(d.Regions) > 0
+	return d.SessionPolicyARN != "" || d.SessionPolicy != "" || len(d.Regions) > 0
 }
 
 // overlayMint fills each row's owner and mint_ready.
@@ -245,9 +252,17 @@ func (s *Server) handleAWSMintSpec(req Request) Response {
 	if d.AccountID == "" {
 		return errResp(req.ID, CodeAWSNoConsole, "profile has no account_id")
 	}
-	policy := mintPolicy(d)
-	if policy == "" || len(policy) >= awsMaxPolicyBytes {
-		return errResp(req.ID, CodeInvalidParams, "profile has no usable region lock")
+	// A managed session policy replaces the inline one: the phone sends
+	// policy_arns and no policy.
+	var policy string
+	var policyARNs []string
+	if arn := strings.TrimSpace(d.SessionPolicyARN); arn != "" {
+		policyARNs = []string{arn}
+	} else {
+		policy = mintPolicy(d)
+		if policy == "" || len(policy) >= awsMaxPolicyBytes {
+			return errResp(req.ID, CodeInvalidParams, "profile has no usable region lock")
+		}
 	}
 	roleARN, err := awsdelegation.RoleARNFromParts(d.AccountID, d.RoleName)
 	if err != nil {
@@ -257,7 +272,7 @@ func (s *Server) handleAWSMintSpec(req Request) Response {
 	if region == "" && len(d.Regions) > 0 {
 		region = d.Regions[0]
 	}
-	return Response{ID: req.ID, Result: map[string]any{
+	result := map[string]any{
 		"type":             "aws_mint_spec",
 		"account_id":       d.AccountID,
 		"role_arn":         roleARN,
@@ -265,7 +280,11 @@ func (s *Server) handleAWSMintSpec(req Request) Response {
 		"duration_seconds": mintDuration(d),
 		"sign_in_region":   region,
 		"phone_mint":       a.phoneMint,
-	}}
+	}
+	if len(policyARNs) > 0 {
+		result["policy_arns"] = policyARNs
+	}
+	return Response{ID: req.ID, Result: result}
 }
 
 type awsPutParams struct {

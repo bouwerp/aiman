@@ -3195,7 +3195,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickAWSCredTable()
 	case awsCredLoadedMsg, awsCredCheckResultMsg, awsCredRenewResultMsg,
 		awsCredBatchRenewResultMsg, awsCredRemoveResultMsg, awsCredRenameResultMsg,
-		awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg, awsCodeSentMsg, awsSetupMsg:
+		awsSSOStartedMsg, awsSSOPollMsg, awsSSOStatusMsg, awsCodeSentMsg, awsSetupMsg,
+		awsGrantsLoadedMsg, awsGrantsWrittenMsg, awsGrantsReissuedMsg:
 		return m, m.applyAWSCredentialsMsg(msg)
 	case awsCredBulkRenewMsg:
 		return m.applyAWSCredBulkRenewMsg(msg, cmds)
@@ -6374,8 +6375,9 @@ func (m *Model) enterAWSCredentials() tea.Cmd {
 }
 
 func (m *Model) handleAWSCredentialsUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// While a sign-in polls, esc stops it and stays on the page.
-	if km, ok := msg.(tea.KeyPressMsg); ok && km.String() == "esc" && !m.awsCredentials.SSOPolling() {
+	// While a sign-in polls, esc stops it and stays on the page; on the grants
+	// page esc goes back to the table.
+	if km, ok := msg.(tea.KeyPressMsg); ok && km.String() == "esc" && !m.awsCredentials.SSOPolling() && !m.awsCredentials.GrantsOpen() {
 		m.state = viewStateMenu
 		return m, nil
 	}

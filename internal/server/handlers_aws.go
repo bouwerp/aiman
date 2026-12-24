@@ -79,8 +79,11 @@ type awsState struct {
 	phoneMint       bool
 	verifier        AWSCredentialVerifier
 	writer          AWSCredentialsWriter
-	phone           phoneOwners
-	watchEvery      time.Duration
+	phone           ownerRecords
+	// sso records the section expiry each finished SSO login left.
+	sso        ownerRecords
+	grants     grantsStore
+	watchEvery time.Duration
 
 	// watching holds the login ids with a finish watcher, so a start that gets
 	// a pending login back records nothing new.
@@ -129,6 +132,9 @@ type awsProfileStatus struct {
 	Owner string `json:"owner"`
 	// MintReady is true when a phone may mint for the profile.
 	MintReady bool `json:"mint_ready"`
+	// GrantsCount and GrantsVersion are the last aws.grants_changed; nil before one.
+	GrantsCount   *int    `json:"grants_count,omitempty"`
+	GrantsVersion *string `json:"grants_version,omitempty"`
 	// modTime is set only on a delegated profile with a section on the host, the
 	// rows a check may judge.
 	modTime time.Time
@@ -157,7 +163,9 @@ func (s *Server) SetAWS(cfg config.ServeAWSConfig, credentialsPath string, login
 		delegations:     cfg.Delegations,
 		credentialsPath: credentialsPath,
 		phoneMint:       cfg.PhoneMintOn(),
-		phone:           phoneOwners{path: credentialsPath + ".aiman-phone.json"},
+		phone:           ownerRecords{path: credentialsPath + ".aiman-phone.json"},
+		sso:             ownerRecords{path: credentialsPath + ".aiman-sso.json"},
+		grants:          grantsStore{path: credentialsPath + ".aiman-grants.json"},
 		login:           login,
 		watchEvery:      awsLoginWatchEvery,
 		watching:        map[string]struct{}{},
@@ -209,12 +217,18 @@ func (s *Server) dispatchAWS(ctx context.Context, req Request) Response {
 		return s.handleAWSLoginCode(ctx, req)
 	case "aws.logout":
 		return s.handleAWSLogout(ctx, req)
+	case "aws.console_refresh":
+		return s.handleAWSConsoleRefresh(ctx, req)
 	case "aws.setup_script":
 		return s.handleAWSSetupScript(ctx, req)
 	case "aws.mint_spec":
 		return s.handleAWSMintSpec(req)
 	case "aws.credentials_put":
 		return s.handleAWSCredentialsPut(ctx, req)
+	case "aws.session_policy_spec":
+		return s.handleAWSSessionPolicySpec(req)
+	case "aws.grants_changed":
+		return s.handleAWSGrantsChanged(ctx, req)
 	default:
 		return s.handleAWSLoginStatus(req)
 	}
@@ -243,6 +257,7 @@ func (s *Server) handleAWSStatus(ctx context.Context, req Request) Response {
 		return errResp(req.ID, CodeUnavailable, "aws credentials file unavailable")
 	}
 	a.overlayMint(rows)
+	a.overlayGrants(rows)
 	if p.Check {
 		s.applyAWSChecks(ctx, rows)
 		a.applyConsoleUsers(ctx, rows)
@@ -360,13 +375,14 @@ func (s *Server) startAWSConsole(ctx context.Context, req Request, d config.Serv
 	startCtx, cancel := context.WithTimeout(ctx, AWSLoginStartTimeout)
 	defer cancel()
 	login, err := a.console.Start(startCtx, awsconsole.Delegation{
-		Profile:       d.Profile,
-		AccountID:     d.AccountID,
-		RoleName:      d.RoleName,
-		Regions:       d.Regions,
-		SessionPolicy: d.SessionPolicy,
-		ConsoleRegion: d.ConsoleRegion,
-		ConsoleUser:   d.ConsoleUser,
+		Profile:          d.Profile,
+		AccountID:        d.AccountID,
+		RoleName:         d.RoleName,
+		Regions:          d.Regions,
+		SessionPolicy:    d.SessionPolicy,
+		SessionPolicyARN: d.SessionPolicyARN,
+		ConsoleRegion:    d.ConsoleRegion,
+		ConsoleUser:      d.ConsoleUser,
 	})
 	switch {
 	case errors.Is(err, awsconsole.ErrNoConsole):
@@ -421,6 +437,54 @@ func (s *Server) handleAWSLoginCode(ctx context.Context, req Request) Response {
 		return errResp(req.ID, CodeUnavailable, "AWS sign-in code could not be submitted; see the serve log")
 	}
 	return Response{ID: req.ID, Result: map[string]any{"type": "aws_login", "login": awsConsoleView(login)}}
+}
+
+// AWSConsoleRefresher is the optional part of the console engine that mints
+// again now; *awsconsole.Manager implements it.
+type AWSConsoleRefresher interface {
+	Refresh(ctx context.Context, profile string) (time.Time, error)
+}
+
+// handleAWSConsoleRefresh mints a console session's credentials again now.
+func (s *Server) handleAWSConsoleRefresh(ctx context.Context, req Request) Response {
+	if s.isSessionCall(ctx, req) {
+		return errResp(req.ID, CodeNeedsOperator, "only the operator may refresh AWS credentials")
+	}
+	a := s.aws
+	if a == nil {
+		return awsUnavailable(req)
+	}
+	var p struct {
+		Profile string `json:"profile"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		return errResp(req.ID, CodeInvalidParams, "invalid params")
+	}
+	if _, ok := a.delegation(p.Profile); !ok {
+		return errResp(req.ID, CodeInvalidParams, "profile is not delegated on this host")
+	}
+	r, ok := a.console.(AWSConsoleRefresher)
+	if a.console == nil || !ok {
+		return errResp(req.ID, CodeUnavailable, "aws: console refresh is not available on this host")
+	}
+	live := false
+	for _, ss := range a.console.Sessions() {
+		if ss.Profile == p.Profile {
+			live = true
+		}
+	}
+	if !live {
+		return errResp(req.ID, CodeInvalidParams, "profile has no live console session")
+	}
+	at, err := r.Refresh(ctx, p.Profile)
+	switch {
+	case errors.Is(err, awsconsole.ErrNoSession):
+		return errResp(req.ID, CodeInvalidParams, "profile has no live console session")
+	case err != nil:
+		log.Printf("aws.console_refresh %s: %v", p.Profile, err)
+		return errResp(req.ID, CodeUnavailable, "AWS credential refresh failed; see the serve log")
+	}
+	return Response{ID: req.ID, Result: map[string]any{"type": "aws_console_refresh", "profile": p.Profile, "expires_at": at.UTC().Format(time.RFC3339)}}
 }
 
 // handleAWSLogout ends a profile's console session and logs the CLI out.
@@ -770,6 +834,9 @@ func (s *Server) watchAWSLogin(id, method string, poll awsLoginPoll) {
 		if failure != "" {
 			payload["failure"] = failure
 		}
+		if method == awsMethodSSO && state == awslogin.StateDone {
+			a.recordSSOOwner(profile)
+		}
 		s.appendEvent(context.Background(), domain.AWSLoginLedger, domain.EventActorUser, domain.EventAWSLoginFinished, payload)
 		return
 	}
@@ -781,4 +848,16 @@ func awsLoginEnded(state string) bool {
 		return true
 	}
 	return false
+}
+
+// recordSSOOwner records the expiry the SSO engine left in the profile's
+// section, so aws.status answers owner sso until someone else writes it.
+func (a *awsState) recordSSOOwner(profile string) {
+	sec, ok, err := a.fileSection(profile)
+	if err != nil || !ok || !sec.HasExpiry {
+		return
+	}
+	if err := a.sso.set(profile, sec.ExpiresAt); err != nil {
+		log.Printf("aws sso owner %s: save failed", profile)
+	}
 }
