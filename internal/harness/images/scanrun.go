@@ -351,7 +351,14 @@ func yaraScan(ctx context.Context, p ScanPlan, run ToolExec, dir string) ([]stri
 // MAL- ids it names.
 func OSVMalIDs(ctx context.Context, p ScanPlan, run ToolExec, sbom string) ([]string, error) {
 	p = p.withDefaults()
-	env := []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=" + filepath.Join(p.DB, "osv")}
+	cache, tmp, err := osvCache(p)
+	if err != nil {
+		return nil, fmt.Errorf("osv-scanner database: %w", err)
+	}
+	if tmp {
+		defer func() { _ = os.RemoveAll(cache) }()
+	}
+	env := []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=" + cache}
 	args := []string{"scan", "source", "--offline-vulnerabilities", "--format", "json", "-L", sbom}
 	out, code, err := p.tool(ctx, run, "osv-scanner", args, env)
 	// 0: nothing found, 1: vulnerabilities found, 128: no packages.
@@ -362,6 +369,45 @@ func OSVMalIDs(ctx context.Context, p ScanPlan, run ToolExec, sbom string) ([]st
 		return nil, nil
 	}
 	return ParseOSVMal(out)
+}
+
+// osvLayouts are the directory names osv-scanner releases give the offline
+// database under its cache directory; 2.x reads osv-scalibr.
+var osvLayouts = []string{"osv-scalibr", "osv-scanner"}
+
+// osvCache returns the cache directory for osv-scanner. With a stored
+// database it makes a directory in the scratch (tmp is true) that holds the
+// database under each name of osvLayouts: osv-scanner creates its directory
+// when it is absent, and the database mount is read-only, so the stored name
+// alone does not serve every release. With no stored database it returns
+// <DB>/osv, and osv-scanner reports the absence.
+func osvCache(p ScanPlan) (dir string, tmp bool, err error) {
+	root := filepath.Join(p.DB, "osv")
+	db := ""
+	for _, n := range osvLayouts {
+		d := filepath.Join(root, n)
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			db = d
+			break
+		}
+	}
+	if db == "" {
+		return root, false, nil
+	}
+	if err := os.MkdirAll(p.Scratch, 0o700); err != nil {
+		return "", false, err
+	}
+	cache, err := os.MkdirTemp(p.Scratch, "osv-cache-")
+	if err != nil {
+		return "", false, err
+	}
+	for _, n := range osvLayouts {
+		if err := os.Symlink(db, filepath.Join(cache, n)); err != nil {
+			_ = os.RemoveAll(cache)
+			return "", false, err
+		}
+	}
+	return cache, true, nil
 }
 
 // tarTo writes dir's directories and regular files as a tar stream.

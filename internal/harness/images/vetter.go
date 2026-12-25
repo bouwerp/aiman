@@ -65,6 +65,10 @@ type VetterOptions struct {
 	// DBFresh refuses a vetting while the scanner databases are not fresh;
 	// nil reads <Dir>/db/meta.json.
 	DBFresh func() error
+	// Release is the aiman release that does the scans. A failure that
+	// another release recorded gets one new vetting, because the scanner
+	// code is part of the release.
+	Release string
 	Now     func() time.Time
 }
 
@@ -160,7 +164,7 @@ func (v *Vetter) Ensure(ctx context.Context, req harness.ImageRequest) (string, 
 	var start, joined bool
 	var by string
 	rec, err := v.o.Store.Update(res.Digest, func(r *Record, ok bool) error {
-		if !ok || r.State == "" || (r.State == StateFailed && r.Retryable) {
+		if !ok || r.State == "" || (r.State == StateFailed && (r.Retryable || r.FailedBy != v.o.Release)) {
 			if res.Size() > v.o.MaxSize {
 				return errTooLarge
 			}
@@ -393,7 +397,7 @@ func (v *Vetter) failWith(digest, reason string, retryable bool) {
 	_ = os.RemoveAll(v.QuarantineDir(digest))
 	rec, err := v.o.Store.Update(digest, func(r *Record, _ bool) error {
 		r.State, r.Stage, r.Reasons, r.At = StateFailed, "", []string{reason}, v.o.Now()
-		r.Retryable = retryable
+		r.Retryable, r.FailedBy = retryable, v.o.Release
 		return nil
 	})
 	if err != nil {

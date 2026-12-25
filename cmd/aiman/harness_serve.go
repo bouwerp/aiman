@@ -180,6 +180,7 @@ func wireImageVetting(srv *server.Server, cfg *config.Config, dir, bin string) (
 		Loader: images.DockerLoader{}, Notify: srv.HarnessImageNotifier(), Reviewer: reviewer,
 		AllowedImages: harness.AllowedWithAWS(cfg.Harness.AllowedImages, cfg.Harness.AWS.Images), CVEBlock: ic.CVEBlockOrDefault(),
 		MaxSize: maxSize, ScanTimeout: ic.ScanTimeoutOrDefault(), MayStart: srv.PressureOpen,
+		Release: version,
 	})
 	if err != nil {
 		return nil, nil, err
