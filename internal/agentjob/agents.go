@@ -21,6 +21,9 @@ type agentSpec struct {
 	mount func(bin string) (host, container, exe string)
 	args  func(exe, model, effort, workdir, output string, cred Credential) []string
 	env   []string
+	// shellReads is set for an agent whose only way to read a file is a
+	// shell command: it has no read or search tool of its own.
+	shellReads bool
 }
 
 // agents are the agents the container can run: native binaries with a
@@ -83,8 +86,14 @@ var agents = map[string]agentSpec{
 			}
 			return append(a, "-")
 		},
+		shellReads: true,
 	},
 }
+
+// ShellReads reports whether agent reads files only with shell commands. A
+// brief for such an agent must permit read commands, or the agent can read
+// nothing.
+func ShellReads(agent string) bool { return agents[agent].shellReads }
 
 // Output formats of a job's stdout.
 const (
