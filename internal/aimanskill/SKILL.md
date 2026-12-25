@@ -735,7 +735,7 @@ AWS credentials: the operator signs a host into AWS from the phone or the TUI. N
 
 When an AWS call fails with `AccessDenied`, or the task needs AWS access that the session does not have, ask the operator for a grant. Ask for the least grant that the task needs.
 
-Write one block for each request. The block is a fenced code block whose info string is exactly `aiman-grant`. The body is strict JSON: no comments, no trailing comma. The body is one object:
+Write one block for each request. The block is a fenced code block whose info string is exactly `aiman-grant`. The body is strict JSON: no comments, no trailing comma. Put the block in your reply text. The phone reads only the reply text: it ignores a block in your thinking, in a shell command or in a tool output. The body is one object:
 
 - `profile`: required, the value of `$AWS_PROFILE`.
 - `reason`: required, 1 to 280 characters. Say why the task needs the grants.
