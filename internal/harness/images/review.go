@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,12 @@ const DefaultReviewTimeout = 10 * time.Minute
 // the review container supports, no usable credentials, or no container
 // image. It is the host's failure, not the image's.
 var ErrReviewUnavailable = errors.New("image review unavailable")
+
+// ErrReviewAgent is a review whose every candidate agent failed to run
+// before it gave a report: a non-zero exit, a timeout, or a container that
+// did not start. It is the host's failure, not the image's, and never a
+// verdict.
+var ErrReviewAgent = errors.New("no review agent could run")
 
 // ReviewResult is what the model review found.
 type ReviewResult struct {
@@ -219,57 +226,79 @@ type pick struct {
 	avoid       string
 }
 
-// pickAgent takes coordinator.PickConsult's choice among the smart-tier
-// agents the container can run, avoiding the family of the first requesting
-// session's agent.
-func (m *ModelReviewer) pickAgent(ctx context.Context, rec Record) (pick, error) {
-	var avoidAgent, avoidModel string
-	known := true
+// picker hands out the smart-tier agents the container can run in
+// coordinator.PickConsult's order, avoiding the family of the first
+// requesting session's agent. Each call to next leaves out the entries
+// already tried.
+type picker struct {
+	m                      *ModelReviewer
+	avoidAgent, avoidModel string
+	known                  bool
+	minValid               time.Duration
+	ready                  map[string]*pick
+	reasons                []string
+}
+
+func (m *ModelReviewer) newPicker(ctx context.Context, rec Record) *picker {
+	pk := &picker{m: m, known: true, minValid: 2*m.o.Timeout + 5*time.Minute, ready: map[string]*pick{}}
 	if ids := rec.Sessions(); len(ids) > 0 && m.o.SessionAgent != nil {
-		avoidAgent, avoidModel, known = m.o.SessionAgent(ctx, ids[0])
+		pk.avoidAgent, pk.avoidModel, pk.known = m.o.SessionAgent(ctx, ids[0])
 	}
-	minValid := 2*m.o.Timeout + 5*time.Minute
-	ready := map[string]*pick{}
-	var reasons []string
-	usable := func(command string) bool {
-		if p, ok := ready[command]; ok {
-			return p != nil
-		}
-		ready[command] = nil
-		if !agentjob.Supported(command) {
-			reasons = append(reasons, command+": the review container cannot run it")
-			return false
-		}
-		bin, err := m.o.LookPath(command)
-		if err == nil {
-			bin, err = filepath.EvalSymlinks(bin)
-		}
-		if err == nil && !agentjob.IsELF(bin) {
-			err = errors.New("not a native binary")
-		}
-		if err != nil {
-			reasons = append(reasons, fmt.Sprintf("%s: %v", command, err))
-			return false
-		}
-		cred, err := m.o.Credentials(command, minValid)
-		if err != nil {
-			reasons = append(reasons, fmt.Sprintf("%s: %v", command, err))
-			return false
-		}
-		ready[command] = &pick{bin: bin, cred: cred}
-		return true
+	return pk
+}
+
+// usable reports whether the container can run command with usable
+// credentials, remembering the answer.
+func (pk *picker) usable(command string) bool {
+	if p, ok := pk.ready[command]; ok {
+		return p != nil
 	}
-	entry, err := coordinator.PickConsult(m.o.Smart(), avoidAgent, avoidModel, usable)
+	pk.ready[command] = nil
+	if !agentjob.Supported(command) {
+		pk.reasons = append(pk.reasons, command+": the review container cannot run it")
+		return false
+	}
+	bin, err := pk.m.o.LookPath(command)
+	if err == nil {
+		bin, err = filepath.EvalSymlinks(bin)
+	}
+	if err == nil && !agentjob.IsELF(bin) {
+		err = errors.New("not a native binary")
+	}
 	if err != nil {
-		return pick{}, fmt.Errorf("%w: no smart-tier agent the review container can run (%s)", ErrReviewUnavailable, strings.Join(reasons, "; "))
+		pk.reasons = append(pk.reasons, fmt.Sprintf("%s: %v", command, err))
+		return false
 	}
-	p := *ready[entry.Agent]
+	cred, err := pk.m.o.Credentials(command, pk.minValid)
+	if err != nil {
+		pk.reasons = append(pk.reasons, fmt.Sprintf("%s: %v", command, err))
+		return false
+	}
+	pk.ready[command] = &pick{bin: bin, cred: cred}
+	return true
+}
+
+// next is PickConsult's choice among the entries not in tried.
+func (pk *picker) next(tried []config.PreferredAgent) (pick, error) {
+	var smart []config.PreferredAgent
+	for _, e := range pk.m.o.Smart() {
+		if !slices.ContainsFunc(tried, func(t config.PreferredAgent) bool {
+			return t.Command() == e.Command() && t.Model == e.Model
+		}) {
+			smart = append(smart, e)
+		}
+	}
+	entry, err := coordinator.PickConsult(smart, pk.avoidAgent, pk.avoidModel, pk.usable)
+	if err != nil {
+		return pick{}, fmt.Errorf("%w: no smart-tier agent the review container can run (%s)", ErrReviewUnavailable, strings.Join(pk.reasons, "; "))
+	}
+	p := *pk.ready[entry.Agent]
 	p.entry = entry
-	avoid := agent.Family(agent.BaseOf(avoidAgent), avoidModel)
+	avoid := agent.Family(agent.BaseOf(pk.avoidAgent), pk.avoidModel)
 	got := agent.Family(entry.Agent, entry.Model)
 	p.avoid = avoid
 	switch {
-	case avoidAgent == "" && known:
+	case pk.avoidAgent == "" && pk.known:
 		p.independent = true // the operator's run: no session agent to differ from
 	default:
 		p.independent = avoid != "" && got != "" && avoid != got
@@ -277,11 +306,24 @@ func (m *ModelReviewer) pickAgent(ctx context.Context, rec Record) (pick, error)
 	return p, nil
 }
 
-// Review builds the bundle, runs the review container (once more with a
-// request to fix the format when the reply does not parse) and keeps the
-// report. A missing or unparseable report is an error, never clean.
+// attempt is one agent's run: its replies, and the error that ended it.
+type attempt struct {
+	p       pick
+	outs    []string
+	verdict string
+	failure error
+}
+
+// Review builds the bundle and runs the review container with the first
+// candidate. An agent that fails to run (an exit error, a timeout, a
+// container that cannot start) passes the review to the next candidate,
+// as long as that one is no less independent than the first; when every
+// run failed the error is ErrReviewAgent, the host's fault. A reply that
+// does not parse gets one more run asking to fix the format, and then is
+// an error. Every attempt is kept in the report. No error is ever clean.
 func (m *ModelReviewer) Review(ctx context.Context, rec Record, quarantine string) (ReviewResult, error) {
-	p, err := m.pickAgent(ctx, rec)
+	pk := m.newPicker(ctx, rec)
+	p, err := pk.next(nil)
 	if err != nil {
 		return ReviewResult{}, err
 	}
@@ -298,40 +340,81 @@ func (m *ModelReviewer) Review(ctx context.Context, rec Record, quarantine strin
 	if err != nil {
 		return ReviewResult{}, fmt.Errorf("build the bundle: %w", err)
 	}
-	c, err := m.container(work, image, rec, p, info)
+	firstIndependent := p.independent
+	var attempts []attempt
+	var tried []config.PreferredAgent
+	for {
+		a, report, err := m.attempt(ctx, filepath.Join(work, fmt.Sprintf("run%d", len(attempts))), image, rec, p, info)
+		if err != nil {
+			return ReviewResult{}, err
+		}
+		attempts = append(attempts, a)
+		if errors.Is(a.failure, errReplyUnreadable) {
+			_, _ = m.keep(rec, info, attempts)
+			return ReviewResult{}, fmt.Errorf("%s gave no usable report: %w", p.entry.Agent, a.failure)
+		}
+		if a.failure == nil {
+			path, err := m.keep(rec, info, attempts)
+			if err != nil {
+				return ReviewResult{}, err
+			}
+			return ReviewResult{Verdict: report.Verdict, Agent: p.entry.Agent, Model: p.entry.Model, Independent: p.independent,
+				Report: path, High: report.Count("high"), Medium: report.Count("medium"), Low: report.Count("low")}, nil
+		}
+		tried = append(tried, p.entry)
+		next, err := pk.next(tried)
+		if ctx.Err() != nil || err != nil || (firstIndependent && !next.independent) {
+			break
+		}
+		p = next
+	}
+	_, _ = m.keep(rec, info, attempts)
+	var msgs []string
+	for _, a := range attempts {
+		msgs = append(msgs, fmt.Sprintf("run %s: %v", a.p.entry.Agent, a.failure))
+	}
+	return ReviewResult{}, fmt.Errorf("%w: %s", ErrReviewAgent, strings.Join(msgs, "; "))
+}
+
+// errReplyUnreadable marks an attempt whose agent ran but whose reply did
+// not parse, twice.
+var errReplyUnreadable = errors.New("reply unreadable")
+
+// attempt runs one candidate in its own directory. Its failure is the
+// runner's error, or errReplyUnreadable wrapping the parse error; err is
+// set only when the run could not be prepared.
+func (m *ModelReviewer) attempt(ctx context.Context, dir, image string, rec Record, p pick, info BundleInfo) (attempt, ReviewReport, error) {
+	a := attempt{p: p}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return a, ReviewReport{}, err
+	}
+	c, err := m.container(dir, image, rec, p, info)
 	if err != nil {
-		return ReviewResult{}, err
+		return a, ReviewReport{}, err
 	}
 	brief := reviewBrief(info, agentjob.ShellReads(p.entry.Agent))
-	var outs []string
-	var report ReviewReport
 	var perr error
-	for attempt := 0; attempt < 2; attempt++ {
+	for try := 0; try < 2; try++ {
 		c.Stdin = brief
-		if attempt > 0 {
+		if try > 0 {
 			c.Stdin = brief + fmt.Sprintf("\n\nYour previous reply could not be read: %s. Reply again with only the report in the form above.\n", perr)
 		}
 		c.Timeout = m.runTimeout(ctx)
 		out, err := m.o.Runner.Run(ctx, c)
-		outs = append(outs, out)
+		a.outs = append(a.outs, out)
 		if err != nil {
-			_, _ = m.keep(rec, p, info, outs, "", err)
-			return ReviewResult{}, fmt.Errorf("run %s: %w", p.entry.Agent, err)
+			a.failure = err
+			return a, ReviewReport{}, nil
 		}
-		if report, perr = ParseReviewReport(out); perr == nil {
-			break
+		report, err := ParseReviewReport(out)
+		if err == nil {
+			a.verdict = report.Verdict
+			return a, report, nil
 		}
+		perr = err
 	}
-	if perr != nil {
-		_, _ = m.keep(rec, p, info, outs, "", perr)
-		return ReviewResult{}, fmt.Errorf("%s gave no usable report: %w", p.entry.Agent, perr)
-	}
-	path, err := m.keep(rec, p, info, outs, report.Verdict, nil)
-	if err != nil {
-		return ReviewResult{}, err
-	}
-	return ReviewResult{Verdict: report.Verdict, Agent: p.entry.Agent, Model: p.entry.Model, Independent: p.independent,
-		Report: path, High: report.Count("high"), Medium: report.Count("medium"), Low: report.Count("low")}, nil
+	a.failure = fmt.Errorf("%w: %w", errReplyUnreadable, perr)
+	return a, ReviewReport{}, nil
 }
 
 func (m *ModelReviewer) runTimeout(ctx context.Context) time.Duration {
@@ -342,26 +425,36 @@ func (m *ModelReviewer) runTimeout(ctx context.Context) time.Duration {
 	return t
 }
 
-// keep writes the review report beside the scan report: who reviewed,
-// whether it was independent, and the agent's replies as it gave them.
-func (m *ModelReviewer) keep(rec Record, p pick, info BundleInfo, outs []string, verdict string, failure error) (string, error) {
+// keep writes the review report beside the scan report: for each attempt,
+// who reviewed, whether it was independent, how it ended, and the agent's
+// replies as it gave them. The last attempt's verdict is the report's.
+func (m *ModelReviewer) keep(rec Record, info BundleInfo, attempts []attempt) (string, error) {
 	path := ReviewReportPath(m.o.Dir, rec.Digest)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Image review: %s\n\n", rec.Ref)
-	fmt.Fprintf(&b, "- Digest: `%s`\n- Agent: %s\n- Model: %s\n- Independent: %v", rec.Digest, p.entry.Agent, orNone(p.entry.Model), p.independent)
-	if !p.independent {
-		fmt.Fprintf(&b, " (no smart-tier agent of another model family than %s was available)", orNone(p.avoid))
-	}
-	fmt.Fprintf(&b, "\n- Credentials: %s\n- Egress: %s\n", p.cred.Mode, strings.Join(agentjob.Egress(p.entry.Agent, p.cred), ", "))
+	fmt.Fprintf(&b, "- Digest: `%s`\n", rec.Digest)
 	fmt.Fprintf(&b, "- Bundle: %d entries, %d scripts, %d ELF files, truncated %v\n", info.Entries, info.Scripts, info.ELFs, info.Truncated)
-	fmt.Fprintf(&b, "- Verdict: %s\n", verdictText(verdict))
-	if failure != nil {
-		fmt.Fprintf(&b, "- Failure: %s\n", printable(failure.Error(), false))
-	}
-	for i, out := range outs {
-		fmt.Fprintf(&b, "\n## Reply %d\n\n", i+1)
-		b.WriteString(printable(truncate(out, 1<<20), true))
-		b.WriteString("\n")
+	fmt.Fprintf(&b, "- Verdict: %s\n", verdictText(attempts[len(attempts)-1].verdict))
+	n := 0
+	for i, a := range attempts {
+		p := a.p
+		fmt.Fprintf(&b, "\n## Attempt %d: %s\n\n", i+1, p.entry.Agent)
+		fmt.Fprintf(&b, "- Agent: %s\n- Model: %s\n- Independent: %v", p.entry.Agent, orNone(p.entry.Model), p.independent)
+		if !p.independent {
+			fmt.Fprintf(&b, " (no smart-tier agent of another model family than %s was available)", orNone(p.avoid))
+		}
+		fmt.Fprintf(&b, "\n- Credentials: %s\n- Egress: %s\n", p.cred.Mode, strings.Join(agentjob.Egress(p.entry.Agent, p.cred), ", "))
+		if a.failure != nil {
+			fmt.Fprintf(&b, "- Failure: %s\n", printable(a.failure.Error(), false))
+		} else {
+			fmt.Fprintf(&b, "- Verdict: %s\n", verdictText(a.verdict))
+		}
+		for _, out := range a.outs {
+			n++
+			fmt.Fprintf(&b, "\n### Reply %d\n\n", n)
+			b.WriteString(printable(truncate(out, 1<<20), true))
+			b.WriteString("\n")
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
