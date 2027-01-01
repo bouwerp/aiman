@@ -1,5 +1,3 @@
-//go:build tuitranscript
-
 package ui
 
 // Acceptance tests for the transcript renderer and the hand-rolled Markdown

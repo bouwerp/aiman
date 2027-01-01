@@ -1,5 +1,3 @@
-//go:build tuitranscript
-
 package usecase
 
 // Acceptance tests for the TUI transcript client (design TUI-TRANSCRIPT, P1).

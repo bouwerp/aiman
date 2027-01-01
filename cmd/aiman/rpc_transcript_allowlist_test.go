@@ -1,5 +1,3 @@
-//go:build tuitranscript
-
 package main
 
 import "testing"
