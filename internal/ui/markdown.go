@@ -342,9 +342,7 @@ func mdInline(s string, base lipgloss.Style) []mdSpan {
 		case strings.HasPrefix(s[i:], "**"):
 			if j := strings.Index(s[i+2:], "**"); j > 0 {
 				flush()
-				for _, sp := range mdInline(s[i+2:i+2+j], base.Bold(true)) {
-					out = append(out, sp)
-				}
+				out = append(out, mdInline(s[i+2:i+2+j], base.Bold(true))...)
 				i += j + 4
 				continue
 			}
@@ -430,7 +428,7 @@ func mdWrapSpans(spans []mdSpan, w int) []string {
 			emit()
 		}
 		if lw > 0 {
-			if prev == wd.first {
+			if prev >= 0 && prev < len(spans) && prev == wd.first {
 				line.WriteString(spans[prev].st.Render(" "))
 			} else {
 				line.WriteString(" ")

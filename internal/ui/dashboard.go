@@ -3105,6 +3105,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case transcriptPageMsg:
 		// Handled globally: a dropped reply would leave its fetch in flight.
 		return m, m.applyTranscriptPage(msg)
+	case transcriptSubTranscriptMsg, transcriptSubProcessMsg, transcriptSubPollMsg, transcriptItemMsg:
+		// Handled globally: a process poll must stop or go on off the page.
+		return m, m.applyTranscriptSubMsg(msg)
 	case sessionsRegisteredMsg:
 		m.applySessionsRegistered(msg)
 		return m, nil

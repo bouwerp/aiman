@@ -1,5 +1,3 @@
-//go:build tuitranscript
-
 package ui
 
 // Acceptance tests for the transcript preview wiring (design TUI-TRANSCRIPT,

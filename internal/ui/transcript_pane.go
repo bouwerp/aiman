@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/transcript"
@@ -70,9 +71,12 @@ type transcriptPane struct {
 	render        transcriptRender
 	// lead is how many lines precede the render in the viewport (the
 	// loading-older line).
-	lead       int
-	expanded   map[string]bool
-	cursor     int
+	lead     int
+	expanded map[string]bool
+	cursor   int
+	// sub is the sub-agent or process view `enter` opened over the transcript;
+	// esc closes it.
+	sub        *transcriptSubview
 	fetchedAt  time.Time
 	selectedAt time.Time
 }
@@ -301,6 +305,14 @@ func (m *Model) redrawTranscriptAnchored(sessionID, anchor string, oldPos int) {
 func (m *Model) setTranscriptContent() {
 	p := m.transcripts[m.activeSession]
 	width := m.viewport.Width() - m.viewport.Style.GetHorizontalFrameSize()
+	if p.sub != nil {
+		lines := append([]string{trDim.Render(ansi.Truncate("‹ esc  "+p.sub.Title(), width, "…")), ""}, p.sub.Lines(width)...)
+		p.lead = 0
+		m.previewCols = 0
+		m.viewport.SetXOffset(0)
+		m.viewport.SetContent(strings.Join(lines, "\n"))
+		return
+	}
 	opts := transcriptRenderOptions{Width: width, Expanded: p.expanded}
 	if m.transcriptFocused {
 		if rows := p.render.Rows; len(rows) > 0 {
@@ -326,6 +338,9 @@ func (m *Model) transcriptSelected(s domain.Session) tea.Cmd {
 		return nil
 	}
 	m.transcriptFocused = false
+	if p := m.transcripts[s.ID]; p != nil {
+		p.sub = nil
+	}
 	return m.requestTranscriptRefresh(s.ID)
 }
 
@@ -355,6 +370,9 @@ func (m *Model) transcriptEvent(id, subagent string) tea.Cmd {
 		return nil
 	}
 	p := m.transcripts[id]
+	if p != nil && p.sub != nil && !p.sub.process && subagent != "" && p.sub.subagent == subagent {
+		return p.sub.fetch()
+	}
 	if p == nil || p.view == nil || p.subagent != subagent {
 		return nil
 	}
@@ -451,28 +469,35 @@ func (m *Model) handleTranscriptFocusKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	rows := p.render.Rows
 	switch msg.String() {
 	case "esc", "ctrl+g":
+		if p.sub != nil && msg.String() == "esc" {
+			p.sub = nil
+			m.showTranscriptCursor(p)
+			return nil, true
+		}
+		p.sub = nil
 		m.transcriptFocused = false
 		m.redrawTranscript(m.activeSession)
 	case "j", "down":
+		if p.sub != nil {
+			m.viewport.ScrollDown(1)
+			return nil, true
+		}
 		if p.cursor < len(rows)-1 {
 			p.cursor++
 		}
 		m.showTranscriptCursor(p)
 	case "k", "up":
+		if p.sub != nil {
+			m.viewport.ScrollUp(1)
+			return nil, true
+		}
 		if p.cursor > 0 {
 			p.cursor--
 		}
 		m.showTranscriptCursor(p)
 	case "enter":
-		if p.cursor < len(rows) {
-			switch rows[p.cursor].Kind {
-			case string(transcript.KindSubagent), string(transcript.KindProcess):
-				// P4 opens these.
-			default:
-				id := rows[p.cursor].ID
-				p.expanded[id] = !p.expanded[id]
-				m.showTranscriptCursor(p)
-			}
+		if p.sub == nil && p.cursor < len(rows) {
+			return m.openTranscriptRow(p, rows[p.cursor]), true
 		}
 	case "ctrl+o":
 		return m.toggleTranscriptMode(), true
@@ -481,6 +506,7 @@ func (m *Model) handleTranscriptFocusKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		m.showTranscriptCursor(p)
 	default:
 		// Any other key leaves the focus and does what it does on the list.
+		p.sub = nil
 		m.transcriptFocused = false
 		m.redrawTranscript(m.activeSession)
 		return nil, false
@@ -505,4 +531,79 @@ func (m *Model) showTranscriptCursor(p *transcriptPane) {
 		m.viewport.SetYOffset(max(start, end-visible))
 	}
 	m.previewFollowing = m.viewport.AtBottom()
+}
+
+// openTranscriptRow acts on `enter` over a focused row: a sub-agent or process
+// opens its sub-view; any other row expands or collapses, and a truncated item
+// that expands is read in full.
+func (m *Model) openTranscriptRow(p *transcriptPane, row transcriptRow) tea.Cmd {
+	it, ok := transcriptItemByID(p.view, row.ID)
+	call := m.transcriptCall(m.activeSession)
+	switch {
+	case ok && row.Kind == string(transcript.KindSubagent) && it.Subagent != nil && call != nil:
+		title := it.Subagent.Name
+		if it.Subagent.Description != "" {
+			title += " · " + it.Subagent.Description
+		}
+		p.sub = newSubagentSubview(call, m.activeSession, it.Subagent.ID, "⎇ "+title)
+	case ok && row.Kind == string(transcript.KindProcess) && it.Process != nil && call != nil:
+		p.sub = newProcessSubview(call, m.activeSession, p.subagent, it.Process.ID, it.Process.Command)
+	default:
+		p.expanded[row.ID] = !p.expanded[row.ID]
+		m.showTranscriptCursor(p)
+		if ok && it.Truncated && p.expanded[row.ID] && call != nil {
+			return fetchFullItem(call, m.activeSession, p.subagent, row.ID)
+		}
+		return nil
+	}
+	m.setPreviewContent()
+	m.viewport.GotoTop()
+	m.previewFollowing = false
+	return p.sub.Init()
+}
+
+// transcriptCall binds the transcript methods to the remote of sessionID, or
+// returns nil when the session has none.
+func (m *Model) transcriptCall(sessionID string) usecase.TranscriptCall {
+	s, _ := m.sessionByID(sessionID)
+	remote, ok := resolveRemote(m.cfg, s)
+	if !ok {
+		return nil
+	}
+	return transcriptRemote{dialRemoteSSH(remote)}.transcriptRPC
+}
+
+func transcriptItemByID(v *usecase.TranscriptView, id string) (transcript.Item, bool) {
+	if v == nil {
+		return transcript.Item{}, false
+	}
+	for _, it := range v.Items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return transcript.Item{}, false
+}
+
+// applyTranscriptSubMsg routes a sub-view message (and a full item) to the
+// open sub-view or the parent transcript, then redraws the active session.
+func (m *Model) applyTranscriptSubMsg(msg tea.Msg) tea.Cmd {
+	var cmds []tea.Cmd
+	for id, p := range m.transcripts {
+		if im, ok := msg.(transcriptItemMsg); ok && im.err == nil && im.session == id &&
+			im.subagent == p.subagent && p.view != nil {
+			v := p.view.Clone()
+			v.Items = mergeFullItem(v.Items, im.item)
+			p.view = v
+		}
+		if p.sub != nil {
+			cmds = append(cmds, p.sub.Update(msg))
+		}
+	}
+	if m.transcriptShowing(m.activeSession) {
+		y := m.viewport.YOffset()
+		m.setPreviewContent()
+		m.viewport.SetYOffset(y)
+	}
+	return tea.Batch(cmds...)
 }

@@ -121,7 +121,6 @@ func (c *transcriptLineCache) render(items []transcript.Item, opts transcriptRen
 				add(key, run[0].ID, transcriptToolGroupKind, ids, func() []string { return drawToolGroup(run, opts.Width, exp) }, true)
 			} else {
 				for _, r := range run {
-					r := r
 					exp := opts.Expanded
 					add(itemKey(r, opts.Width, exp[r.ID]), r.ID, string(r.Kind), []string{r.ID},
 						func() []string { return drawItem(r, opts.Width, exp[r.ID]) }, false)
@@ -144,14 +143,15 @@ func (c *transcriptLineCache) render(items []transcript.Item, opts transcriptRen
 }
 
 func itemKey(it transcript.Item, width int, expanded bool) string {
-	return fmt.Sprintf("%s|%d|%d|%t", it.ID, it.Rev, width, expanded)
+	// Truncated is in the key: a full read of an item keeps its rev.
+	return fmt.Sprintf("%s|%d|%t|%d|%t", it.ID, it.Rev, it.Truncated, width, expanded)
 }
 
 func groupKey(run []transcript.Item, width int, exp map[string]bool) string {
 	var b strings.Builder
 	b.WriteString("group|" + strconv.Itoa(width))
 	for _, r := range run {
-		fmt.Fprintf(&b, "|%s:%d:%t", r.ID, r.Rev, exp[r.ID])
+		fmt.Fprintf(&b, "|%s:%d:%t:%t", r.ID, r.Rev, r.Truncated, exp[r.ID])
 	}
 	fmt.Fprintf(&b, "|%t", exp[run[0].ID])
 	return b.String()
@@ -160,7 +160,7 @@ func groupKey(run []transcript.Item, width int, exp map[string]bool) string {
 // selectLines paints the selected row's background across the full width.
 func selectLines(lines []string, width int) []string {
 	probe := trSelect.Render("x")
-	open := probe[:strings.Index(probe, "x")]
+	open := probe[:max(strings.Index(probe, "x"), 0)]
 	out := make([]string, len(lines))
 	for i, l := range lines {
 		l += strings.Repeat(" ", max(0, width-ansi.StringWidth(l)))
