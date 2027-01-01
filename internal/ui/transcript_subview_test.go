@@ -1,5 +1,3 @@
-//go:build tuitranscript_sub
-
 package ui
 
 // Acceptance tests for the transcript sub-views (design TUI-TRANSCRIPT, P4).
