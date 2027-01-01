@@ -42,6 +42,10 @@ func sealPreviewLines(s string) string {
 // m.paneOutput stays the raw capture — it is what change detection compares and
 // what `Y` yanks — so the display form is derived here rather than stored.
 func (m *Model) setPreviewContent() {
+	if m.transcriptPreviewActive() {
+		m.setTranscriptContent()
+		return
+	}
 	// The raw capture stays intact for change detection and yank. The
 	// display drops the blank tail and the padding between a transcript and
 	// a short composer, then sits a short capture on the bottom edge.

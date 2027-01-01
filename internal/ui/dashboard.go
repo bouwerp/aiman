@@ -459,6 +459,12 @@ type Model struct {
 	summaryInFlight map[string]bool
 	// pendingFetch holds event fetches that found no slot.
 	pendingFetch map[pendingKey]bool
+	// transcripts is the transcript preview state per session ID
+	// (transcript_pane.go); transcriptGen numbers its fetches, and
+	// transcriptFocused is set while ctrl+g has focused the transcript.
+	transcripts       map[string]*transcriptPane
+	transcriptGen     int
+	transcriptFocused bool
 	// gitInFlight guards git status per session (previewKey).
 	gitInFlight     map[string]bool
 	todoPendingRev  map[string]int64
@@ -931,6 +937,8 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 			key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy session output (visible)")),
 			key.NewBinding(key.WithKeys("Y"), key.WithHelp("Y", "copy session output (full preview)")),
 			key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G/end", "jump preview to latest")),
+			key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "preview: transcript / terminal")),
+			key.NewBinding(key.WithKeys("ctrl+g"), key.WithHelp("ctrl+g", "focus transcript (j/k, enter expand)")),
 			key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh status")),
 			key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "AI insight")),
 			key.NewBinding(key.WithKeys("ctrl+a"), key.WithHelp("ctrl+a", "archive session")),
@@ -3094,6 +3102,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Handled globally: leaving the session list must still clear previewBusy,
 		// or the next poll never starts.
 		return m, m.applyPreviewRefresh(msg)
+	case transcriptPageMsg:
+		// Handled globally: a dropped reply would leave its fetch in flight.
+		return m, m.applyTranscriptPage(msg)
 	case sessionsRegisteredMsg:
 		m.applySessionsRegistered(msg)
 		return m, nil
@@ -4548,7 +4559,7 @@ func (m *Model) applyPaneTick(msg paneTickMsg, cmds []tea.Cmd) (tea.Model, tea.C
 			if !m.skipSessionPolling(s.ID) {
 				usageCmd = m.maybeFetchUsage(s, false)
 			}
-			cmds = append(cmds, m.queuePreview(s), m.fetchGitStatus(s, fetchForeground), m.fetchTodosCmd(s), m.fetchCIStatusCmd(s), usageCmd)
+			cmds = append(cmds, m.queuePreview(s), m.fetchGitStatus(s, fetchForeground), m.fetchTodosCmd(s), m.fetchCIStatusCmd(s), usageCmd, m.transcriptSelected(s))
 		}
 	} else if m.currentTab == tabSessions {
 		if it, ok := m.selectedSessionItem(); ok {
@@ -4560,7 +4571,7 @@ func (m *Model) applyPaneTick(msg paneTickMsg, cmds []tea.Cmd) (tea.Model, tea.C
 			// (terminal going away).
 			if !m.skipSessionPolling(s.ID) {
 				// Git/PR refresh is on a 30s ticker (gitTickMsg) and on session change, not every pane poll.
-				cmds = append(cmds, m.queuePreviewTick(s))
+				cmds = append(cmds, m.queuePreviewTick(s), m.transcriptTick(s))
 				// Open or close activity streams as the PTY session set changes.
 				if cmd := m.ensureSessionStreams(); cmd != nil {
 					cmds = append(cmds, cmd)
@@ -4598,7 +4609,7 @@ func (m *Model) applyPaneOutput(msg paneOutputMsg, cmds []tea.Cmd) (tea.Model, t
 			// user ever sees, and a session pointed at the wrong backend fails this
 			// way on every tick — so the preview sat at "Loading…" forever with no
 			// hint that anything was wrong.
-			if isTransient && m.hasLoadedPane() {
+			if (isTransient && m.hasLoadedPane()) || m.transcriptPreviewActive() {
 				return m.forwardToFocused(msg, cmds)
 			}
 			// Non-transient errors are shown in the viewport.
@@ -4611,6 +4622,15 @@ func (m *Model) applyPaneOutput(msg paneOutputMsg, cmds []tea.Cmd) (tea.Model, t
 		}
 
 		newOutput := msg.output
+		// The transcript owns the viewport; the capture is kept for
+		// terminal mode, change detection and yank.
+		if m.transcriptPreviewActive() {
+			if newOutput != "Loading..." {
+				m.firstLoad[msg.session] = true
+			}
+			m.paneOutput = newOutput
+			return m.forwardToFocused(msg, cmds)
+		}
 
 		// Follow the tail unless the user has scrolled up. AtBottom alone
 		// misses a window shrink: the old offset is then short of the new
@@ -4721,7 +4741,7 @@ func (m *Model) applyAttachDone(msg attachDoneMsg, cmds []tea.Cmd) (tea.Model, t
 		m.activeSession = previewKey(s)
 		m.paneOutput = "Loading..."
 		m.setPreviewContent()
-		cmds = append(cmds, tickPane(), m.queuePreview(s))
+		cmds = append(cmds, tickPane(), m.queuePreview(s), m.transcriptSelected(s))
 	} else {
 		// Keep the poll chain alive: tickPane is self-perpetuating, so dropping
 		// it here would leave the preview frozen until the next event.
@@ -4850,7 +4870,7 @@ func (m *Model) forwardToFocused(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.Cm
 			// the preview panel shows that progress instead.
 			if !m.skipSessionPolling(s.ID) {
 				usageCmd := m.maybeFetchUsage(s, false)
-				cmds = append(cmds, m.queuePreview(s), m.fetchGitStatus(s, fetchForeground), usageCmd, m.feedIntelFetch(s, fetchForeground))
+				cmds = append(cmds, m.queuePreview(s), m.fetchGitStatus(s, fetchForeground), usageCmd, m.feedIntelFetch(s, fetchForeground), m.transcriptSelected(s))
 			}
 			cmds = append(cmds, m.fetchTodosCmd(s), m.fetchCIStatusCmd(s))
 		}
@@ -4878,6 +4898,11 @@ func (m *Model) forwardToFocused(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.Cm
 }
 
 func (m *Model) handleMainKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	if m.focus == focusList && m.currentTab == tabSessions {
+		if cmd, handled := m.handleTranscriptFocusKey(msg); handled {
+			return m, cmd, true
+		}
+	}
 	if m.focus != focusList {
 		if model, cmd, handled := m.handleFocusedKey(msg); handled {
 			return model, cmd, true
@@ -4949,6 +4974,11 @@ func (m *Model) handleMainKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 				m.applySessionChrome()
 			}
 			return m, nil, true
+		}
+	}
+	if m.currentTab == tabSessions {
+		if cmd, handled := m.handleTranscriptKey(msg); handled {
+			return m, cmd, true
 		}
 	}
 	if model, handled := m.handlePreviewKey(msg); handled {
@@ -7797,7 +7827,14 @@ func (m *Model) renderDetailAndPreview(it item, contentW int, toast string) stri
 }
 
 func (m *Model) renderPreviewCaption(width int) string {
-	scrollHint := "  " + statusStyle.Render("[/] scroll") + m.previewPanHint()
+	if m.transcriptPreviewActive() {
+		hint := "  " + statusStyle.Render("[/] scroll · ctrl+o terminal · ctrl+g focus")
+		if m.transcriptFocused {
+			hint = "  " + statusStyle.Render("j/k move · enter expand · esc back")
+		}
+		return truncateToWidth(statusStyle.Render("Transcript · ctrl+s fullscreen")+hint, width)
+	}
+	scrollHint := "  " + statusStyle.Render("[/] scroll · ctrl+o transcript") + m.previewPanHint()
 	return truncateToWidth(statusStyle.Render("Preview · ctrl+s fullscreen")+scrollHint, width)
 }
 

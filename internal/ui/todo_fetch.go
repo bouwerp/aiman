@@ -132,6 +132,10 @@ func (m *Model) drainPending() tea.Cmd {
 				cmd = m.maybeFetchUsageClass(s, true, fetchBackground)
 			case "feed.intel":
 				cmd = m.feedIntelFetch(s, fetchBackground)
+			case "session.transcript":
+				if m.sessionIsSelected(s.ID) {
+					cmd = m.requestTranscriptClass(s.ID, fetchBackground)
+				}
 			}
 		}
 		if cmd != nil {

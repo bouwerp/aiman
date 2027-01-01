@@ -161,6 +161,11 @@ func (m *Model) applySessionEvent(msg sessionEventMsg) tea.Cmd {
 		return tea.Batch(next, sweep, extra)
 	}
 
+	// A transcript event says the agent's transcript file grew. It is not
+	// pane activity, so it never reaches eventSeen or the pane refresh.
+	if msg.event.Type == "transcript" {
+		return follow(m.transcriptEvent(msg.event.ID, msg.event.Subagent))
+	}
 	// To-do and steer events carry their own rev or queue count. They are not
 	// evidence the pane changed, so they must not fall through to the refresh.
 	if cmd, claimed := m.applyTodoEvent(msg.host, msg.event); claimed {
