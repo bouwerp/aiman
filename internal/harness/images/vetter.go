@@ -435,6 +435,14 @@ func (v *Vetter) vet(ctx context.Context, res Resolved) {
 		return
 	}
 	rec.Scan, rec.Signature = scan, sig
+	// The scans stay on the record whatever the review does next.
+	if _, err := v.o.Store.Update(d, func(r *Record, _ bool) error {
+		r.Scan, r.Signature = scan, sig
+		return nil
+	}); err != nil {
+		v.fail(d, err.Error())
+		return
+	}
 	// A builtin image is pinned by aiman's release; its scans still decide,
 	// but no model review is needed.
 	if v.o.Reviewer != nil && !rec.Builtin {
@@ -442,8 +450,19 @@ func (v *Vetter) vet(ctx context.Context, res Resolved) {
 		res, err := v.o.Reviewer.Review(ctx, rec, q)
 		if err != nil {
 			// No usable report is never clean: the vetting fails. A host that
-			// cannot run a review fails retryably.
-			v.failWith(d, "image review: "+err.Error(), errors.Is(err, ErrReviewUnavailable))
+			// cannot run a review, or whose review agents all failed to run,
+			// fails retryably, unless the scans alone block the image.
+			hostFault := errors.Is(err, ErrReviewUnavailable) || errors.Is(err, ErrReviewAgent)
+			if hostFault && len(blockReasons(scan, v.o.CVEBlock)) > 0 {
+				rec.Scan.Report = v.ReportPath(d)
+				if err := writeReport(rec.Scan.Report, rec); err != nil {
+					v.fail(d, "write the report: "+err.Error())
+					return
+				}
+				v.decide(ctx, rec)
+				return
+			}
+			v.failWith(d, "image review: "+err.Error(), hostFault)
 			return
 		}
 		independent := res.Independent

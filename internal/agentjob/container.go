@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -227,7 +228,7 @@ func (r DockerRunner) Run(ctx context.Context, c Container) (string, error) {
 	case err != nil:
 		return out, fmt.Errorf("run the %s container: %w", what, err)
 	case code != 0:
-		return out, fmt.Errorf("the %s agent exited %d: %s", what, code, printable(truncate(lastLines(errOut), 400)))
+		return out, fmt.Errorf("the %s agent exited %d: %s", what, code, printable(truncate(errorLinesFirst(errOut), 600)))
 	}
 	return out, nil
 }
@@ -268,6 +269,28 @@ func lastLines(s string) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// errorLinesFirst is an agent's stderr for an error message: the lines that
+// say error, fatal or panic first, then the last lines not already among
+// them. Agents such as Codex echo the tail of their prompt before the
+// error, so the tail alone, once cut, loses the error.
+func errorLinesFirst(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	var first, rest []string
+	for _, l := range lines {
+		low := strings.ToLower(l)
+		if strings.Contains(low, "error") || strings.Contains(low, "fatal") || strings.Contains(low, "panic") {
+			first = append(first, strings.TrimSpace(l))
+		}
+	}
+	tail := strings.Split(lastLines(s), "\n")
+	for _, l := range tail {
+		if !slices.Contains(first, strings.TrimSpace(l)) {
+			rest = append(rest, l)
+		}
+	}
+	return strings.Join(append(first, rest...), "\n")
 }
 
 func truncate(s string, n int) string {

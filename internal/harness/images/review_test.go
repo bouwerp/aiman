@@ -26,12 +26,20 @@ type fakeRunner struct {
 	mu   sync.Mutex
 	outs []string
 	runs []images.ReviewContainer
+	// fail, when set, answers an error for the containers it picks instead
+	// of the next output.
+	fail func(c images.ReviewContainer) error
 }
 
 func (f *fakeRunner) Run(_ context.Context, c images.ReviewContainer) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, c)
+	if f.fail != nil {
+		if err := f.fail(c); err != nil {
+			return "", err
+		}
+	}
 	if len(f.outs) == 0 {
 		return "", errors.New("no output scripted")
 	}
