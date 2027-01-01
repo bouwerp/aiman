@@ -13,16 +13,15 @@ import (
 
 // errModelGone is what the Docker runner answers for an agent that exits
 // with an error before it gives a report.
-var errModelGone = errors.New("the review agent exited 1: ERROR: The 'gpt-5.6-sol' model is not supported when using Codex with a ChatGPT account.")
+var errModelGone = errors.New("the review agent exited 1: ERROR: The 'gpt-5.6-sol' model is not supported when using Codex with a ChatGPT account")
 
-// failModel fails every run whose entrypoint names model.
-func failModel(model string) func(images.ReviewContainer) error {
-	return func(c images.ReviewContainer) error {
-		if slices.Contains(c.Entrypoint, model) {
-			return errModelGone
-		}
-		return nil
+// failGone fails every run whose entrypoint names the model the login no
+// longer has.
+func failGone(c images.ReviewContainer) error {
+	if slices.Contains(c.Entrypoint, "gpt-5.6-sol") {
+		return errModelGone
 	}
+	return nil
 }
 
 func runModels(runs []images.ReviewContainer) []string {
@@ -42,7 +41,7 @@ func runModels(runs []images.ReviewContainer) []string {
 // the next request vets the digest again without a new digest.
 func TestReviewAgentExitIsRetryableAndKeepsScans(t *testing.T) {
 	f := newReviewFixture(t, bothFamilies, cleanReport)
-	f.runner.fail = failModel("gpt-5.6-sol")
+	f.runner.fail = failGone
 	f.scanner.Set(images.ScanStageCVE, images.StageResult{High: []string{"CVE-2026-1"}})
 	img := f.push("redis:7", "a")
 	_, _ = f.ensure(t, "redis:7", "s1", false)
@@ -74,7 +73,7 @@ func TestReviewAgentExitIsRetryableAndKeepsScans(t *testing.T) {
 func TestReviewFallsBackToNextIndependentEntry(t *testing.T) {
 	smart := []config.PreferredAgent{{Agent: "codex", Model: "gpt-5.6-sol"}, {Agent: "claude", Model: "opus"}, {Agent: "codex", Model: "gpt-6-luna"}}
 	f := newReviewFixture(t, smart, cleanReport)
-	f.runner.fail = failModel("gpt-5.6-sol")
+	f.runner.fail = failGone
 	img := f.push("redis:7", "a")
 	_, _ = f.ensure(t, "redis:7", "s1", false)
 	rec := f.record(t, img)
@@ -89,7 +88,7 @@ func TestReviewFallsBackToNextIndependentEntry(t *testing.T) {
 // The fallback never drops to a reviewer of the requester's own family.
 func TestReviewFallbackKeepsTheFamilyRule(t *testing.T) {
 	f := newReviewFixture(t, bothFamilies, cleanReport)
-	f.runner.fail = failModel("gpt-5.6-sol")
+	f.runner.fail = failGone
 	img := f.push("redis:7", "a")
 	_, _ = f.ensure(t, "redis:7", "s1", false)
 	rec := f.record(t, img)
@@ -104,7 +103,7 @@ func TestReviewFallbackKeepsTheFamilyRule(t *testing.T) {
 // Scans that block still block when no review agent could run.
 func TestReviewAgentFailureStillBlocksOnScans(t *testing.T) {
 	f := newReviewFixture(t, bothFamilies, cleanReport)
-	f.runner.fail = failModel("gpt-5.6-sol")
+	f.runner.fail = failGone
 	f.scanner.Set(images.ScanStageStatic, images.StageResult{StaticHits: []string{"clamav: Eicar"}})
 	img := f.push("redis:7", "a")
 	_, _ = f.ensure(t, "redis:7", "s1", false)
@@ -121,7 +120,7 @@ func TestReviewAgentFailureStillBlocksOnScans(t *testing.T) {
 func TestReviewReportKeepsEveryAttempt(t *testing.T) {
 	smart := []config.PreferredAgent{{Agent: "codex", Model: "gpt-5.6-sol"}, {Agent: "codex", Model: "gpt-6-luna"}}
 	f := newReviewFixture(t, smart, cleanReport)
-	f.runner.fail = failModel("gpt-5.6-sol")
+	f.runner.fail = failGone
 	img := f.push("redis:7", "a")
 	_, _ = f.ensure(t, "redis:7", "s1", false)
 	rec := f.record(t, img)
