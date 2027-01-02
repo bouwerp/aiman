@@ -2298,12 +2298,20 @@ func (m *Model) createSession(placeholderID string) tea.Cmd {
 					m.logPersistent("remote create failed for branch %q: %v", sessionCfg.Branch, rerr)
 					return sessionCreateMsg{err: rerr, placeholderID: placeholderID}
 				}
-				if rerr != nil {
+				var refused *usecase.RemoteCreateRefused
+				switch {
+				case rerr != nil && !errors.As(rerr, &refused):
+					// No answer from serve: it may still be creating (a large
+					// clone takes minutes). A local create now would work in the
+					// same clone at the same time.
+					m.logPersistent("remote create for branch %q got no answer: %v", sessionCfg.Branch, rerr)
+					return sessionCreateMsg{err: rerr, placeholderID: placeholderID}
+				case rerr != nil:
 					// Fall through to the local flow: a remote that refused the
 					// request has created nothing, so retrying locally is safe.
 					m.logPersistent("remote create failed for branch %q, falling back to local: %v",
 						sessionCfg.Branch, rerr)
-				} else {
+				default:
 					m.logPersistent("remote created session %s (%s) on %s; sync and credentials reconcile locally",
 						session.TerminalName, session.ID, sessionCfg.RemoteHost)
 					if m.db != nil {
