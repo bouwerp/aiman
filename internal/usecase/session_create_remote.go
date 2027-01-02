@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bouwerp/aiman/internal/domain"
 	"github.com/bouwerp/aiman/internal/shellx"
@@ -44,6 +45,69 @@ type RemoteCreateSpec struct {
 	// set, repo, branch, dir, prompt, issue and base are omitted; serve
 	// refuses those together with review.
 	Review string
+}
+
+// RemoteCreateWait is how long the laptop waits for serve's session.create.
+// It is longer than serve's own client wait (server.SessionCreateWait, 5
+// minutes), so the CLI on the host gives up first and says so. A clone of a
+// large repository can take minutes.
+const RemoteCreateWait = 5*time.Minute + 30*time.Second
+
+// ErrRemoteCreatePending is a remote create whose answer did not come back:
+// the wait ran out or the connection ended. Serve does not stop a create when
+// its client goes away, so the session can still appear. A caller must not
+// start a second create for it.
+var ErrRemoteCreatePending = errors.New("the host may still be creating the session; it appears in the list when done")
+
+// RemoteCreateRefused is serve's own error answer to session.create. Serve
+// made nothing, so a caller may fall back to another way of creating it.
+type RemoteCreateRefused struct {
+	Code, Message string
+}
+
+func (e *RemoteCreateRefused) Error() string {
+	return fmt.Sprintf("remote create refused: %s: %s", e.Code, e.Message)
+}
+
+type timeoutExecutor interface {
+	ExecuteWithTimeout(ctx context.Context, cmd string, timeout time.Duration) (string, error)
+}
+
+// remoteCreateError sorts a failed remote create: serve's error answer is a
+// *RemoteCreateRefused; a wait that ran out, or anything else with no answer
+// from serve, is ErrRemoteCreatePending.
+func remoteCreateError(out string, err, waitErr error) error {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, `{"error"`) {
+			continue
+		}
+		var resp struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &resp) == nil && resp.Error.Code != "" && !lostAnswer(resp.Error.Message) {
+			return &RemoteCreateRefused{Code: resp.Error.Code, Message: resp.Error.Message}
+		}
+	}
+	if errors.Is(waitErr, context.DeadlineExceeded) {
+		return fmt.Errorf("remote create: no answer in %s: %w", RemoteCreateWait, ErrRemoteCreatePending)
+	}
+	return fmt.Errorf("remote create: %s: %v: %w", strings.TrimSpace(out), err, ErrRemoteCreatePending)
+}
+
+// lostAnswer reports a CLI error that is the socket call itself failing after
+// serve took the request: the CLI prints those as invalid_params too, but serve
+// may still be creating.
+func lostAnswer(msg string) bool {
+	for _, m := range []string{"i/o timeout", "EOF", "connection reset", "broken pipe"} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // CreateSessionOnRemote asks the remote's own aiman serve to create the session.
@@ -115,10 +179,19 @@ func CreateSessionOnRemote(ctx context.Context, remote TerminalExecutor, spec Re
 		return nil, fmt.Errorf("remote create: write params: %w", err)
 	}
 
-	out, err := remote.Execute(ctx, remoteAimanPreamble+fmt.Sprintf(
-		"aiman session create --params-file %s; rm -f %s", shellx.Quote(path), shellx.Quote(path)))
+	cmd := remoteAimanPreamble + fmt.Sprintf(
+		"aiman session create --params-file %s; rm -f %s", shellx.Quote(path), shellx.Quote(path))
+	callCtx, cancel := context.WithTimeout(ctx, RemoteCreateWait)
+	defer cancel()
+	var out string
+	if te, ok := remote.(timeoutExecutor); ok {
+		// The inner limit is longer, so callCtx is what ends a slow call.
+		out, err = te.ExecuteWithTimeout(callCtx, cmd, RemoteCreateWait+30*time.Second)
+	} else {
+		out, err = remote.Execute(callCtx, cmd)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("remote create: %s: %w", strings.TrimSpace(out), err)
+		return nil, remoteCreateError(out, err, callCtx.Err())
 	}
 	sess, err := parseRemoteCreateResult(out)
 	if err != nil {
