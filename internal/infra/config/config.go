@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bouwerp/aiman/internal/cgroup"
 	"github.com/bouwerp/aiman/internal/selfupdate"
 	"gopkg.in/yaml.v3"
 )
@@ -937,6 +938,41 @@ type GitConfig struct {
 	// host. serve uses it when remotes[] is empty (the Agent API config has no
 	// remotes). Empty means infer: $HOME/repos if that directory exists, else $HOME.
 	Root string `yaml:"root,omitempty"`
+	// PartialCloneOver is the repository size over which a new main clone is a
+	// partial clone (git clone --filter=blob:none): full history, file contents
+	// fetched when read. A size such as 200M or 1G; off never; empty is
+	// DefaultPartialCloneOver.
+	PartialCloneOver string `yaml:"partial_clone_over,omitempty"`
+}
+
+// DefaultPartialCloneOver is git.partial_clone_over when it is unset.
+const DefaultPartialCloneOver = "200M"
+
+// PartialCloneThreshold is git.partial_clone_over in bytes; 0 means never. An
+// unreadable value keeps the default and returns an error to log.
+func (g *GitConfig) PartialCloneThreshold() (int64, error) {
+	raw := ""
+	if g != nil {
+		raw = strings.TrimSpace(g.PartialCloneOver)
+	}
+	switch strings.ToLower(raw) {
+	case "":
+		raw = DefaultPartialCloneOver
+	case "off", "never", "0", "false", "none":
+		return 0, nil
+	}
+	n, err := cgroup.ParseSize(raw)
+	if err == nil && n == cgroup.Infinity {
+		return 0, nil
+	}
+	if err != nil || n <= 0 {
+		def, _ := cgroup.ParseSize(DefaultPartialCloneOver)
+		if err == nil {
+			err = fmt.Errorf("not a positive size")
+		}
+		return def, fmt.Errorf("git.partial_clone_over %q: %v; using %s", raw, err, DefaultPartialCloneOver)
+	}
+	return n, nil
 }
 
 // PersonalReposEnabled returns whether repos under the authenticated GitHub user should be listed.

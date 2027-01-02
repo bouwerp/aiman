@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -332,7 +333,7 @@ func (m *Manager) SetupRemoteWorktree(ctx context.Context, remote domain.RemoteE
 		return domain.Worktree{}, fmt.Errorf("branch name %q would place the worktree outside the repos root — choose a different name", branch)
 	}
 
-	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL); err != nil {
+	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL, m.partialCloneOver(ctx)); err != nil {
 		return domain.Worktree{}, err
 	}
 
@@ -422,7 +423,7 @@ func (m *Manager) ListRemoteBranches(ctx context.Context, remote domain.RemoteEx
 		repoPath = fmt.Sprintf("%s/%s", cleanRoot, repoName)
 	}
 
-	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL); err != nil {
+	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL, m.partialCloneOver(ctx)); err != nil {
 		return nil, err
 	}
 
@@ -459,7 +460,7 @@ func (m *Manager) SetupRemoteWorktreeFromBranch(ctx context.Context, remote doma
 		repoPath = fmt.Sprintf("%s/%s", cleanRoot, repoName)
 	}
 
-	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL); err != nil {
+	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL, m.partialCloneOver(ctx)); err != nil {
 		return domain.Worktree{}, err
 	}
 
@@ -586,7 +587,7 @@ func (m *Manager) EnsureHealthyRepo(ctx context.Context, remote domain.RemoteExe
 	} else {
 		repoPath = fmt.Sprintf("%s/%s", cleanRoot, repoName)
 	}
-	return ensureHealthyRepo(ctx, remote, repoPath, repo.URL)
+	return ensureHealthyRepo(ctx, remote, repoPath, repo.URL, m.partialCloneOver(ctx))
 }
 
 // ensureHealthyRepo is the single entry point for ensuring a git repository is
@@ -600,7 +601,7 @@ func (m *Manager) EnsureHealthyRepo(ctx context.Context, remote domain.RemoteExe
 // Automatic clone/recovery is blocked whenever sibling worktrees still point at
 // the repository's shared .git/worktrees metadata, because recloning the main
 // repository would invalidate those linked worktrees.
-func ensureHealthyRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repoURL string) error {
+func ensureHealthyRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repoURL string, partialOver int64) error {
 	repoName := filepath.Base(filepath.Clean(repoPath))
 
 	// Step 1: if directory is absent, clone.
@@ -612,7 +613,7 @@ func ensureHealthyRepo(ctx context.Context, remote domain.RemoteExecutor, repoPa
 			return fmt.Errorf("repository not found at %s and no URL configured — please clone it manually", repoPath)
 		}
 		reportProgress(ctx, fmt.Sprintf("Repository %s not found — cloning from remote...", repoName))
-		return cloneRepo(ctx, remote, repoPath, repoURL)
+		return cloneRepo(ctx, remote, repoPath, repoURL, partialOver)
 	}
 
 	// Step 2: directory exists — resolve the recovery URL before running checks
@@ -638,7 +639,7 @@ func ensureHealthyRepo(ctx context.Context, remote domain.RemoteExecutor, repoPa
 			return err
 		}
 		reportProgress(ctx, fmt.Sprintf("Repository %s has no .git directory — recovering...", repoName))
-		return recoverRepo(ctx, remote, repoPath, effectiveURL)
+		return recoverRepo(ctx, remote, repoPath, effectiveURL, partialOver)
 	}
 
 	// Ensure the repository has the correct origin remote.
@@ -682,19 +683,69 @@ func ensureHealthyRepo(ctx context.Context, remote domain.RemoteExecutor, repoPa
 			return err
 		}
 		reportProgress(ctx, fmt.Sprintf("Repository %s has no local commits — recovering...", repoName))
-		return recoverRepo(ctx, remote, repoPath, effectiveURL)
+		return recoverRepo(ctx, remote, repoPath, effectiveURL, partialOver)
 	}
 
 	reportProgress(ctx, fmt.Sprintf("Repository %s is up to date ✓", repoName))
 	return nil
 }
 
-func cloneRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repoURL string) error {
+// partialCloneOver is git.partial_clone_over in bytes; 0 never clones partial.
+func (m *Manager) partialCloneOver(ctx context.Context) int64 {
+	n, err := m.cfg.PartialCloneThreshold()
+	if err != nil {
+		reportProgress(ctx, err.Error())
+	}
+	return n
+}
+
+// cloneFlags is the clone's extra flags: --filter=blob:none (a partial clone:
+// every commit and tree, file contents fetched when git first reads them)
+// when the GitHub repository behind url is over partialOver bytes. A size the
+// host cannot read (not GitHub, no gh, no network) gives a full clone.
+func cloneFlags(ctx context.Context, remote domain.RemoteExecutor, url string, partialOver int64) string {
+	if partialOver <= 0 {
+		return ""
+	}
+	slug := githubSlug(url)
+	if slug == "" {
+		return ""
+	}
+	out, err := remote.Execute(ctx, fmt.Sprintf("gh api %s -q .size 2>/dev/null", shellx.Quote("repos/"+slug)))
+	if err != nil {
+		return ""
+	}
+	kib, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil || kib*1024 <= partialOver {
+		return ""
+	}
+	reportProgress(ctx, fmt.Sprintf("%s is %d MB, over the partial clone limit (git.partial_clone_over): file contents of old commits download when read", slug, kib>>10))
+	return "--filter=blob:none "
+}
+
+// githubSlug is owner/name of a github.com clone URL (ssh, scp-like or
+// https), else "".
+func githubSlug(url string) string {
+	u := strings.TrimSpace(url)
+	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/", "https://github.com/", "http://github.com/", "https://www.github.com/"} {
+		if rest, ok := strings.CutPrefix(u, prefix); ok {
+			rest = strings.TrimSuffix(strings.TrimSuffix(rest, "/"), ".git")
+			if parts := strings.Split(rest, "/"); len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+				return rest
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func cloneRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repoURL string, partialOver int64) error {
 	cleanedRepo := filepath.Clean(repoPath)
 	parentDir := filepath.Dir(cleanedRepo)
 	repoName := filepath.Base(cleanedRepo)
 	reportProgress(ctx, fmt.Sprintf("Cloning %s...", repoName))
-	if _, err := remote.Execute(ctx, fmt.Sprintf("mkdir -p %s && git -C %s clone %s %s", shellx.Quote(parentDir), shellx.Quote(parentDir), shellx.Quote(repoURL), shellx.Quote(repoName))); err != nil {
+	flags := cloneFlags(ctx, remote, repoURL, partialOver)
+	if _, err := remote.Execute(ctx, fmt.Sprintf("mkdir -p %s && git -C %s clone %s%s %s", shellx.Quote(parentDir), shellx.Quote(parentDir), flags, shellx.Quote(repoURL), shellx.Quote(repoName))); err != nil {
 		return fmt.Errorf("failed to clone %s from %s: %w", repoName, repoURL, err)
 	}
 	reportProgress(ctx, fmt.Sprintf("Cloned %s ✓", repoName))
@@ -703,7 +754,7 @@ func cloneRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repo
 
 // recoverRepo backs up repoPath to /tmp and reclones it from repoURL (or from the
 // URL discovered in the existing .git/config when repoURL is empty).
-func recoverRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repoURL string) error {
+func recoverRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, repoURL string, partialOver int64) error {
 	url := strings.TrimSpace(repoURL)
 	if url == "" {
 		if out, err := remote.Execute(ctx, fmt.Sprintf("git -C %s remote get-url origin 2>/dev/null", shellx.Quote(repoPath))); err == nil {
@@ -743,7 +794,8 @@ func recoverRepo(ctx context.Context, remote domain.RemoteExecutor, repoPath, re
 	}
 
 	reportProgress(ctx, fmt.Sprintf("Recloning %s from %s...", repoName, url))
-	if cloneOut, cloneErr := remote.Execute(ctx, fmt.Sprintf("git -C %s clone %s %s 2>&1", shellx.Quote(parentDir), shellx.Quote(url), shellx.Quote(repoName))); cloneErr != nil {
+	flags := cloneFlags(ctx, remote, url, partialOver)
+	if cloneOut, cloneErr := remote.Execute(ctx, fmt.Sprintf("git -C %s clone %s%s %s 2>&1", shellx.Quote(parentDir), flags, shellx.Quote(url), shellx.Quote(repoName))); cloneErr != nil {
 		// Clone failed — restore from backup so the directory isn't left empty.
 		reportProgress(ctx, fmt.Sprintf("Clone failed for %s: %s", repoName, strings.TrimSpace(cloneOut)))
 		reportProgress(ctx, fmt.Sprintf("Attempting to restore %s from backup...", repoName))
@@ -776,7 +828,7 @@ func (m *Manager) FindExistingWorktree(ctx context.Context, remote domain.Remote
 		repoPath = fmt.Sprintf("%s/%s", cleanRoot, repoName)
 	}
 
-	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL); err != nil {
+	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL, m.partialCloneOver(ctx)); err != nil {
 		return domain.Worktree{}, err
 	}
 

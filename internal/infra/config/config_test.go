@@ -255,3 +255,18 @@ func TestMarshalServeConfigCopiesDesign(t *testing.T) {
 		t.Fatal("DirOrDefault")
 	}
 }
+
+func TestPartialCloneThreshold(t *testing.T) {
+	for in, want := range map[string]int64{"": 200 << 20, "1G": 1 << 30, "512m": 512 << 20, "off": 0, "0": 0, "infinity": 0} {
+		got, err := (&GitConfig{PartialCloneOver: in}).PartialCloneThreshold()
+		if err != nil || got != want {
+			t.Errorf("%q: %d, %v; want %d", in, got, err, want)
+		}
+	}
+	if got, err := (&GitConfig{PartialCloneOver: "lots"}).PartialCloneThreshold(); err == nil || got != 200<<20 {
+		t.Errorf("bad value: %d, %v; want the default and an error", got, err)
+	}
+	if got, _ := (*GitConfig)(nil).PartialCloneThreshold(); got != 200<<20 {
+		t.Errorf("nil config: %d, want the default", got)
+	}
+}

@@ -69,3 +69,25 @@ func TestOpeningGitSetupKeepsOrganizationListSized(t *testing.T) {
 		t.Fatalf("organization list must render checkbox selection state:\n%s", m.gitSetup.viewString())
 	}
 }
+
+func TestGitSetupSavesPartialCloneLimit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg := &config.Config{}
+	m := NewGitSetupModel(cfg)
+	if !strings.Contains(m.viewString(), "Partial clone over") {
+		t.Fatalf("page lacks the partial clone field:\n%s", m.viewString())
+	}
+	m.partialInput.SetValue("lots")
+	updated, _ := m.save()
+	m = updated.(GitSetupModel)
+	if m.saved || m.err == nil || cfg.Git.PartialCloneOver != "" {
+		t.Fatalf("a bad size saved: saved=%v err=%v value=%q", m.saved, m.err, cfg.Git.PartialCloneOver)
+	}
+	m.err = nil
+	m.partialInput.SetValue(" 1G ")
+	updated, _ = m.save()
+	m = updated.(GitSetupModel)
+	if !m.saved || cfg.Git.PartialCloneOver != "1G" {
+		t.Fatalf("saved=%v err=%v value=%q, want 1G saved", m.saved, m.err, cfg.Git.PartialCloneOver)
+	}
+}
