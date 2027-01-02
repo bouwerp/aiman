@@ -24,6 +24,7 @@ var writeFileAllowlist = map[string]bool{
 	"CreateSessionOnRemote":           true,
 	"CreatePTYSession":                true,
 	"SendSessionPrompt":               true,
+	"SendSessionKeys":                 true,
 	"ApplyKiloAllowEnv":               true,
 	"EnsureClaudeWorkspaceTrusted":    true,
 	// Writes only when a path is newly trusted.

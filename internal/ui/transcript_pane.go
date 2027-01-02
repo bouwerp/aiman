@@ -482,6 +482,9 @@ func (m *Model) handleTranscriptFocusKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	p := m.transcripts[m.activeSession]
 	rows := p.render.Rows
 	if m.transcriptZoom {
+		if cmd, handled, done := m.handleZoomInputKey(msg); done {
+			return cmd, handled
+		}
 		if cmd, handled, done := m.handleTranscriptZoomKey(msg, p); done {
 			return cmd, handled
 		}
@@ -642,6 +645,7 @@ func (m *Model) transcriptZoomActive() bool {
 func (m *Model) setTranscriptZoom(on bool) {
 	m.transcriptZoom = on
 	m.transcriptFocused = on
+	m.zoomEnter(on)
 	p := m.transcripts[m.activeSession]
 	if on && p != nil {
 		p.cursor = m.transcriptRowAtOffset(p)
@@ -665,6 +669,9 @@ func (m *Model) handleTranscriptZoomKey(msg tea.KeyMsg, p *transcriptPane) (cmd 
 	switch msg.String() {
 	case "esc", "ctrl+g", "j", "down", "k", "up", "enter", "G", "end":
 		return nil, false, false
+	case "tab", "i":
+		m.zoomFocusComposer()
+		return nil, true, true
 	case "ctrl+o":
 		m.setTranscriptZoom(false)
 		return m.toggleTranscriptMode(), true, true
@@ -693,19 +700,31 @@ func (m *Model) handleTranscriptZoomKey(msg tea.KeyMsg, p *transcriptPane) (cmd 
 	return nil, true, true
 }
 
-// renderTranscriptZoom draws the full-screen transcript: one caption line and
-// the viewport.
+// renderTranscriptZoom draws the full-screen transcript: a caption line, the
+// viewport, and the composer or, while the agent waits on a dialog, the
+// bottom of the agent's screen.
 func (m *Model) renderTranscriptZoom() string {
-	h, _ := docStyle.GetFrameSize()
+	h, v := docStyle.GetFrameSize()
 	width := max(1, m.width-h)
 	name := m.activeSession
 	if s, ok := m.sessionByID(m.activeSession); ok && s.Name != "" {
 		name = s.Name
 	}
-	hint := "j/k move · enter open · pgup/pgdn page · ctrl+o terminal · a attach · esc back"
-	if p := m.transcripts[m.activeSession]; p != nil && p.sub != nil {
+	bottom := m.zoomBottom(width)
+	p := m.transcripts[m.activeSession]
+	var hint string
+	switch {
+	case p != nil && p.sub != nil:
 		hint = "j/k scroll · pgup/pgdn page · esc back to the transcript"
+	case m.zoom.rows:
+		hint = "j/k move · enter open · tab compose · ctrl+o terminal · a attach · esc back"
+	case m.zoomDialog():
+		hint = "keys go to the agent · ctrl+g rows · ctrl+o terminal · ctrl+q back"
+	default:
+		hint = "enter send · tab rows · pgup/pgdn page · ctrl+o terminal · esc back"
 	}
+	m.viewport.SetWidth(width)
+	m.viewport.SetHeight(max(1, m.height-v-1-len(bottom)))
 	caption := truncateToWidth(statusStyle.Render(name+" · Transcript")+"  "+trDim.Render(hint), width)
-	return docStyle.Render(caption + "\n" + m.viewport.View())
+	return docStyle.Render(caption + "\n" + m.viewport.View() + "\n" + strings.Join(bottom, "\n"))
 }
