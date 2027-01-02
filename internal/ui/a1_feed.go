@@ -99,10 +99,11 @@ func (m *Model) feedIntelFetch(s domain.Session, class fetchClass) tea.Cmd {
 		return nil
 	}
 	topics := feedSessionTopics(s)
+	rpc := feedRPC
 	read := func(ctx context.Context) feedIntelMsg {
 		out := feedIntelMsg{host: host, session: s.ID, topics: topics}
 		if len(topics) > 0 {
-			raw, err := feedRPC(ctx, r, "feed.insights", map[string]any{"kind": string(domain.FeedInsightTopic), "topics": topics, "limit": feedPanelRows})
+			raw, err := rpc(ctx, r, "feed.insights", map[string]any{"kind": string(domain.FeedInsightTopic), "topics": topics, "limit": feedPanelRows})
 			if err != nil {
 				out.err = err
 				return out
@@ -116,7 +117,7 @@ func (m *Model) feedIntelFetch(s domain.Session, class fetchClass) tea.Cmd {
 			}
 			out.insights = res.Insights
 		}
-		raw, err := feedRPC(ctx, r, "feed.intel", map[string]any{"session": s.ID})
+		raw, err := rpc(ctx, r, "feed.intel", map[string]any{"session": s.ID})
 		if err != nil {
 			out.err = err
 			return out

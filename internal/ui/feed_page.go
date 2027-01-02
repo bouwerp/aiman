@@ -175,18 +175,19 @@ func (m *Model) openFeedPage(tab int, topic string) tea.Cmd {
 // feedPageReadCmd reads what the page's tab shows, waiting for a foreground
 // slot.
 func (m *Model) feedPageReadCmd(p *feedPageView) tea.Cmd {
-	return m.feedPageCall(p.host, func(ctx context.Context, r config.Remote) feedPageMsg {
-		return readFeedTab(ctx, r, p.tab, p.topic, p.entity, 0)
+	return m.feedPageCall(p.host, func(ctx context.Context, rpc serveCall, r config.Remote) feedPageMsg {
+		return readFeedTab(ctx, rpc, r, p.tab, p.topic, p.entity, 0)
 	})
 }
 
 // feedPageCall runs read in a foreground slot of host.
-func (m *Model) feedPageCall(host string, read func(context.Context, config.Remote) feedPageMsg) tea.Cmd {
+func (m *Model) feedPageCall(host string, read func(context.Context, serveCall, config.Remote) feedPageMsg) tea.Cmd {
 	r, ok := m.feedRemote(host)
 	if !ok {
 		return nil
 	}
 	budget := m.hostBudget
+	rpc := feedRPC
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), feedRPCTimeout)
 		defer cancel()
@@ -194,7 +195,7 @@ func (m *Model) feedPageCall(host string, read func(context.Context, config.Remo
 		if err != nil {
 			return feedPageMsg{host: r.Host, tab: -1, err: err}
 		}
-		msg := read(ctx, r)
+		msg := read(ctx, rpc, r)
 		msg.host = r.Host
 		release(callTimedOut(msg.err))
 		return msg
@@ -212,7 +213,7 @@ func decodeFeed(raw json.RawMessage, err error, method string, into any) error {
 }
 
 // readFeedTab reads one tab; before > 0 reads the next older events.
-func readFeedTab(ctx context.Context, r config.Remote, tab int, topic, entity string, before int64) feedPageMsg {
+func readFeedTab(ctx context.Context, rpc serveCall, r config.Remote, tab int, topic, entity string, before int64) feedPageMsg {
 	out := feedPageMsg{tab: tab, more: before > 0}
 	switch tab {
 	case feedTabEvents:
@@ -228,7 +229,7 @@ func readFeedTab(ctx context.Context, r config.Remote, tab int, topic, entity st
 			More         bool           `json:"more"`
 			NextBeforeID int64          `json:"next_before_id"`
 		}
-		raw, err := feedRPC(ctx, r, "feed.search", params)
+		raw, err := rpc(ctx, r, "feed.search", params)
 		out.err = decodeFeed(raw, err, "feed.search", &res)
 		out.events = res.Events
 		if res.More {
@@ -246,7 +247,7 @@ func readFeedTab(ctx context.Context, r config.Remote, tab int, topic, entity st
 		var res struct {
 			Insights []domain.FeedInsight `json:"insights"`
 		}
-		raw, err := feedRPC(ctx, r, "feed.insights", params)
+		raw, err := rpc(ctx, r, "feed.insights", params)
 		out.err = decodeFeed(raw, err, "feed.insights", &res)
 		out.insights = res.Insights
 	case feedTabSources:
@@ -254,7 +255,7 @@ func readFeedTab(ctx context.Context, r config.Remote, tab int, topic, entity st
 			Subscriptions []feedSourceView  `json:"subscriptions"`
 			Accounts      []feedAccountView `json:"accounts"`
 		}
-		raw, err := feedRPC(ctx, r, "feed.sources", map[string]any{})
+		raw, err := rpc(ctx, r, "feed.sources", map[string]any{})
 		out.err = decodeFeed(raw, err, "feed.sources", &res)
 		out.sources, out.accounts = res.Subscriptions, res.Accounts
 	}
@@ -363,8 +364,8 @@ func (m *Model) handleFeedPageUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if p.tab == feedTabEvents && p.nextBefore > 0 && !p.loading {
 			p.loading = true
 			before, entity := p.nextBefore, p.entity
-			return m, m.feedPageCall(p.host, func(ctx context.Context, r config.Remote) feedPageMsg {
-				return readFeedTab(ctx, r, feedTabEvents, "", entity, before)
+			return m, m.feedPageCall(p.host, func(ctx context.Context, rpc serveCall, r config.Remote) feedPageMsg {
+				return readFeedTab(ctx, rpc, r, feedTabEvents, "", entity, before)
 			})
 		}
 	case "k", "up":
@@ -391,9 +392,9 @@ func (m *Model) feedPageEnter(p *feedPageView) tea.Cmd {
 	case feedTabEvents:
 		id := p.events[p.cursor].ID
 		p.loading = true
-		return m.feedPageCall(p.host, func(ctx context.Context, r config.Remote) feedPageMsg {
+		return m.feedPageCall(p.host, func(ctx context.Context, rpc serveCall, r config.Remote) feedPageMsg {
 			var d feedEventDetail
-			raw, err := feedRPC(ctx, r, "feed.event", map[string]any{"id": id})
+			raw, err := rpc(ctx, r, "feed.event", map[string]any{"id": id})
 			if err := decodeFeed(raw, err, "feed.event", &d); err != nil {
 				return feedPageMsg{tab: -1, err: err}
 			}
@@ -438,14 +439,15 @@ func (m *Model) feedSourceKey(p *feedPageView, key string) tea.Cmd {
 	default:
 		return nil
 	}
+	rpc := feedRPC
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), feedRPCTimeout)
 		defer cancel()
 		var err error
 		if test {
-			_, err = feedRPC(ctx, r, "feed.source_test", params)
+			_, err = rpc(ctx, r, "feed.source_test", params)
 		} else {
-			_, err = feedRPC(ctx, r, "feed.source_set", params)
+			_, err = rpc(ctx, r, "feed.source_set", params)
 		}
 		return feedSourceOpMsg{host: r.Host, notice: notice, err: err}
 	}
