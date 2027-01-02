@@ -639,6 +639,30 @@ func SendSessionPrompt(ctx context.Context, remote TerminalExecutor, s domain.Se
 	return nil
 }
 
+// SendSessionKeys writes data to the session's PTY as it is, with no Return
+// after it: the keys of a dialog (arrows, digits, space, enter, esc) or text
+// typed into one. The bytes travel in a file, so control sequences survive the
+// shell. A legacy tmux row returns its *domain.LegacyTmuxError.
+func SendSessionKeys(ctx context.Context, remote TerminalExecutor, s domain.Session, data string) error {
+	if s.IsLegacyTmux() {
+		return domain.NewLegacyTmuxError(s)
+	}
+	if data == "" {
+		return nil
+	}
+	path := fmt.Sprintf("/tmp/aiman-keys-%s.bin", s.ID)
+	if err := remote.WriteFile(ctx, path, []byte(data)); err != nil {
+		return err
+	}
+	out, err := remote.Execute(ctx, remoteAimanPreamble+fmt.Sprintf(
+		"aiman pty input %[1]s --file %[2]s; rc=$?; rm -f %[2]s; exit $rc",
+		shellx.Quote(terminalID(s)), shellx.Quote(path)))
+	if err != nil {
+		return fmt.Errorf("send keys: %s: %w", strings.TrimSpace(out), err)
+	}
+	return nil
+}
+
 // TerminateSessionTerminal stops the session's PTY without touching its
 // worktree. A session with no id has no PTY to stop.
 //

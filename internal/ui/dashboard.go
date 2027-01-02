@@ -467,6 +467,8 @@ type Model struct {
 	transcriptFocused bool
 	// transcriptZoom is `z`: the transcript takes the whole screen.
 	transcriptZoom bool
+	// zoom is the full screen's composer, dialog keys and focus.
+	zoom zoomState
 	// gitInFlight guards git status per session (previewKey).
 	gitInFlight     map[string]bool
 	todoPendingRev  map[string]int64
@@ -932,7 +934,7 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 			key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "admin menu")),
 			key.NewBinding(key.WithKeys("ctrl+s", "a"), key.WithHelp("a", "attach full terminal")),
 			key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "transcript / terminal preview")),
-			key.NewBinding(key.WithKeys("z"), key.WithHelp("z", "transcript full screen")),
+			key.NewBinding(key.WithKeys("z"), key.WithHelp("z", "transcript full screen (type and answer there)")),
 			key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "reply to session")),
 			key.NewBinding(key.WithKeys("ctrl+t"), key.WithHelp("ctrl+t", "edit to-dos")),
 			key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "open vscode")),
@@ -3120,6 +3122,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case transcriptPageMsg:
 		// Handled globally: a dropped reply would leave its fetch in flight.
 		return m, m.applyTranscriptPage(msg)
+	case zoomPromptSentMsg:
+		return m, m.applyZoomPromptSent(msg)
+	case zoomKeysSentMsg:
+		return m, m.applyZoomKeysSent(msg)
 	case transcriptSubTranscriptMsg, transcriptSubProcessMsg, transcriptSubPollMsg, transcriptItemMsg:
 		// Handled globally: a process poll must stop or go on off the page.
 		return m, m.applyTranscriptSubMsg(msg)

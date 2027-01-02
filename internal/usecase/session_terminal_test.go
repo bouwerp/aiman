@@ -590,3 +590,31 @@ func TestCreatePTYSessionWriteFailureRemovesPartialFile(t *testing.T) {
 		t.Fatalf("no cleanup: %q", last)
 	}
 }
+
+// SendSessionKeys writes the bytes as they are, through a file, with no Return
+// after them, and removes the file.
+func TestSendSessionKeysWritesRawBytes(t *testing.T) {
+	r := &terminalRemote{}
+	s := domain.Session{ID: "sess-1", Backend: domain.BackendPTY}
+	if err := SendSessionKeys(context.Background(), r, s, "\x1b[B\r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.written["/tmp/aiman-keys-sess-1.bin"]); got != "\x1b[B\r" {
+		t.Fatalf("written %q", got)
+	}
+	if len(r.commands) != 1 {
+		t.Fatalf("commands %q", r.commands)
+	}
+	cmd := r.commands[0]
+	for _, want := range []string{"aiman pty input 'sess-1' --file", "rm -f"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("command %q lacks %q", cmd, want)
+		}
+	}
+	if strings.Contains(cmd, "--key enter") {
+		t.Errorf("keys must not get a Return after them: %q", cmd)
+	}
+	if err := SendSessionKeys(context.Background(), r, domain.Session{ID: "x", Backend: domain.BackendLegacyTmux}, "1"); err == nil {
+		t.Error("a legacy tmux row must be refused")
+	}
+}
