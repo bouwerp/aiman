@@ -23,6 +23,12 @@ const overviewRPCTimeout = 30 * time.Second
 
 // overviewRPC calls one overview.* method on a remote's agent API. Tests
 // replace it.
+// serveCall is the type of the replaceable RPC functions (overviewRPC,
+// feedRPC). A command reads the variable when it is built, on the Update
+// goroutine, and calls the copy in its own goroutine: a test that replaces
+// the variable then never races with a command an earlier test left running.
+type serveCall = func(ctx context.Context, r config.Remote, method string, params any) (json.RawMessage, error)
+
 var overviewRPC = func(ctx context.Context, r config.Remote, method string, params any) (json.RawMessage, error) {
 	return usecase.ServeRPC(ctx, dialRemoteSSH(r), method, params)
 }
@@ -58,6 +64,7 @@ type overviewStartedMsg struct {
 // overviewGetCmd reads overview.get, waiting for a foreground budget slot.
 func (m *Model) overviewGetCmd(r config.Remote) tea.Cmd {
 	budget := m.hostBudget
+	rpc := overviewRPC
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), overviewRPCTimeout)
 		defer cancel()
@@ -65,7 +72,7 @@ func (m *Model) overviewGetCmd(r config.Remote) tea.Cmd {
 		if err != nil {
 			return overviewMsg{host: r.Host, err: err}
 		}
-		raw, err := overviewRPC(ctx, r, "overview.get", map[string]any{})
+		raw, err := rpc(ctx, r, "overview.get", map[string]any{})
 		release(callTimedOut(err))
 		return overviewResult(r.Host, raw, err)
 	}
@@ -90,10 +97,11 @@ func overviewResult(host string, raw json.RawMessage, err error) overviewMsg {
 }
 
 func overviewRunCmd(r config.Remote) tea.Cmd {
+	rpc := overviewRPC
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), overviewRPCTimeout)
 		defer cancel()
-		raw, err := overviewRPC(ctx, r, "overview.run", map[string]any{})
+		raw, err := rpc(ctx, r, "overview.run", map[string]any{})
 		if err != nil {
 			return overviewStartedMsg{host: r.Host, err: err}
 		}

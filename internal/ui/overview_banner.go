@@ -66,10 +66,11 @@ func (m *Model) overviewStatusCmd(host string) tea.Cmd {
 			return nil
 		}
 		st.inflight = true
+		rpc := overviewRPC
 		return func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), overviewRPCTimeout)
 			defer cancel()
-			raw, err := overviewRPC(ctx, r, "overview.get", map[string]any{"summary": true})
+			raw, err := rpc(ctx, r, "overview.get", map[string]any{"summary": true})
 			release(callTimedOut(err))
 			return overviewStatusResult(host, raw, err)
 		}

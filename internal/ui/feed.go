@@ -97,6 +97,7 @@ func (m *Model) feedReadCmd(host string, foreground bool) tea.Cmd {
 	if st.inflight && !foreground {
 		return nil
 	}
+	rpc := feedRPC
 	if foreground {
 		budget := m.hostBudget
 		st.inflight = true
@@ -107,7 +108,7 @@ func (m *Model) feedReadCmd(host string, foreground bool) tea.Cmd {
 			if err != nil {
 				return feedReadMsg{host: host, err: err}
 			}
-			msg := readFeed(ctx, r)
+			msg := readFeed(ctx, rpc, r)
 			release(callTimedOut(msg.err))
 			return msg
 		}
@@ -120,16 +121,16 @@ func (m *Model) feedReadCmd(host string, foreground bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), feedRPCTimeout)
 		defer cancel()
-		msg := readFeed(ctx, r)
+		msg := readFeed(ctx, rpc, r)
 		release(callTimedOut(msg.err))
 		return msg
 	}
 }
 
 // readFeed calls feed.status.
-func readFeed(ctx context.Context, r config.Remote) feedReadMsg {
+func readFeed(ctx context.Context, rpc serveCall, r config.Remote) feedReadMsg {
 	out := feedReadMsg{host: r.Host}
-	raw, err := feedRPC(ctx, r, "feed.status", map[string]any{})
+	raw, err := rpc(ctx, r, "feed.status", map[string]any{})
 	if err != nil {
 		if feedUnsupported(err) {
 			out.off = true
