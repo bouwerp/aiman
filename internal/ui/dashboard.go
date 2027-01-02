@@ -465,6 +465,8 @@ type Model struct {
 	transcripts       map[string]*transcriptPane
 	transcriptGen     int
 	transcriptFocused bool
+	// transcriptZoom is `z`: the transcript takes the whole screen.
+	transcriptZoom bool
 	// gitInFlight guards git status per session (previewKey).
 	gitInFlight     map[string]bool
 	todoPendingRev  map[string]int64
@@ -929,6 +931,8 @@ func NewModel(cfg *config.Config, doctorResults []usecase.CheckResult, initialSe
 			key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "manage tunnels")),
 			key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "admin menu")),
 			key.NewBinding(key.WithKeys("ctrl+s", "a"), key.WithHelp("a", "attach full terminal")),
+			key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "transcript / terminal preview")),
+			key.NewBinding(key.WithKeys("z"), key.WithHelp("z", "transcript full screen")),
 			key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "reply to session")),
 			key.NewBinding(key.WithKeys("ctrl+t"), key.WithHelp("ctrl+t", "edit to-dos")),
 			key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "open vscode")),
@@ -3066,6 +3070,9 @@ func (m *Model) applySessionChrome() {
 		_, height = m.fitSessionColumn(it, m.mainContentWidth(), m.snapshotToastBlock(), mainHeight)
 	}
 	m.viewport.SetHeight(height)
+	if m.transcriptZoomActive() {
+		m.applyZoomChrome()
+	}
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -7742,6 +7749,9 @@ func (m *Model) mainContentWidth() int {
 }
 
 func (m *Model) renderMainView() string {
+	if m.transcriptZoomActive() {
+		return m.renderTranscriptZoom()
+	}
 	// Split View
 	mainWidth := m.mainPanelWidth()
 
@@ -7843,10 +7853,10 @@ func (m *Model) renderPreviewCaption(width int) string {
 		if m.transcriptFocused {
 			hint = "  " + statusStyle.Render("j/k move · enter expand · esc back")
 		}
-		return truncateToWidth(statusStyle.Render("Transcript · ctrl+s fullscreen")+hint, width)
+		return truncateToWidth(statusStyle.Render("Transcript · z full screen · a attach terminal")+hint, width)
 	}
 	scrollHint := "  " + statusStyle.Render("[/] scroll · ctrl+o transcript") + m.previewPanHint()
-	return truncateToWidth(statusStyle.Render("Preview · ctrl+s fullscreen")+scrollHint, width)
+	return truncateToWidth(statusStyle.Render("Preview · a attach full terminal")+scrollHint, width)
 }
 
 func (m *Model) snapshotToastBlock() string {

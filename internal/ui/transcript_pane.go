@@ -338,6 +338,10 @@ func (m *Model) transcriptSelected(s domain.Session) tea.Cmd {
 		return nil
 	}
 	m.transcriptFocused = false
+	if m.transcriptZoom {
+		m.transcriptZoom = false
+		m.applySessionChrome()
+	}
 	if p := m.transcripts[s.ID]; p != nil {
 		p.sub = nil
 	}
@@ -423,6 +427,9 @@ func (m *Model) handleTranscriptKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch msg.String() {
+	case "z":
+		m.setTranscriptZoom(true)
+		return nil, true
 	case "left", "right":
 		return nil, true
 	case "[", "shift+up", "pgup", "shift+pgup":
@@ -455,6 +462,10 @@ func (m *Model) transcriptRowAtOffset(p *transcriptPane) int {
 
 // handleTranscriptFocusKey takes keys while ctrl+g has focused the transcript.
 func (m *Model) handleTranscriptFocusKey(msg tea.KeyMsg) (tea.Cmd, bool) {
+	if m.transcriptZoomActive() {
+		// The full screen always has the rows focused.
+		m.transcriptFocused = true
+	}
 	if !m.transcriptFocused {
 		return nil, false
 	}
@@ -463,15 +474,27 @@ func (m *Model) handleTranscriptFocusKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	if !m.transcriptPreviewActive() {
 		m.transcriptFocused = false
+		if m.transcriptZoom {
+			m.setTranscriptZoom(false)
+		}
 		return nil, false
 	}
 	p := m.transcripts[m.activeSession]
 	rows := p.render.Rows
+	if m.transcriptZoom {
+		if cmd, handled, done := m.handleTranscriptZoomKey(msg, p); done {
+			return cmd, handled
+		}
+	}
 	switch msg.String() {
 	case "esc", "ctrl+g":
 		if p.sub != nil && msg.String() == "esc" {
 			p.sub = nil
 			m.showTranscriptCursor(p)
+			return nil, true
+		}
+		if m.transcriptZoom {
+			m.setTranscriptZoom(false)
 			return nil, true
 		}
 		p.sub = nil
@@ -606,4 +629,83 @@ func (m *Model) applyTranscriptSubMsg(msg tea.Msg) tea.Cmd {
 		m.viewport.SetYOffset(y)
 	}
 	return tea.Batch(cmds...)
+}
+
+// transcriptZoomActive reports the full-screen transcript: `z` set it and the
+// selected session still shows its transcript on the main view.
+func (m *Model) transcriptZoomActive() bool {
+	return m.transcriptZoom && m.state == viewStateMain && m.currentTab == tabSessions && m.transcriptPreviewActive()
+}
+
+// setTranscriptZoom enters or leaves the full-screen transcript. The rows are
+// focused while it shows, so j/k, enter and the sub-views work there too.
+func (m *Model) setTranscriptZoom(on bool) {
+	m.transcriptZoom = on
+	m.transcriptFocused = on
+	p := m.transcripts[m.activeSession]
+	if on && p != nil {
+		p.cursor = m.transcriptRowAtOffset(p)
+	}
+	m.applySessionChrome()
+	if p != nil && p.view != nil {
+		m.showTranscriptCursor(p)
+	}
+}
+
+// applyZoomChrome gives the viewport the screen less the caption line.
+func (m *Model) applyZoomChrome() {
+	h, v := docStyle.GetFrameSize()
+	m.viewport.SetWidth(max(1, m.width-h))
+	m.viewport.SetHeight(max(1, m.height-v-1))
+}
+
+// handleTranscriptZoomKey takes the keys only the full screen has. done is
+// false for a key the focus handler takes as it does in the column.
+func (m *Model) handleTranscriptZoomKey(msg tea.KeyMsg, p *transcriptPane) (cmd tea.Cmd, handled, done bool) {
+	switch msg.String() {
+	case "esc", "ctrl+g", "j", "down", "k", "up", "enter", "G", "end":
+		return nil, false, false
+	case "ctrl+o":
+		m.setTranscriptZoom(false)
+		return m.toggleTranscriptMode(), true, true
+	case "a", "ctrl+s":
+		// Attach the agent's own terminal, as on the list.
+		p.sub = nil
+		m.setTranscriptZoom(false)
+		return nil, false, true
+	case "pgup", "ctrl+u", "[":
+		m.viewport.PageUp()
+		m.previewFollowing = false
+		if m.viewport.AtTop() && p.sub == nil {
+			return m.requestTranscriptOlder(m.activeSession), true, true
+		}
+		return nil, true, true
+	case "pgdown", "ctrl+d", "]", "space":
+		m.viewport.PageDown()
+		m.previewFollowing = m.viewport.AtBottom()
+		return nil, true, true
+	case "g", "home":
+		m.viewport.GotoTop()
+		m.previewFollowing = false
+		return nil, true, true
+	}
+	// Every other key does nothing here: the list it would act on is hidden.
+	return nil, true, true
+}
+
+// renderTranscriptZoom draws the full-screen transcript: one caption line and
+// the viewport.
+func (m *Model) renderTranscriptZoom() string {
+	h, _ := docStyle.GetFrameSize()
+	width := max(1, m.width-h)
+	name := m.activeSession
+	if s, ok := m.sessionByID(m.activeSession); ok && s.Name != "" {
+		name = s.Name
+	}
+	hint := "j/k move · enter open · pgup/pgdn page · ctrl+o terminal · a attach · esc back"
+	if p := m.transcripts[m.activeSession]; p != nil && p.sub != nil {
+		hint = "j/k scroll · pgup/pgdn page · esc back to the transcript"
+	}
+	caption := truncateToWidth(statusStyle.Render(name+" · Transcript")+"  "+trDim.Render(hint), width)
+	return docStyle.Render(caption + "\n" + m.viewport.View())
 }
