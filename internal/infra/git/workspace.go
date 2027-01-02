@@ -14,13 +14,13 @@ var _ domain.WorkspaceGit = (*Manager)(nil)
 
 // workspaceMainClone resolves repo's main clone under the remote root and
 // makes it healthy and fetched, as SetupRemoteWorktree does.
-func workspaceMainClone(ctx context.Context, remote domain.RemoteExecutor, repo domain.Repo) (string, error) {
+func workspaceMainClone(ctx context.Context, remote domain.RemoteExecutor, repo domain.Repo, partialOver int64) (string, error) {
 	root := remote.GetRoot()
 	if root == "" {
 		return "", fmt.Errorf("remote root not configured")
 	}
 	repoPath := computeMainRepoPath(root, repo.Name)
-	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL); err != nil {
+	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL, partialOver); err != nil {
 		return "", err
 	}
 	return repoPath, nil
@@ -31,7 +31,7 @@ func workspaceMainClone(ctx context.Context, remote domain.RemoteExecutor, repo 
 // first.
 func (m *Manager) BranchCheckedOut(ctx context.Context, remote domain.RemoteExecutor, repo domain.Repo, branch string) (_ bool, err error) {
 	defer func() { err = WrapRemoteError(err) }()
-	repoPath, err := workspaceMainClone(ctx, remote, repo)
+	repoPath, err := workspaceMainClone(ctx, remote, repo, m.partialCloneOver(ctx))
 	if err != nil {
 		return false, err
 	}
@@ -68,7 +68,7 @@ func (m *Manager) SetupWorkspaceMember(ctx context.Context, remote domain.Remote
 	if !filepath.IsAbs(path) {
 		return domain.Worktree{}, fmt.Errorf("workspace member path %q is not absolute", path)
 	}
-	repoPath, err := workspaceMainClone(ctx, remote, repo)
+	repoPath, err := workspaceMainClone(ctx, remote, repo, m.partialCloneOver(ctx))
 	if err != nil {
 		return domain.Worktree{}, err
 	}

@@ -640,7 +640,7 @@ Key config fields:
 - `memory`: shared notes (see Shared notes): `enabled` (notes injection at session start; unset is on), `hot_ttl`, `warm_ttl`, `cold_ttl`, `promote_window`, `hot_tokens`, `warm_tokens`, `match_notes`, `promote_uses`; pushed by `MarshalServeConfig`. The retired engine's `llm.*`, `retain_every`, `daily_retain_tokens`, `recall_budget` and `port` are still accepted, with one warning (`MemoryWarnings`)
 - `remotes[]` — name, host, user, root, aws_delegation
 - `active_remote` — which remote is currently selected
-- `git` — include_personal, include_orgs, include_patterns, exclude_patterns
+- `git` — include_personal, include_orgs, include_patterns, exclude_patterns, `partial_clone_over`: a new main clone of a GitHub repository over this size (`gh api repos/<slug> -q .size` on the host; default `200M`, `off` never; `GitConfig.PartialCloneThreshold`) is `git clone --filter=blob:none` (`cloneFlags`, used by `cloneRepo` and `recoverRepo`): every commit and tree, file contents fetched when git first reads them. A size the host cannot read gives a full clone. Edited on Admin Menu → Git; pushed to serve with the `git` block.
 - `agent_defaults` — per-binary `model` and `effort` applied at session launch
 - `aws.include_profiles` — local `~/.aws` profiles aiman may use (omit = all)
 - `remotes[].aws_delegation` — `sso_start_url`, `sso_region`, `sso_account_id` and `sso_role_name` are the Identity Center facts pushed to serve in `aws.delegations` (the push fills an empty start URL, region or account id from the laptop's `~/.aws/config`), and serve defaults `sso_role_name` to `aiman-delegated`.

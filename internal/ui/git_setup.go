@@ -42,6 +42,7 @@ type GitSetupModel struct {
 	orgsList       list.Model
 	includeInput   textinput.Model
 	excludeInput   textinput.Model
+	partialInput   textinput.Model
 	focusIndex     int
 	err            error
 	saved          bool
@@ -77,8 +78,19 @@ func NewGitSetupModel(cfg *config.Config) GitSetupModel {
 	m.excludeInput.SetValue(strings.Join(cfg.Git.ExcludePatterns, ", "))
 	applyCursorStyle(&m.excludeInput)
 
+	m.partialInput = textinput.New()
+	m.partialInput.Placeholder = config.DefaultPartialCloneOver
+	m.partialInput.SetValue(cfg.Git.PartialCloneOver)
+	applyCursorStyle(&m.partialInput)
+
 	return m
 }
+
+// Focus order on the Git page.
+const (
+	gitFocusPartial = 4
+	gitFocusSave    = 5
+)
 
 func (m GitSetupModel) Init() tea.Cmd {
 	return tea.Batch(
@@ -119,11 +131,11 @@ func (m GitSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.String() == "up" {
 				m.focusIndex--
 				if m.focusIndex < 0 {
-					m.focusIndex = 4
+					m.focusIndex = gitFocusSave
 				}
 			} else {
 				m.focusIndex++
-				if m.focusIndex > 4 {
+				if m.focusIndex > gitFocusSave {
 					m.focusIndex = 0
 				}
 			}
@@ -131,7 +143,7 @@ func (m GitSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "tab":
 			m.focusIndex++
-			if m.focusIndex > 4 {
+			if m.focusIndex > gitFocusSave {
 				m.focusIndex = 0
 			}
 			return m, m.updateFocus()
@@ -139,7 +151,7 @@ func (m GitSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "shift+tab":
 			m.focusIndex--
 			if m.focusIndex < 0 {
-				m.focusIndex = 4
+				m.focusIndex = gitFocusSave
 			}
 			return m, m.updateFocus()
 
@@ -149,7 +161,7 @@ func (m GitSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.personalToggle = !m.personalToggle
 				return m, nil
 			}
-			if m.focusIndex == 4 {
+			if m.focusIndex == gitFocusSave {
 				return m.save()
 			}
 			if m.focusIndex == 1 {
@@ -157,7 +169,7 @@ func (m GitSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			// Move to next field
 			m.focusIndex++
-			if m.focusIndex > 4 {
+			if m.focusIndex > gitFocusSave {
 				m.focusIndex = 0
 			}
 			return m, m.updateFocus()
@@ -202,6 +214,8 @@ func (m GitSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.includeInput, cmd = m.includeInput.Update(msg)
 	case 3:
 		m.excludeInput, cmd = m.excludeInput.Update(msg)
+	case gitFocusPartial:
+		m.partialInput, cmd = m.partialInput.Update(msg)
 	}
 
 	return m, cmd
@@ -226,8 +240,11 @@ func (m *GitSetupModel) updateFocus() tea.Cmd {
 	// Blur all inputs
 	m.includeInput.Blur()
 	m.excludeInput.Blur()
+	m.partialInput.Blur()
 
 	switch m.focusIndex {
+	case gitFocusPartial:
+		return m.partialInput.Focus()
 	case 2:
 		return m.includeInput.Focus()
 	case 3:
@@ -244,6 +261,13 @@ func (m GitSetupModel) save() (tea.Model, tea.Cmd) {
 			selectedOrgs = append(selectedOrgs, org.name)
 		}
 	}
+
+	partial := strings.TrimSpace(m.partialInput.Value())
+	if _, err := (&config.GitConfig{PartialCloneOver: partial}).PartialCloneThreshold(); err != nil {
+		m.err = err
+		return m, nil
+	}
+	m.cfg.Git.PartialCloneOver = partial
 
 	p := m.personalToggle
 	m.cfg.Git.IncludePersonal = &p
@@ -287,7 +311,7 @@ func parseCommaList(s string) []string {
 
 func (m GitSetupModel) viewString() string {
 	if m.saved {
-		return "Git configuration saved!\n"
+		return "Git configuration saved. Push it to a host with c on the Agent API page.\n"
 	}
 
 	var b strings.Builder
@@ -345,8 +369,17 @@ func (m GitSetupModel) viewString() string {
 	b.WriteString("\n\n")
 
 	// Save button
+	// Partial clone limit
+	label = "Partial clone over (a size such as 200M or 1G, or off):"
+	if m.focusIndex == gitFocusPartial {
+		label = activeStyle.Render(label)
+	}
+	b.WriteString(label + "\n")
+	b.WriteString(m.partialInput.View())
+	b.WriteString("\n" + statusStyle.Render("  A new clone of a larger repository keeps full history but downloads old file contents only when read. Empty is "+config.DefaultPartialCloneOver+".") + "\n\n")
+
 	saveLabel := "[ Save ]"
-	if m.focusIndex == 4 {
+	if m.focusIndex == gitFocusSave {
 		saveLabel = activeStyle.Render(saveLabel)
 	}
 	b.WriteString(saveLabel + "\n")

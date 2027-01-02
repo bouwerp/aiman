@@ -39,7 +39,7 @@ func (m *Manager) SetupRemotePRWorktree(ctx context.Context, remote domain.Remot
 			return domain.Worktree{}, err
 		}
 	}
-	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL); err != nil {
+	if err := ensureHealthyRepo(ctx, remote, repoPath, repo.URL, m.partialCloneOver(ctx)); err != nil {
 		return domain.Worktree{}, err
 	}
 	origin, err := readOrigin(ctx, remote, repoPath)
